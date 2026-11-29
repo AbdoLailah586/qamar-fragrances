@@ -21,7 +21,6 @@ import {
 import type {
   CustomGovernorateEntry,
   GovernorateShippingRatesMap,
-  ShippingCityMatchType,
   ShippingConditionRule,
   StoreSettings,
 } from '../../types';
@@ -105,20 +104,18 @@ export const GovernorateShippingRatesCard: React.FC<GovernorateShippingRatesCard
     )
   );
 
-  // Add new governorate form state
-  const [showAddGov, setShowAddGov] = useState(false);
+  // Add new governorate / city option form state (open by default for easy discovery)
+  const [showAddGov, setShowAddGov] = useState(true);
   const [newGovAr, setNewGovAr] = useState('');
   const [newGovEn, setNewGovEn] = useState('');
-  const [newGovFee, setNewGovFee] = useState('70');
-  const [newGovEta, setNewGovEta] = useState('2-4 أيام');
+  const [newGovFee, setNewGovFee] = useState('60');
+  const [newGovEta, setNewGovEta] = useState('1-3 أيام');
 
-  // Add city condition rule form state
+  // Add manual sub-zone choice form state
   const [ruleGov, setRuleGov] = useState('الدقهلية - المنصورة');
-  const [ruleType, setRuleType] = useState<ShippingCityMatchType>('equals');
   const [ruleCities, setRuleCities] = useState('');
   const [ruleFee, setRuleFee] = useState('');
   const [ruleEta, setRuleEta] = useState('');
-  const [ruleLabel, setRuleLabel] = useState('');
 
   // Filters & feedback
   const [search, setSearch] = useState('');
@@ -288,9 +285,8 @@ export const GovernorateShippingRatesCard: React.FC<GovernorateShippingRatesCard
     if (ok) {
       setNewGovAr('');
       setNewGovEn('');
-      setNewGovFee('70');
-      setNewGovEta('2-4 أيام');
-      setShowAddGov(false);
+      setNewGovFee('60');
+      setNewGovEta('1-3 أيام');
       setRuleGov(nameAr);
     }
   };
@@ -314,14 +310,14 @@ export const GovernorateShippingRatesCard: React.FC<GovernorateShippingRatesCard
   };
 
   const handleAddShippingRule = async () => {
-    const cities = ruleCities.trim().slice(0, 160);
+    const zoneLabel = ruleCities.trim().slice(0, 100);
     const fee = Number(ruleFee.trim());
-    if (!ruleGov.trim() || !cities) {
-      setBanner({ ok: false, text: 'اختر المحافظة وأدخل اسم المدينة / المركز للشرط (مثل: المنصورة).' });
+    if (!ruleGov.trim() || !zoneLabel) {
+      setBanner({ ok: false, text: 'اختر المحافظة وأدخل اسم الخيار أو المدينة الظاهر للعميل (مثل: داخل المنصورة أو خارج المنصورة).' });
       return;
     }
     if (ruleFee.trim() === '' || !Number.isFinite(fee) || fee < 0 || fee > 100000) {
-      setBanner({ ok: false, text: 'أدخل سعر توصيل صحيح (0 أو أكثر) للشرط.' });
+      setBanner({ ok: false, text: 'أدخل سعر توصيل صحيح (0 أو أكثر) لهذا الخيار.' });
       return;
     }
 
@@ -329,11 +325,12 @@ export const GovernorateShippingRatesCard: React.FC<GovernorateShippingRatesCard
     const newRule: ShippingConditionRule = {
       id: `rule_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
       governorate: ruleGov.trim(),
-      match_type: ruleType,
-      city_keywords: cities,
+      match_type: 'manual',
+      zone_name: zoneLabel,
+      city_keywords: zoneLabel,
       shipping_fee: cleanFee,
       ...(ruleEta.trim() ? { eta_days: ruleEta.trim().slice(0, 40) } : {}),
-      ...(ruleLabel.trim() ? { label: ruleLabel.trim().slice(0, 100) } : {}),
+      label: zoneLabel,
       is_active: true,
     };
 
@@ -343,13 +340,12 @@ export const GovernorateShippingRatesCard: React.FC<GovernorateShippingRatesCard
       drafts,
       customGovs,
       nextRules,
-      `تمت إضافة وحفظ شرط التوصيل لمحافظة «${newRule.governorate}» (${cleanFee} ج.م).`
+      `تمت إضافة خيار اختيار يدوي «${zoneLabel}» داخل «${newRule.governorate}» بسعر ${cleanFee} ج.م.`
     );
     if (ok) {
       setRuleCities('');
       setRuleFee('');
       setRuleEta('');
-      setRuleLabel('');
     }
   };
 
@@ -462,7 +458,7 @@ export const GovernorateShippingRatesCard: React.FC<GovernorateShippingRatesCard
             className="px-3.5 py-1.5 rounded-full bg-[#fe9931] hover:bg-[#e58422] text-white font-bold text-[11px] flex items-center gap-1 transition"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>{showAddGov ? 'إغلاق نموذج الإضافة' : 'إضافة محافظة جديدة'}</span>
+            <span>{showAddGov ? 'إخفاء نموذج الإضافة' : 'إضافة محافظة / مدينة جديدة'}</span>
           </button>
           <span
             className={`px-3 py-1 rounded-full text-[11px] font-bold border ${
@@ -472,7 +468,7 @@ export const GovernorateShippingRatesCard: React.FC<GovernorateShippingRatesCard
             }`}
           >
             {customGovs.length > 0 ? `${customGovs.length} مضافة · ` : ''}
-            {rules.filter(r => r.is_active).length} شروط مدن · {customizedCount} سعر معدّل
+            {rules.filter(r => r.is_active).length} خيارات يدوية · {customizedCount} سعر معدّل
           </span>
           {dirty && (
             <span className="px-2.5 py-1 rounded-full bg-orange-100 text-[#c2410c] font-bold text-[10px]">
@@ -493,20 +489,25 @@ export const GovernorateShippingRatesCard: React.FC<GovernorateShippingRatesCard
         </div>
       )}
 
-      {/* 1. Add Custom Governorate Panel */}
+      {/* 1. Add Custom Governorate / City Option Panel */}
       {showAddGov && (
         <div className="bg-orange-50/50 border border-orange-200 rounded-2xl p-4 space-y-3">
-          <p className="font-extrabold text-[#252a31] flex items-center gap-1.5">
-            <MapPin className="w-4 h-4 text-[#fe9931]" />
-            <span>إضافة محافظة أو منطقة توصيل جديدة</span>
-          </p>
+          <div>
+            <p className="font-extrabold text-[#252a31] flex items-center gap-1.5">
+              <MapPin className="w-4 h-4 text-[#fe9931]" />
+              <span>إضافة محافظة أو مدينة / منطقة توصيل جديدة</span>
+            </p>
+            <p className="text-[11px] text-gray-500 mt-0.5">
+              مثال: أضف <strong>الدقهلية - خارج المنصورة</strong> بسعر <span dir="ltr">60</span> ج.م لتظهر مباشرة للعميل في قائمة الاختيار اليدوي عند الدفع بجانب <strong>الدقهلية - المنصورة</strong>.
+            </p>
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
             <input
               type="text"
               data-testid="input-new-gov-name-ar"
               value={newGovAr}
               onChange={e => setNewGovAr(e.target.value)}
-              placeholder="الاسم بالعربية * (مثل: الساحل الشمالي)"
+              placeholder="الاسم بالعربية * (مثال: الدقهلية - خارج المنصورة)"
               className="px-3 py-2 rounded-xl border border-gray-200 bg-white text-xs font-semibold focus:outline-none focus:border-[#fe9931]"
             />
             <input
@@ -532,7 +533,7 @@ export const GovernorateShippingRatesCard: React.FC<GovernorateShippingRatesCard
               type="text"
               value={newGovEta}
               onChange={e => setNewGovEta(e.target.value)}
-              placeholder="مدة التوصيل (مثل: 2-4 أيام)"
+              placeholder="مدة التوصيل (مثل: 1-3 أيام)"
               className="px-3 py-2 rounded-xl border border-gray-200 bg-white text-xs focus:outline-none focus:border-[#fe9931]"
             />
           </div>
@@ -542,7 +543,7 @@ export const GovernorateShippingRatesCard: React.FC<GovernorateShippingRatesCard
               onClick={() => setShowAddGov(false)}
               className="px-4 py-2 rounded-full border border-gray-200 bg-white text-gray-600 font-bold text-xs"
             >
-              إلغاء
+              إخفاء
             </button>
             <button
               type="button"
@@ -552,22 +553,22 @@ export const GovernorateShippingRatesCard: React.FC<GovernorateShippingRatesCard
               className="px-5 py-2 rounded-full bg-[#fe9931] hover:bg-[#e58422] disabled:opacity-60 text-white font-bold text-xs flex items-center gap-1.5"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>إضافة وحفظ المحافظة</span>
+              <span>إضافة وحفظ المحافظة / المدينة</span>
             </button>
           </div>
         </div>
       )}
 
-      {/* 2. City Condition Rules Engine */}
+      {/* 2. Manual Sub-Zone / City Options Inside a Governorate */}
       <div data-testid="shipping-conditions-section" className="bg-slate-50/70 border border-slate-200 rounded-2xl p-4 space-y-3.5">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
             <h4 className="font-extrabold text-[#252a31] flex items-center gap-1.5 text-xs">
               <GitBranch className="w-4 h-4 text-[#fe9931]" />
-              <span>شروط التسعير حسب المدينة / المركز داخل المحافظة (Conditions)</span>
+              <span>خيارات مدن / نطاقات يدوية داخل المحافظة (يختارها العميل يدوياً)</span>
             </h4>
             <p className="text-[11px] text-gray-500 mt-0.5">
-              مثال: في <strong>الدقهلية - المنصورة</strong> يمكنك جعل «إذا كانت المدينة هي: المنصورة» بسعر <span dir="ltr">35</span> ج.م، وإضافة شرط ثانٍ «إذا كانت المدينة غير: المنصورة» بسعر <span dir="ltr">55</span> ج.م لباقي مراكز المحافظة.
+              يمكنك إضافة خيارات واضحة داخل أي محافظة (مثلاً داخل «الدقهلية - المنصورة»: خيار «جوه المنصورة» بـ 35 ج.م وخيار «بره المنصورة» بـ 60 ج.م). يختارها العميل يدوياً في صفحة الدفع ولا تتغير تلقائياً بالـ GPS.
             </p>
           </div>
         </div>
@@ -589,27 +590,14 @@ export const GovernorateShippingRatesCard: React.FC<GovernorateShippingRatesCard
             </select>
           </label>
 
-          <label className="md:col-span-3 space-y-1">
-            <span className="text-[11px] font-bold text-gray-600">الشرط على المدينة</span>
-            <select
-              data-testid="select-rule-type"
-              value={ruleType}
-              onChange={e => setRuleType(e.target.value as ShippingCityMatchType)}
-              className="w-full px-2.5 py-2 rounded-xl border border-gray-200 bg-white text-xs font-semibold focus:outline-none focus:border-[#fe9931]"
-            >
-              <option value="equals">إذا كانت المدينة هي (يساوي)</option>
-              <option value="not_equals">إذا كانت المدينة غير (لا يساوي)</option>
-            </select>
-          </label>
-
-          <label className="md:col-span-3 space-y-1">
-            <span className="text-[11px] font-bold text-gray-600">اسم المدينة (أو مدن مفصولة بفاصلة)</span>
+          <label className="md:col-span-4 space-y-1">
+            <span className="text-[11px] font-bold text-gray-600">اسم الخيار للعميل (المدينة / النطاق)</span>
             <input
               type="text"
               data-testid="input-rule-city"
               value={ruleCities}
               onChange={e => setRuleCities(e.target.value)}
-              placeholder="مثال: المنصورة، طلخا"
+              placeholder="مثال: جوه المنصورة أو بره المنصورة"
               className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-white text-xs focus:outline-none focus:border-[#fe9931]"
             />
           </label>
@@ -629,6 +617,17 @@ export const GovernorateShippingRatesCard: React.FC<GovernorateShippingRatesCard
             />
           </label>
 
+          <label className="md:col-span-2 space-y-1">
+            <span className="text-[11px] font-bold text-gray-600">المدة (اختياري)</span>
+            <input
+              type="text"
+              value={ruleEta}
+              onChange={e => setRuleEta(e.target.value)}
+              placeholder="مثال: نفس اليوم"
+              className="w-full px-2.5 py-2 rounded-xl border border-gray-200 bg-white text-xs focus:outline-none focus:border-[#fe9931]"
+            />
+          </label>
+
           <div className="md:col-span-2 flex gap-1.5">
             <button
               type="button"
@@ -638,54 +637,30 @@ export const GovernorateShippingRatesCard: React.FC<GovernorateShippingRatesCard
               className="w-full px-3 py-2 rounded-xl bg-[#252a31] hover:bg-black disabled:opacity-60 text-white font-bold text-xs flex items-center justify-center gap-1 transition"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>إضافة الشرط</span>
+              <span>إضافة الخيار</span>
             </button>
-          </div>
-
-          <div className="md:col-span-6">
-            <input
-              type="text"
-              value={ruleLabel}
-              onChange={e => setRuleLabel(e.target.value)}
-              placeholder="وصف يظهر للعميل عند التطابق (اختياري — مثل: توصيل داخل مدينة المنصورة)"
-              className="w-full px-3 py-1.5 rounded-xl border border-gray-100 bg-gray-50 text-[11px] focus:outline-none focus:border-[#fe9931]"
-            />
-          </div>
-          <div className="md:col-span-6">
-            <input
-              type="text"
-              value={ruleEta}
-              onChange={e => setRuleEta(e.target.value)}
-              placeholder="مدة توصيل مخصصة لهذا الشرط (اختياري — مثل: نفس اليوم أو 1-2 يوم)"
-              className="w-full px-3 py-1.5 rounded-xl border border-gray-100 bg-gray-50 text-[11px] focus:outline-none focus:border-[#fe9931]"
-            />
           </div>
         </div>
 
         {rules.length > 0 && (
           <div className="space-y-2">
-            {rules.map(rule => (
-              <div
-                key={rule.id}
-                data-rule-id={rule.id}
-                className={`flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border text-xs ${
-                  rule.is_active ? 'bg-white border-gray-200' : 'bg-gray-100/70 border-gray-200 opacity-65'
-                }`}
-              >
-                <div className="flex flex-wrap items-center gap-2 min-w-0">
-                  <span className="font-extrabold text-[#252a31]">{rule.governorate}</span>
-                  <span
-                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                      rule.match_type === 'equals'
-                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                        : 'bg-blue-50 text-blue-700 border border-blue-200'
-                    }`}
-                  >
-                    {rule.match_type === 'equals' ? 'المدينة هي:' : 'المدينة غير:'} «{rule.city_keywords}»
-                  </span>
-                  {rule.label && <span className="text-[11px] text-gray-500">({rule.label})</span>}
-                  {rule.eta_days && <span className="text-[11px] text-gray-400">· {rule.eta_days}</span>}
-                </div>
+            {rules.map(rule => {
+              const displayZone = rule.zone_name || rule.label || rule.city_keywords;
+              return (
+                <div
+                  key={rule.id}
+                  data-rule-id={rule.id}
+                  className={`flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border text-xs ${
+                    rule.is_active ? 'bg-white border-gray-200' : 'bg-gray-100/70 border-gray-200 opacity-65'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <span className="font-extrabold text-[#252a31]">{rule.governorate}</span>
+                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                      اختيار يدوي: «{displayZone}»
+                    </span>
+                    {rule.eta_days && <span className="text-[11px] text-gray-400">· {rule.eta_days}</span>}
+                  </div>
 
                 <div className="flex items-center gap-2">
                   <div className="flex items-center gap-1">
@@ -720,7 +695,8 @@ export const GovernorateShippingRatesCard: React.FC<GovernorateShippingRatesCard
                   </button>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

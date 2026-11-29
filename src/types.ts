@@ -231,12 +231,13 @@ export interface CustomGovernorateEntry {
   is_custom?: boolean;
 }
 
-export type ShippingCityMatchType = 'equals' | 'not_equals';
+export type ShippingCityMatchType = 'manual' | 'equals' | 'not_equals';
 
 export interface ShippingConditionRule {
   id: string;
   governorate: string;
   match_type: ShippingCityMatchType;
+  zone_name?: string;
   city_keywords: string;
   shipping_fee: number;
   eta_days?: string;

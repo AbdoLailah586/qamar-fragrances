@@ -5,7 +5,6 @@ import { useStore } from '../context/StoreContext';
 import { useAuth } from '../context/AuthContext';
 import {
   getEffectiveGovernorates,
-  getGovernorateCitySuggestions,
   normalizeLocationMatchText,
   normalizeShippingConditionRules,
   resolveShippingDetails
@@ -26,6 +25,7 @@ export const Checkout: React.FC = () => {
   const [customerPhone, setCustomerPhone] = useState(user?.phone || '');
   const [customerWhatsapp, setCustomerWhatsapp] = useState(user?.phone || '');
   const [governorate, setGovernorate] = useState('الدقهلية - المنصورة');
+  const [selectedZoneId, setSelectedZoneId] = useState('');
   const [city, setCity] = useState('');
   const [addressDetails, setAddressDetails] = useState('');
   const [notes, setNotes] = useState('');
@@ -76,7 +76,7 @@ export const Checkout: React.FC = () => {
     });
 
     const geo = await reverseGeocodeCoords(cleanLat, cleanLng);
-    if (geo.governorate) setGovernorate(geo.governorate);
+    // Keep governorate and shipping zone selection 100% manual — GPS must not auto-change shipping pricing
     if (geo.city) {
       const prevAutoCity = lastAutoFillRef.current.city;
       setCity(prev => (!prev.trim() || prev === prevAutoCity ? geo.city! : prev));
@@ -90,8 +90,8 @@ export const Checkout: React.FC = () => {
     setLocationHint({
       tone: 'ok',
       text: source === 'gps'
-        ? '✓ تم تحديد موقعك تلقائياً وتحديث بيانات التوصيل.'
-        : '✓ تم تحديد موقع التوصيل يدوياً من الخريطة.'
+        ? '✓ تم تحديد إحداثيات موقعك على الخريطة بنجاح (اختيار المحافظة وسعر التوصيل يظل يدوياً كما حددته).'
+        : '✓ تم تثبيت موقع التوصيل يدوياً من الخريطة.'
     });
   };
 
@@ -138,12 +138,8 @@ export const Checkout: React.FC = () => {
     [settings.governorate_shipping_rules]
   );
   const shippingDetails = useMemo(
-    () => resolveShippingDetails(governorate, cartSubtotal, settings, city),
-    [governorate, cartSubtotal, settings, city]
-  );
-  const citySuggestions = useMemo(
-    () => getGovernorateCitySuggestions(governorate, settings),
-    [governorate, settings]
+    () => resolveShippingDetails(governorate, cartSubtotal, settings, selectedZoneId),
+    [governorate, cartSubtotal, settings, selectedZoneId]
   );
   const shippingFee = shippingDetails.shippingFee;
   const total = cartSubtotal + shippingFee;
@@ -173,7 +169,7 @@ export const Checkout: React.FC = () => {
       return;
     }
     if (shippingDetails.cityMissingForRules) {
-      setError(`يرجى كتابة اسم المدينة / المركز لتحديد سعر التوصيل الدقيق لمحافظة ${governorate}.`);
+      setError(`يرجى اختيار نطاق أو مدينة التوصيل يدوياً لمحافظة ${governorate}.`);
       return;
     }
     if (googleMapsUrl.trim() && !isGoogleMapsUrl(googleMapsUrl)) {
@@ -189,6 +185,10 @@ export const Checkout: React.FC = () => {
       setError('الدفع عبر إنستاباي (InstaPay) خارج الخدمة حالياً مؤقتاً لحين التفعيل مع البوابة. يرجى اختيار وسيلة دفع أخرى.');
       return;
     }
+    const zoneLabel = shippingDetails.matchedRule
+      ? shippingDetails.matchedRule.zone_name || shippingDetails.matchedRule.label || shippingDetails.matchedRule.city_keywords
+      : '';
+    const finalCity = [zoneLabel, city.trim()].filter(Boolean).join(' — ');
     setSubmitting(true);
     try {
       const created = await createOrder({
@@ -197,7 +197,7 @@ export const Checkout: React.FC = () => {
         customer_whatsapp: normalizePhone(customerWhatsapp) || phone,
         customer_email: user?.email,
         governorate,
-        city: city.trim(),
+        city: finalCity,
         address_details: addressDetails.trim(),
         notes: notes.trim(),
         google_maps_url: googleMapsUrl.trim() || undefined,
@@ -252,6 +252,7 @@ export const Checkout: React.FC = () => {
                       type="button"
                       onClick={() => {
                         setGovernorate(addr.governorate || 'الدقهلية - المنصورة');
+                        setSelectedZoneId('');
                         setCity(addr.city || '');
                         setAddressDetails(addr.address_details || addr.details || '');
                         setGoogleMapsUrl(addr.google_maps_url || '');
@@ -282,79 +283,83 @@ export const Checkout: React.FC = () => {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">المحافظة</label>
-                <select value={governorate} onChange={e => setGovernorate(e.target.value)}
-                  className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm bg-white focus:outline-none focus:border-[#fe9931]">
+                <label className="block text-xs font-bold text-gray-700 mb-1">المحافظة / منطقة التوصيل</label>
+                <select
+                  value={governorate}
+                  onChange={e => {
+                    setGovernorate(e.target.value);
+                    setSelectedZoneId('');
+                  }}
+                  className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm bg-white focus:outline-none focus:border-[#fe9931]"
+                >
                   {effectiveGovernorates.map(g => {
-                    const hasRules = activeShippingRules.some(
+                    const hasZones = activeShippingRules.some(
                       r => normalizeLocationMatchText(r.governorate) === normalizeLocationMatchText(g.name_ar)
                     );
                     const feeLabel = g.shipping_fee === 0 ? 'توصيل مجاني' : `${g.shipping_fee} ج.م`;
                     return (
                       <option key={g.name_ar} value={g.name_ar}>
-                        {g.name_ar} ({hasRules ? `يبدأ/يتغير حسب المدينة · ${feeLabel}` : `${feeLabel} — ${g.eta_days}`})
+                        {g.name_ar} ({hasZones ? `اختر النطاق يدوياً · ${feeLabel}` : `${feeLabel} — ${g.eta_days}`})
                       </option>
                     );
                   })}
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">
-                  المدينة / المركز{shippingDetails.hasCityRulesForGovernorate && <span className="text-[#fe9931] mr-1">*</span>}
-                </label>
+                <label className="block text-xs font-bold text-gray-700 mb-1">المدينة / الحي / المنطقة</label>
                 <input
                   type="text"
-                  list="qamar-city-suggestions"
-                  required={shippingDetails.hasCityRulesForGovernorate}
                   value={city}
                   onChange={e => setCity(e.target.value)}
-                  placeholder={shippingDetails.hasCityRulesForGovernorate ? `مثال: ${citySuggestions[0] || 'المنصورة'}` : undefined}
-                  className={`w-full px-4 py-2.5 rounded-xl border text-sm focus:outline-none focus:border-[#fe9931] ${
-                    shippingDetails.cityMissingForRules ? 'border-amber-400 bg-amber-50/30' : 'border-gray-200'
-                  }`}
+                  placeholder="مثال: توريل / حي الجامعة / ميت غمر"
+                  className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm focus:outline-none focus:border-[#fe9931]"
                 />
-                {citySuggestions.length > 0 && (
-                  <datalist id="qamar-city-suggestions">
-                    {citySuggestions.map(s => (
-                      <option key={s} value={s} />
-                    ))}
-                  </datalist>
-                )}
-                {shippingDetails.hasCityRulesForGovernorate && (
-                  <div className="mt-1.5 space-y-1">
-                    {shippingDetails.cityMissingForRules ? (
-                      <p className="text-[11px] font-semibold text-amber-700">
-                        اكتب اسم المدينة أو المركز لتطبيق تسعيرة التوصيل الدقيقة
-                        {citySuggestions.length > 0 ? (
-                          <span className="inline-flex flex-wrap gap-1 mr-1.5">
-                            {citySuggestions.slice(0, 4).map(s => (
-                              <button
-                                key={s}
-                                type="button"
-                                onClick={() => setCity(s)}
-                                className="px-2 py-0.5 rounded-full bg-white border border-amber-300 text-[#252a31] font-bold hover:border-[#fe9931]"
-                              >
-                                {s}
-                              </button>
-                            ))}
-                          </span>
-                        ) : null}
-                      </p>
-                    ) : shippingDetails.matchedRule ? (
-                      <p className="text-[11px] font-bold text-emerald-700">
-                        ✓ {shippingDetails.matchedRule.label || `تسعيرة المدينة (${city.trim()})`}:{' '}
-                        {shippingDetails.isFreeShippingByThreshold
-                          ? 'شحن مجاني'
-                          : shippingDetails.shippingFee === 0
-                            ? 'توصيل مجاني'
-                            : `${shippingDetails.shippingFee} ج.م`}
-                        {shippingDetails.etaDays ? ` · ${shippingDetails.etaDays}` : ''}
-                      </p>
-                    ) : null}
-                  </div>
-                )}
               </div>
             </div>
+
+            {shippingDetails.availableZones.length > 0 && (
+              <div
+                data-testid="manual-zone-selector"
+                className={`rounded-2xl border p-4 space-y-2.5 ${
+                  shippingDetails.cityMissingForRules
+                    ? 'border-amber-300 bg-amber-50/40'
+                    : 'border-emerald-200 bg-emerald-50/30'
+                }`}
+              >
+                <p className="text-xs font-extrabold text-[#252a31]">
+                  اختر نطاق / مدينة التوصيل يدوياً لمحافظة {governorate} <span className="text-[#fe9931]">*</span>
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {shippingDetails.availableZones.map(zone => {
+                    const title = zone.zone_name || zone.label || zone.city_keywords;
+                    const active = selectedZoneId === zone.id;
+                    return (
+                      <button
+                        key={zone.id}
+                        type="button"
+                        data-testid={`zone-option-${zone.id}`}
+                        onClick={() => setSelectedZoneId(zone.id)}
+                        className={`text-right px-3.5 py-2.5 rounded-xl border text-xs flex items-center justify-between gap-2 transition ${
+                          active
+                            ? 'bg-[#fe9931] text-white border-[#fe9931] font-extrabold shadow-sm'
+                            : 'bg-white text-[#252a31] border-gray-200 hover:border-[#fe9931] font-bold'
+                        }`}
+                      >
+                        <span>{title}</span>
+                        <span>
+                          {shippingDetails.isFreeShippingByThreshold
+                            ? 'مجاني'
+                            : zone.shipping_fee === 0
+                              ? 'توصيل مجاني'
+                              : `${zone.shipping_fee} ج.م`}
+                          {zone.eta_days ? ` (${zone.eta_days})` : ''}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <div className="rounded-2xl border border-orange-100 bg-[#fff9f2] p-4 space-y-3">
               <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -636,7 +641,10 @@ export const Checkout: React.FC = () => {
             <div className="flex justify-between">
               <span className="text-gray-500">
                 مصاريف الشحن ({selectedGov?.name_ar}
-                {shippingDetails.matchedRule && city.trim() ? ` — ${city.trim()}` : ''})
+                {shippingDetails.matchedRule
+                  ? ` — ${shippingDetails.matchedRule.zone_name || shippingDetails.matchedRule.label || shippingDetails.matchedRule.city_keywords}`
+                  : ''}
+                )
               </span>
               <span className="font-bold">{shippingFee === 0 ? 'شحن مجاني' : formatEGP(shippingFee)}</span>
             </div>

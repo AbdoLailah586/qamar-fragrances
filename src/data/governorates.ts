@@ -41,12 +41,13 @@ export interface GovernorateOverrideEntry {
   eta_days?: string;
 }
 
-export type ShippingCityMatchType = 'equals' | 'not_equals';
+export type ShippingCityMatchType = 'manual' | 'equals' | 'not_equals';
 
 export interface ShippingConditionRuleEntry {
   id: string;
   governorate: string;
   match_type: ShippingCityMatchType;
+  zone_name?: string;
   city_keywords: string;
   shipping_fee: number;
   eta_days?: string;
@@ -58,6 +59,7 @@ export interface ResolvedShippingDetails {
   shippingFee: number;
   etaDays: string;
   matchedRule: ShippingConditionRuleEntry | null;
+  availableZones: ShippingConditionRuleEntry[];
   hasCityRulesForGovernorate: boolean;
   cityMissingForRules: boolean;
   isFreeShippingByThreshold: boolean;
@@ -141,7 +143,7 @@ export function normalizeCustomGovernorates(raw: unknown): GovernorateRate[] {
 }
 
 /**
- * Normalizes city/district shipping rules (equals / not_equals) attached to governorates.
+ * Normalizes manual zone options or city shipping rules attached to governorates.
  */
 export function normalizeShippingConditionRules(raw: unknown): ShippingConditionRuleEntry[] {
   if (!Array.isArray(raw)) return [];
@@ -152,10 +154,13 @@ export function normalizeShippingConditionRules(raw: unknown): ShippingCondition
     if (!item || typeof item !== 'object') continue;
     const obj = item as Record<string, unknown>;
     const governorate = String(obj.governorate || '').trim().slice(0, 80);
-    const cityKeywords = String(obj.city_keywords || '').trim().slice(0, 160);
-    const matchType: ShippingCityMatchType = obj.match_type === 'not_equals' ? 'not_equals' : 'equals';
+    const zoneName = typeof obj.zone_name === 'string' ? obj.zone_name.trim().slice(0, 100) : '';
+    const cityKeywords = String(obj.city_keywords || zoneName || '').trim().slice(0, 160);
+    const rawType = obj.match_type;
+    const matchType: ShippingCityMatchType =
+      rawType === 'not_equals' ? 'not_equals' : rawType === 'equals' ? 'equals' : 'manual';
     const fee = Number(obj.shipping_fee);
-    if (!governorate || !cityKeywords || !Number.isFinite(fee) || fee < 0 || fee > 100000) continue;
+    if (!governorate || (!cityKeywords && !zoneName) || !Number.isFinite(fee) || fee < 0 || fee > 100000) continue;
     let id = String(obj.id || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
     if (!id || usedIds.has(id)) id = `rule_${i + 1}`;
     usedIds.add(id);
@@ -165,7 +170,8 @@ export function normalizeShippingConditionRules(raw: unknown): ShippingCondition
       id,
       governorate,
       match_type: matchType,
-      city_keywords: cityKeywords,
+      ...(zoneName ? { zone_name: zoneName } : {}),
+      city_keywords: cityKeywords || zoneName,
       shipping_fee: Math.round(fee * 100) / 100,
       ...(etaDays ? { eta_days: etaDays } : {}),
       ...(label ? { label } : {}),
@@ -199,18 +205,6 @@ export function getEffectiveGovernorates(
   });
 }
 
-function splitRuleKeywords(cityKeywords: string): string[] {
-  return String(cityKeywords || '')
-    .split(/[,،/|]+/)
-    .map(part => normalizeLocationMatchText(part))
-    .filter(Boolean);
-}
-
-function cityMatchesKeywords(normCity: string, keywords: string[]): boolean {
-  if (!normCity || keywords.length === 0) return false;
-  return keywords.some(kw => normCity === kw || normCity.includes(kw));
-}
-
 /**
  * Returns suggested distinct city labels configured via shipping rules for a governorate.
  */
@@ -238,8 +232,21 @@ export function getGovernorateCitySuggestions(
 }
 
 /**
- * Evaluates free shipping threshold, city-level conditions (equals first, then not_equals),
- * and governorate base rates to return exact shipping price, ETA, and rule match metadata.
+ * Returns active manually selectable sub-zones configured for a given governorate.
+ */
+export function getManualZonesForGovernorate(
+  governorateName: string,
+  settings?: { governorate_shipping_rules?: ShippingConditionRuleEntry[] } | null
+): ShippingConditionRuleEntry[] {
+  const normGov = normalizeLocationMatchText(governorateName);
+  return normalizeShippingConditionRules(settings?.governorate_shipping_rules).filter(
+    r => r.is_active && normalizeLocationMatchText(r.governorate) === normGov
+  );
+}
+
+/**
+ * Resolves shipping price manually from the customer's explicit governorate and explicit sub-zone selection.
+ * Never overrides pricing via GPS text or implicit free-text negative rules.
  */
 export function resolveShippingDetails(
   governorateName: string,
@@ -251,12 +258,12 @@ export function resolveShippingDetails(
     custom_governorates?: Array<{ name_ar?: string; name_en?: string; shipping_fee?: number; eta_days?: string }>;
     governorate_shipping_rules?: ShippingConditionRuleEntry[];
   } | null,
-  cityName = ''
+  selectedZoneIdOrName = ''
 ): ResolvedShippingDetails {
   const effective = getEffectiveGovernorates(settings);
   const normalizedName = String(governorateName || '').trim();
   const normGov = normalizeLocationMatchText(normalizedName);
-  const normCity = normalizeLocationMatchText(cityName);
+  const selNorm = normalizeLocationMatchText(selectedZoneIdOrName);
 
   const overrides = normalizeGovernorateShippingRates(settings?.governorate_shipping_rates);
   const matchedGov =
@@ -274,30 +281,21 @@ export function resolveShippingDetails(
         : 60;
   const baseEta = matchedGov?.eta_days || '2-4 أيام';
 
-  const govRules = normalizeShippingConditionRules(settings?.governorate_shipping_rules).filter(
-    r => r.is_active && normalizeLocationMatchText(r.governorate) === normGov
-  );
-  const hasCityRulesForGovernorate = govRules.length > 0;
-  const cityMissingForRules = hasCityRulesForGovernorate && !normCity;
+  const availableZones = getManualZonesForGovernorate(normalizedName, settings);
+  const hasCityRulesForGovernorate = availableZones.length > 0;
 
   let matchedRule: ShippingConditionRuleEntry | null = null;
-  if (normCity && govRules.length > 0) {
-    // Evaluate specific "equals" city conditions first so explicit city prices override catch-all "not_equals" rules
-    for (const rule of govRules) {
-      if (rule.match_type === 'equals' && cityMatchesKeywords(normCity, splitRuleKeywords(rule.city_keywords))) {
-        matchedRule = rule;
-        break;
-      }
-    }
-    if (!matchedRule) {
-      for (const rule of govRules) {
-        if (rule.match_type === 'not_equals' && !cityMatchesKeywords(normCity, splitRuleKeywords(rule.city_keywords))) {
-          matchedRule = rule;
-          break;
-        }
-      }
-    }
+  if (selectedZoneIdOrName && availableZones.length > 0) {
+    matchedRule =
+      availableZones.find(z => z.id === selectedZoneIdOrName) ||
+      availableZones.find(
+        z =>
+          normalizeLocationMatchText(z.zone_name || z.label || z.city_keywords) === selNorm
+      ) ||
+      null;
   }
+
+  const cityMissingForRules = hasCityRulesForGovernorate && !matchedRule;
 
   const rawThreshold = Number(settings?.free_shipping_threshold);
   const freeThreshold = Number.isFinite(rawThreshold) && rawThreshold > 0 ? rawThreshold : 1500;
@@ -310,6 +308,7 @@ export function resolveShippingDetails(
     shippingFee: isFreeShippingByThreshold ? 0 : feeBeforeThreshold,
     etaDays,
     matchedRule,
+    availableZones,
     hasCityRulesForGovernorate,
     cityMissingForRules,
     isFreeShippingByThreshold,
