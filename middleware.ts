@@ -142,6 +142,19 @@ export default async function middleware(request) {
     }
     const botRate = checkEdgeMemoryRate(`goodbot:${ip}`, 120, 60_000);
     if (!botRate.allowed) return tooManyResponse(false, botRate.retryAfterSec);
+    if (
+      (path.startsWith('/ar/product/') || path.startsWith('/en/product/') || path.startsWith('/product/')) &&
+      /whatsapp|facebookexternalhit|facebot|instagram|twitterbot|telegrambot|linkedinbot|slackbot|discordbot|pinterest|applebot|bingbot|google-structured-data-testing-tool/i.test(ua)
+    ) {
+      const parts = url.pathname.split('/').filter(Boolean);
+      const allIdx = parts.indexOf('all');
+      if (allIdx !== -1 && parts[allIdx + 1]) {
+        const ogUrl = new URL(url.toString());
+        ogUrl.pathname = '/api/og-product';
+        ogUrl.searchParams.set('id', decodeURIComponent(parts[allIdx + 1]));
+        return Response.redirect(ogUrl, 307);
+      }
+    }
     return next();
   }
 
