@@ -12,8 +12,8 @@ import { MarketingAdToolsCard } from './MarketingAdToolsCard';
 import { PaymentGatewaySettingsCard } from './PaymentGatewaySettingsCard';
 import { AdminEmailSettingsCard } from './AdminEmailSettingsCard';
 import { PolicyPagesEditorCard } from './PolicyPagesEditorCard';
-import { GovernorateShippingRatesCard } from './GovernorateShippingRatesCard';
-import type { GovernorateShippingRatesMap, PolicyPagesConfig, WhatsAppAutoTriggers, WhatsAppNotificationLog, WhatsAppTemplates } from '../../types';
+import { GovernorateShippingRatesCard, type ShippingConfigPatch } from './GovernorateShippingRatesCard';
+import type { PolicyPagesConfig, WhatsAppAutoTriggers, WhatsAppNotificationLog, WhatsAppTemplates } from '../../types';
 
 const AUTO_TRIGGER_OPTIONS: Array<{
   key: keyof WhatsAppAutoTriggers;
@@ -667,12 +667,12 @@ export const SystemAdminPanel: React.FC<{ section: 'users' | 'security' | 'setti
       </form>
       <GovernorateShippingRatesCard
         settings={settings}
-        onFormRatesChange={(nextRates: GovernorateShippingRatesMap) =>
-          setFormSettings(prev => ({ ...prev, governorate_shipping_rates: nextRates }))
+        onFormShippingChange={(patch: ShippingConfigPatch) =>
+          setFormSettings(prev => ({ ...prev, ...patch }))
         }
-        onSaveRates={async (nextRates: GovernorateShippingRatesMap) => {
-          setFormSettings(prev => ({ ...prev, governorate_shipping_rates: nextRates }));
-          await updateSettings({ ...formSettings, governorate_shipping_rates: nextRates });
+        onSaveShippingConfig={async (patch: ShippingConfigPatch) => {
+          setFormSettings(prev => ({ ...prev, ...patch }));
+          await updateSettings(patch);
         }}
       />
       <PolicyPagesEditorCard

@@ -2830,8 +2830,113 @@ describe('Strict Order Links, Admin Corporate Email OTP, Categories & Media Uplo
     // 3. UI wiring verification
     const checkoutSrc = readFileSync(resolve(ROOT, 'src/pages/Checkout.tsx'), 'utf8');
     assert.match(checkoutSrc, /getEffectiveGovernorates\(settings\)/);
-    assert.match(checkoutSrc, /resolveShippingFeeForGovernorate/);
+    assert.match(checkoutSrc, /resolveShippingDetails/);
+    assert.match(checkoutSrc, /cityMissingForRules/);
+    const profileSrc = readFileSync(resolve(ROOT, 'src/pages/Profile.tsx'), 'utf8');
+    assert.match(profileSrc, /getEffectiveGovernorates\(settings\)/);
     const editorSrc = readFileSync(resolve(ROOT, 'src/pages/admin/GovernorateShippingRatesCard.tsx'), 'utf8');
     assert.match(editorSrc, /save-governorate-shipping-btn/);
+    assert.match(editorSrc, /btn-add-governorate/);
+    assert.match(editorSrc, /btn-add-shipping-rule/);
+  });
+
+  test('Custom governorates and city-level equals/not_equals shipping rules persist and evaluate accurately', async () => {
+    const customGovs = governoratesMod.normalizeCustomGovernorates([
+      { name_ar: 'الساحل الشمالي', name_en: 'North Coast', shipping_fee: 110, eta_days: '2-3 أيام' },
+      { name_ar: 'القاهره', shipping_fee: 10 }, // duplicate normalized built-in -> rejected
+      { name_ar: 'مدن القناة', shipping_fee: -5 }  // negative -> rejected
+    ]);
+    assert.equal(customGovs.length, 1);
+    assert.equal(customGovs[0].name_ar, 'الساحل الشمالي');
+    assert.equal(customGovs[0].is_custom, true);
+
+    const rules = governoratesMod.normalizeShippingConditionRules([
+      {
+        id: 'r-mansoura',
+        governorate: 'الدقهلية - المنصورة',
+        match_type: 'equals',
+        city_keywords: 'المنصورة',
+        shipping_fee: 30,
+        eta_days: 'نفس اليوم',
+        label: 'توصيل داخل المنصورة',
+        is_active: true
+      },
+      {
+        id: 'r-dakahlia-other',
+        governorate: 'الدقهلية - المنصورة',
+        match_type: 'not_equals',
+        city_keywords: 'المنصورة',
+        shipping_fee: 55,
+        eta_days: '1-3 أيام',
+        label: 'مراكز الدقهلية خارج المنصورة',
+        is_active: true
+      },
+      {
+        id: 'r-disabled',
+        governorate: 'القاهرة',
+        match_type: 'equals',
+        city_keywords: 'المعادي',
+        shipping_fee: 0,
+        is_active: false
+      }
+    ]);
+    assert.equal(rules.length, 3);
+
+    const settingsObj = {
+      shipping_fee: 60,
+      free_shipping_threshold: 1500,
+      custom_governorates: customGovs,
+      governorate_shipping_rules: rules
+    };
+
+    const effective = governoratesMod.getEffectiveGovernorates(settingsObj);
+    assert.equal(effective.length, 28);
+    assert.equal(governoratesMod.resolveShippingFeeForGovernorate('الساحل الشمالي', 400, settingsObj, ''), 110);
+
+    // Dakahlia - city of Mansoura (handles Arabic heh/teh-marbuta variant 'المنصوره') -> 30 EGP
+    const mansouraRes = governoratesMod.resolveShippingDetails('الدقهلية - المنصورة', 400, settingsObj, 'المنصوره');
+    assert.equal(mansouraRes.shippingFee, 30);
+    assert.equal(mansouraRes.etaDays, 'نفس اليوم');
+    assert.equal(mansouraRes.matchedRule?.id, 'r-mansoura');
+    assert.equal(mansouraRes.cityMissingForRules, false);
+
+    // Dakahlia - another city ('ميت غمر') -> triggers not_equals rule -> 55 EGP
+    const mitGhamrRes = governoratesMod.resolveShippingDetails('الدقهلية - المنصورة', 400, settingsObj, 'ميت غمر');
+    assert.equal(mitGhamrRes.shippingFee, 55);
+    assert.equal(mitGhamrRes.matchedRule?.id, 'r-dakahlia-other');
+
+    // Empty city falls back to base governorate fee & flags cityMissingForRules
+    const emptyCityRes = governoratesMod.resolveShippingDetails('الدقهلية - المنصورة', 400, settingsObj, '');
+    assert.equal(emptyCityRes.cityMissingForRules, true);
+    assert.equal(emptyCityRes.matchedRule, null);
+    assert.equal(emptyCityRes.shippingFee, 45);
+
+    // Disabled rule is ignored, and free shipping threshold still grants 0
+    assert.equal(governoratesMod.resolveShippingFeeForGovernorate('القاهرة', 400, settingsObj, 'المعادي'), 60);
+    assert.equal(governoratesMod.resolveShippingFeeForGovernorate('الدقهلية - المنصورة', 1600, settingsObj, 'ميت غمر'), 0);
+
+    // API persistence round-trip preserves custom_governorates & governorate_shipping_rules
+    let stored = { shipping_fee: 60, free_shipping_threshold: 1500 };
+    const fakeStore = {
+      async getStoreSettings() { return { ...stored }; },
+      async updateStoreSettings(next) { stored = next; return { success: true }; }
+    };
+    const noopSql = Object.assign(async () => [], { query: async () => [] });
+    const saveRes = createMockRes();
+    await storeApi.default(
+      {
+        method: 'POST',
+        headers: { host: 'qamar-fragrances.com' },
+        body: {
+          method: 'updateStoreSettings',
+          args: [{ custom_governorates: customGovs, governorate_shipping_rules: rules }]
+        }
+      },
+      saveRes,
+      { sql: noopSql, store: fakeStore, user: { id: 'u-adm', role: 'admin' } }
+    );
+    assert.equal(saveRes.statusCode, 200);
+    assert.equal(stored.custom_governorates.length, 1);
+    assert.equal(stored.governorate_shipping_rules.length, 3);
   });
 });

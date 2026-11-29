@@ -3,7 +3,13 @@ import confetti from 'canvas-confetti';
 import { Truck, CreditCard, ShieldCheck, CheckCircle2, Navigation, MapPin, Loader2, ExternalLink, X } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { useAuth } from '../context/AuthContext';
-import { getEffectiveGovernorates, resolveShippingFeeForGovernorate } from '../data/governorates';
+import {
+  getEffectiveGovernorates,
+  getGovernorateCitySuggestions,
+  normalizeLocationMatchText,
+  normalizeShippingConditionRules,
+  resolveShippingDetails
+} from '../data/governorates';
 import { formatEGP } from '../utils/arabicNumbers';
 import { coordsToGoogleMapsUrl, isGoogleMapsUrl, normalizePhone } from '../utils/deliveryAddress';
 import { reverseGeocodeCoords } from '../utils/egyptLocation';
@@ -127,10 +133,19 @@ export const Checkout: React.FC = () => {
 
   const effectiveGovernorates = useMemo(() => getEffectiveGovernorates(settings), [settings]);
   const selectedGov = effectiveGovernorates.find(g => g.name_ar === governorate) || effectiveGovernorates[0];
-  const shippingFee = useMemo(
-    () => resolveShippingFeeForGovernorate(governorate, cartSubtotal, settings),
-    [governorate, cartSubtotal, settings]
+  const activeShippingRules = useMemo(
+    () => normalizeShippingConditionRules(settings.governorate_shipping_rules).filter(r => r.is_active),
+    [settings.governorate_shipping_rules]
   );
+  const shippingDetails = useMemo(
+    () => resolveShippingDetails(governorate, cartSubtotal, settings, city),
+    [governorate, cartSubtotal, settings, city]
+  );
+  const citySuggestions = useMemo(
+    () => getGovernorateCitySuggestions(governorate, settings),
+    [governorate, settings]
+  );
+  const shippingFee = shippingDetails.shippingFee;
   const total = cartSubtotal + shippingFee;
 
   if (cart.length === 0) {
@@ -155,6 +170,10 @@ export const Checkout: React.FC = () => {
     }
     if (!customerName.trim() || !addressDetails.trim()) {
       setError('الاسم والعنوان بالتفصيل مطلوبان.');
+      return;
+    }
+    if (shippingDetails.cityMissingForRules) {
+      setError(`يرجى كتابة اسم المدينة / المركز لتحديد سعر التوصيل الدقيق لمحافظة ${governorate}.`);
       return;
     }
     if (googleMapsUrl.trim() && !isGoogleMapsUrl(googleMapsUrl)) {
@@ -266,17 +285,74 @@ export const Checkout: React.FC = () => {
                 <label className="block text-xs font-bold text-gray-700 mb-1">المحافظة</label>
                 <select value={governorate} onChange={e => setGovernorate(e.target.value)}
                   className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm bg-white focus:outline-none focus:border-[#fe9931]">
-                  {effectiveGovernorates.map(g => (
-                    <option key={g.name_ar} value={g.name_ar}>
-                      {g.name_ar} ({g.shipping_fee === 0 ? 'توصيل مجاني' : `${g.shipping_fee} ج.م`} — {g.eta_days})
-                    </option>
-                  ))}
+                  {effectiveGovernorates.map(g => {
+                    const hasRules = activeShippingRules.some(
+                      r => normalizeLocationMatchText(r.governorate) === normalizeLocationMatchText(g.name_ar)
+                    );
+                    const feeLabel = g.shipping_fee === 0 ? 'توصيل مجاني' : `${g.shipping_fee} ج.م`;
+                    return (
+                      <option key={g.name_ar} value={g.name_ar}>
+                        {g.name_ar} ({hasRules ? `يبدأ/يتغير حسب المدينة · ${feeLabel}` : `${feeLabel} — ${g.eta_days}`})
+                      </option>
+                    );
+                  })}
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">المدينة / المركز</label>
-                <input type="text" value={city} onChange={e => setCity(e.target.value)}
-                  className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm focus:outline-none focus:border-[#fe9931]" />
+                <label className="block text-xs font-bold text-gray-700 mb-1">
+                  المدينة / المركز{shippingDetails.hasCityRulesForGovernorate && <span className="text-[#fe9931] mr-1">*</span>}
+                </label>
+                <input
+                  type="text"
+                  list="qamar-city-suggestions"
+                  required={shippingDetails.hasCityRulesForGovernorate}
+                  value={city}
+                  onChange={e => setCity(e.target.value)}
+                  placeholder={shippingDetails.hasCityRulesForGovernorate ? `مثال: ${citySuggestions[0] || 'المنصورة'}` : undefined}
+                  className={`w-full px-4 py-2.5 rounded-xl border text-sm focus:outline-none focus:border-[#fe9931] ${
+                    shippingDetails.cityMissingForRules ? 'border-amber-400 bg-amber-50/30' : 'border-gray-200'
+                  }`}
+                />
+                {citySuggestions.length > 0 && (
+                  <datalist id="qamar-city-suggestions">
+                    {citySuggestions.map(s => (
+                      <option key={s} value={s} />
+                    ))}
+                  </datalist>
+                )}
+                {shippingDetails.hasCityRulesForGovernorate && (
+                  <div className="mt-1.5 space-y-1">
+                    {shippingDetails.cityMissingForRules ? (
+                      <p className="text-[11px] font-semibold text-amber-700">
+                        اكتب اسم المدينة أو المركز لتطبيق تسعيرة التوصيل الدقيقة
+                        {citySuggestions.length > 0 ? (
+                          <span className="inline-flex flex-wrap gap-1 mr-1.5">
+                            {citySuggestions.slice(0, 4).map(s => (
+                              <button
+                                key={s}
+                                type="button"
+                                onClick={() => setCity(s)}
+                                className="px-2 py-0.5 rounded-full bg-white border border-amber-300 text-[#252a31] font-bold hover:border-[#fe9931]"
+                              >
+                                {s}
+                              </button>
+                            ))}
+                          </span>
+                        ) : null}
+                      </p>
+                    ) : shippingDetails.matchedRule ? (
+                      <p className="text-[11px] font-bold text-emerald-700">
+                        ✓ {shippingDetails.matchedRule.label || `تسعيرة المدينة (${city.trim()})`}:{' '}
+                        {shippingDetails.isFreeShippingByThreshold
+                          ? 'شحن مجاني'
+                          : shippingDetails.shippingFee === 0
+                            ? 'توصيل مجاني'
+                            : `${shippingDetails.shippingFee} ج.م`}
+                        {shippingDetails.etaDays ? ` · ${shippingDetails.etaDays}` : ''}
+                      </p>
+                    ) : null}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -558,7 +634,10 @@ export const Checkout: React.FC = () => {
               <span className="font-bold">{formatEGP(cartSubtotal)}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-gray-500">مصاريف الشحن ({selectedGov?.name_ar})</span>
+              <span className="text-gray-500">
+                مصاريف الشحن ({selectedGov?.name_ar}
+                {shippingDetails.matchedRule && city.trim() ? ` — ${city.trim()}` : ''})
+              </span>
               <span className="font-bold">{shippingFee === 0 ? 'شحن مجاني' : formatEGP(shippingFee)}</span>
             </div>
             <div className="flex justify-between text-base font-extrabold text-[#252a31] pt-2 border-t border-gray-100">

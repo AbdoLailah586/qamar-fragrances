@@ -7,7 +7,7 @@ import { useAuth } from '../context/AuthContext';
 import { useStore } from '../context/StoreContext';
 import { neonDb } from '../services/neonDb';
 import { formatEGP } from '../utils/arabicNumbers';
-import { egyptianGovernorates } from '../data/governorates';
+import { getEffectiveGovernorates } from '../data/governorates';
 
 type ProfileTab = 'account' | 'orders' | 'addresses';
 type EditField = 'name' | 'email' | 'phone' | 'password' | null;
@@ -35,7 +35,7 @@ export const Profile: React.FC = () => {
     addAddress,
     deleteAddress
   } = useAuth();
-  const { orders, navigate } = useStore();
+  const { orders, settings, navigate } = useStore();
 
   const [tab, setTab] = useState<ProfileTab>(() => {
     if (typeof window === 'undefined') return 'account';
@@ -434,7 +434,7 @@ export const Profile: React.FC = () => {
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <input type="text" value={addrTitle} onChange={e => setAddrTitle(e.target.value)} placeholder="التسمية (المنزل / العمل)" className="px-3.5 py-2.5 border rounded-xl" required />
                     <select value={addrGov} onChange={e => setAddrGov(e.target.value)} className="px-3.5 py-2.5 border rounded-xl bg-white">
-                      {egyptianGovernorates.map(g => <option key={g.name_ar} value={g.name_ar}>{g.name_ar}</option>)}
+                      {getEffectiveGovernorates(settings).map(g => <option key={g.name_ar} value={g.name_ar}>{g.name_ar}</option>)}
                     </select>
                     <input type="text" value={addrCity} onChange={e => setAddrCity(e.target.value)} placeholder="المدينة / المنطقة" className="px-3.5 py-2.5 border rounded-xl" required />
                   </div>

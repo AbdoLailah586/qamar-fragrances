@@ -4,7 +4,11 @@ import { generateTotpSecret, totpAuthUrl, verifyTotpCode } from '../lib/totp.js'
 import { randomBytes, createHash, randomInt, timingSafeEqual } from 'node:crypto';
 import { canAccessSection, isFullAdmin, normalizePermissions, publicUser, OWNER_EMAIL } from '../lib/access.js';
 import { normalizePhone } from '../src/utils/deliveryAddress.js';
-import { normalizeGovernorateShippingRates } from '../src/data/governorates.js';
+import {
+  normalizeCustomGovernorates,
+  normalizeGovernorateShippingRates,
+  normalizeShippingConditionRules
+} from '../src/data/governorates.js';
 import { saveOrder, cancelOrder as cancelStoredOrder } from '../server/orderWrites.js';
 import { buildServerOrderWhatsAppMessage, dispatchWhatsAppViaCrm, resolveCrmConfig } from '../server/whatsappCrm.js';
 import {
@@ -552,12 +556,22 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
       incoming.governorate_shipping_rates !== undefined
         ? normalizeGovernorateShippingRates(incoming.governorate_shipping_rates)
         : current.governorate_shipping_rates;
+    const nextCustomGovs =
+      incoming.custom_governorates !== undefined
+        ? normalizeCustomGovernorates(incoming.custom_governorates)
+        : current.custom_governorates;
+    const nextShippingRules =
+      incoming.governorate_shipping_rules !== undefined
+        ? normalizeShippingConditionRules(incoming.governorate_shipping_rules)
+        : current.governorate_shipping_rules;
     // Keep server-side CRM and payment gateway secrets intact unless updated via their dedicated admin actions
     const merged = {
       ...incoming,
       shipping_fee: nextShippingFee,
       free_shipping_threshold: nextFreeThreshold,
       governorate_shipping_rates: nextGovRates,
+      custom_governorates: nextCustomGovs,
+      governorate_shipping_rules: nextShippingRules,
       whatsapp_auto_triggers: incoming.whatsapp_auto_triggers ?? current.whatsapp_auto_triggers,
       policy_pages: incoming.policy_pages ?? current.policy_pages,
       meta_feed_token: current.meta_feed_token,
