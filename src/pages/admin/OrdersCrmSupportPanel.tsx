@@ -4,6 +4,7 @@ import {
   MessageCircle, Star, CheckCircle2, X, Send, ExternalLink, MapPin, Eye, Link2, CreditCard
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
+import { useAuth } from '../../context/AuthContext';
 import { neonDb } from '../../services/neonDb';
 import { formatEGP } from '../../utils/arabicNumbers';
 import { buildQamarCustomerMessage, whatsappUrl } from '../../utils/whatsappService';
@@ -25,6 +26,7 @@ export const OrdersCrmSupportPanel: React.FC<{
   deepLinkOrderNumber?: string;
 }> = ({ section, onGo, deepLinkOrderNumber }) => {
   const { products, orders, collections, settings, activeCarts, updateOrderStatus, refreshActiveCarts, refreshOrders, navigate } = useStore();
+  const { adminSections } = useAuth();
   const [tickets, setTickets] = useState<any[]>([]);
   const [activeTicket, setActiveTicket] = useState<any>(null);
   const [replyText, setReplyText] = useState('');
@@ -176,9 +178,23 @@ export const OrdersCrmSupportPanel: React.FC<{
             <span>{section === 'fulfillment' ? 'التجهيز والتغليف والشحن' : `إدارة الطلبات (${orders.length})`}</span>
           </h1>
           {onGo && (
-            <button type="button" onClick={() => onGo('whatsapp')} className="px-4 py-1.5 rounded-full bg-[#25D366]/10 text-[#1ebd5a] border border-[#25D366]/30 text-xs font-bold flex items-center gap-1.5">
-              <MessageCircle className="w-3.5 h-3.5" /> إعدادات وقوالب واتساب
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {section === 'fulfillment' && adminSections.includes('settings') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onGo('settings');
+                    setTimeout(() => document.getElementById('governorate-shipping-rates')?.scrollIntoView({ behavior: 'smooth' }), 100);
+                  }}
+                  className="px-4 py-1.5 rounded-full bg-amber-50 text-[#d97706] border border-amber-200 text-xs font-bold flex items-center gap-1.5 hover:border-[#fe9931]"
+                >
+                  <Truck className="w-3.5 h-3.5" /> تعديل أسعار توصيل المحافظات
+                </button>
+              )}
+              <button type="button" onClick={() => onGo('whatsapp')} className="px-4 py-1.5 rounded-full bg-[#25D366]/10 text-[#1ebd5a] border border-[#25D366]/30 text-xs font-bold flex items-center gap-1.5">
+                <MessageCircle className="w-3.5 h-3.5" /> إعدادات وقوالب واتساب
+              </button>
+            </div>
           )}
         </div>
 

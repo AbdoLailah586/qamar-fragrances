@@ -34,3 +34,94 @@ export const egyptianGovernorates: GovernorateRate[] = [
   { name_ar: 'شمال سيناء', name_en: 'North Sinai', shipping_fee: 95, eta_days: '4-6 أيام' },
   { name_ar: 'الوادي الجديد', name_en: 'New Valley', shipping_fee: 95, eta_days: '5-7 أيام' }
 ];
+
+export interface GovernorateOverrideEntry {
+  shipping_fee: number;
+  eta_days?: string;
+}
+
+/**
+ * Normalizes a persisted governorate_shipping_rates map from admin input or DB settings.
+ * Preserves valid 0 EGP (free shipping) overrides while rejecting negative or non-finite values.
+ */
+export function normalizeGovernorateShippingRates(
+  raw: unknown
+): Record<string, GovernorateOverrideEntry> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const result: Record<string, GovernorateOverrideEntry> = {};
+  for (const [rawKey, rawVal] of Object.entries(raw as Record<string, unknown>)) {
+    const key = String(rawKey || '').trim().slice(0, 80);
+    if (!key) continue;
+
+    let rawFee: unknown;
+    let rawEta: unknown;
+    if (typeof rawVal === 'number' || typeof rawVal === 'string') {
+      rawFee = rawVal;
+    } else if (rawVal && typeof rawVal === 'object' && !Array.isArray(rawVal)) {
+      rawFee = (rawVal as Record<string, unknown>).shipping_fee;
+      rawEta = (rawVal as Record<string, unknown>).eta_days;
+    } else {
+      continue;
+    }
+
+    const parsedFee = Number(rawFee);
+    if (!Number.isFinite(parsedFee) || parsedFee < 0 || parsedFee > 100000) continue;
+    const cleanFee = Math.round(parsedFee * 100) / 100;
+    const cleanEta = typeof rawEta === 'string' ? rawEta.trim().slice(0, 40) : '';
+    result[key] = cleanEta ? { shipping_fee: cleanFee, eta_days: cleanEta } : { shipping_fee: cleanFee };
+  }
+  return result;
+}
+
+/**
+ * Returns the 27 canonical Egyptian governorates merged with live admin overrides.
+ */
+export function getEffectiveGovernorates(
+  settings?: { governorate_shipping_rates?: Record<string, { shipping_fee?: number; eta_days?: string }> } | null
+): GovernorateRate[] {
+  const overrides = normalizeGovernorateShippingRates(settings?.governorate_shipping_rates);
+  return egyptianGovernorates.map(gov => {
+    const custom = overrides[gov.name_ar];
+    if (!custom) return gov;
+    return {
+      ...gov,
+      shipping_fee: custom.shipping_fee,
+      eta_days: custom.eta_days || gov.eta_days,
+    };
+  });
+}
+
+/**
+ * Resolves exact customer shipping fee for a selected governorate and cart subtotal,
+ * honoring free shipping threshold first and custom governorate overrides second.
+ */
+export function resolveShippingFeeForGovernorate(
+  governorateName: string,
+  subtotal: number,
+  settings?: {
+    shipping_fee?: number;
+    free_shipping_threshold?: number;
+    governorate_shipping_rates?: Record<string, { shipping_fee?: number; eta_days?: string }>;
+  } | null
+): number {
+  const rawThreshold = Number(settings?.free_shipping_threshold);
+  const freeThreshold = Number.isFinite(rawThreshold) && rawThreshold > 0 ? rawThreshold : 1500;
+  if (Number.isFinite(subtotal) && subtotal >= freeThreshold) {
+    return 0;
+  }
+
+  const normalizedName = String(governorateName || '').trim();
+  const overrides = normalizeGovernorateShippingRates(settings?.governorate_shipping_rates);
+  if (normalizedName && Object.prototype.hasOwnProperty.call(overrides, normalizedName)) {
+    return overrides[normalizedName].shipping_fee;
+  }
+
+  const effective = getEffectiveGovernorates(settings);
+  const matched = effective.find(g => g.name_ar === normalizedName) || effective[0];
+  if (matched && Number.isFinite(matched.shipping_fee)) {
+    return matched.shipping_fee;
+  }
+
+  const fallback = Number(settings?.shipping_fee);
+  return Number.isFinite(fallback) && fallback >= 0 ? fallback : 60;
+}

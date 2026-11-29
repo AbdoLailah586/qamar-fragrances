@@ -12,7 +12,8 @@ import { MarketingAdToolsCard } from './MarketingAdToolsCard';
 import { PaymentGatewaySettingsCard } from './PaymentGatewaySettingsCard';
 import { AdminEmailSettingsCard } from './AdminEmailSettingsCard';
 import { PolicyPagesEditorCard } from './PolicyPagesEditorCard';
-import type { PolicyPagesConfig, WhatsAppAutoTriggers, WhatsAppNotificationLog, WhatsAppTemplates } from '../../types';
+import { GovernorateShippingRatesCard } from './GovernorateShippingRatesCard';
+import type { GovernorateShippingRatesMap, PolicyPagesConfig, WhatsAppAutoTriggers, WhatsAppNotificationLog, WhatsAppTemplates } from '../../types';
 
 const AUTO_TRIGGER_OPTIONS: Array<{
   key: keyof WhatsAppAutoTriggers;
@@ -106,13 +107,14 @@ const TEMPLATE_LABELS: { key: keyof WhatsAppTemplates; title: string; desc: stri
 ];
 
 export const SystemAdminPanel: React.FC<{ section: 'users' | 'security' | 'settings' | 'whatsapp' | 'emails' }> = ({ section }) => {
-  const { settings, updateSettings } = useStore();
+  const { settings, updateSettings, refreshSettings } = useStore();
   const { user } = useAuth();
   const [logs, setLogs] = useState<any[]>([]);
   const [totpSecret, setTotpSecret] = useState('');
   const [totpCode, setTotpCode] = useState('');
   const [formSettings, setFormSettings] = useState(settings);
   const [msg, setMsg] = useState('');
+  const [errMsg, setErrMsg] = useState('');
   const [shieldReport, setShieldReport] = useState<{ activeBlocks: any[]; recentHighTraffic: any[] }>({
     activeBlocks: [],
     recentHighTraffic: []
@@ -189,8 +191,12 @@ export const SystemAdminPanel: React.FC<{ section: 'users' | 'security' | 'setti
       neonDb.getAuditLog(100).then(setLogs).catch(() => {});
       neonDb.getSecurityShieldReport().then(r => { if (r) setShieldReport(r); }).catch(() => {});
     }
-    if (section === 'settings') setFormSettings(settings);
+    if (section === 'settings') void refreshSettings();
     if (section === 'whatsapp') void loadWhatsAppData();
+  }, [section]);
+
+  useEffect(() => {
+    if (section === 'settings') setFormSettings(settings);
   }, [section, settings]);
 
   if (section === 'users') {
@@ -630,12 +636,26 @@ export const SystemAdminPanel: React.FC<{ section: 'users' | 'security' | 'setti
     <div className="space-y-5">
       <h1 className="text-xl font-extrabold text-[#252a31] flex items-center gap-2"><Settings className="w-5 h-5 text-[#fe9931]" /><span>إعدادات المتجر والهيرو بانر</span></h1>
       {msg && <div className="p-3 rounded-xl bg-green-50 text-green-700 text-xs font-bold">{msg}</div>}
-      <form onSubmit={async e => { e.preventDefault(); await updateSettings(formSettings); setMsg('تم حفظ الإعدادات وتحديثها في قاعدة البيانات.'); }} className="bg-white border rounded-2xl p-6 space-y-4 text-xs">
+      {errMsg && <div className="p-3 rounded-xl bg-red-50 text-red-700 text-xs font-bold">{errMsg}</div>}
+      <form
+        onSubmit={async e => {
+          e.preventDefault();
+          setMsg('');
+          setErrMsg('');
+          try {
+            await updateSettings(formSettings);
+            setMsg('تم حفظ الإعدادات وتحديثها في قاعدة البيانات.');
+          } catch (err: any) {
+            setErrMsg(err?.message || 'تعذر حفظ الإعدادات. راجع صلاحيات الحساب.');
+          }
+        }}
+        className="bg-white border rounded-2xl p-6 space-y-4 text-xs"
+      >
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <label className="space-y-1 font-bold"><span>عنوان البانر الرئيسي (Hero)</span><input type="text" value={formSettings.hero_heading} onChange={e => setFormSettings({ ...formSettings, hero_heading: e.target.value })} className="w-full px-3 py-2 border rounded-xl" /></label>
           <label className="space-y-1 font-bold"><span>رقم الواتساب</span><input type="text" value={formSettings.whatsapp_number} onChange={e => setFormSettings({ ...formSettings, whatsapp_number: e.target.value })} className="w-full px-3 py-2 border rounded-xl" /></label>
-          <label className="space-y-1 font-bold"><span>رسوم الشحن الافتراضية</span><input type="number" value={formSettings.shipping_fee} onChange={e => setFormSettings({ ...formSettings, shipping_fee: Number(e.target.value) })} className="w-full px-3 py-2 border rounded-xl" /></label>
-          <label className="space-y-1 font-bold"><span>حد الشحن المجاني</span><input type="number" value={formSettings.free_shipping_threshold} onChange={e => setFormSettings({ ...formSettings, free_shipping_threshold: Number(e.target.value) })} className="w-full px-3 py-2 border rounded-xl" /></label>
+          <label className="space-y-1 font-bold"><span>رسوم الشحن الافتراضية (الاحتياطية)</span><input type="number" min={0} value={formSettings.shipping_fee} onChange={e => setFormSettings({ ...formSettings, shipping_fee: Number(e.target.value) })} className="w-full px-3 py-2 border rounded-xl" /></label>
+          <label className="space-y-1 font-bold"><span>حد الشحن المجاني</span><input type="number" min={0} value={formSettings.free_shipping_threshold} onChange={e => setFormSettings({ ...formSettings, free_shipping_threshold: Number(e.target.value) })} className="w-full px-3 py-2 border rounded-xl" /></label>
         </div>
         <label className="flex items-center gap-2 font-bold">
           <input type="checkbox" checked={formSettings.announcement_enabled} onChange={e => setFormSettings({ ...formSettings, announcement_enabled: e.target.checked })} className="accent-[#fe9931]" />
@@ -645,6 +665,16 @@ export const SystemAdminPanel: React.FC<{ section: 'users' | 'security' | 'setti
         <MarketingAdToolsCard formSettings={formSettings} setFormSettings={setFormSettings} />
         <button type="submit" className="px-6 py-2.5 rounded-full bg-[#fe9931] text-white font-bold">حفظ الإعدادات</button>
       </form>
+      <GovernorateShippingRatesCard
+        settings={settings}
+        onFormRatesChange={(nextRates: GovernorateShippingRatesMap) =>
+          setFormSettings(prev => ({ ...prev, governorate_shipping_rates: nextRates }))
+        }
+        onSaveRates={async (nextRates: GovernorateShippingRatesMap) => {
+          setFormSettings(prev => ({ ...prev, governorate_shipping_rates: nextRates }));
+          await updateSettings({ ...formSettings, governorate_shipping_rates: nextRates });
+        }}
+      />
       <PolicyPagesEditorCard
         settings={settings}
         onSavePolicyPages={async (nextPolicyPages: PolicyPagesConfig) => {

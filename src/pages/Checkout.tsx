@@ -1,9 +1,9 @@
-import React, { Suspense, useEffect, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import confetti from 'canvas-confetti';
 import { Truck, CreditCard, ShieldCheck, CheckCircle2, Navigation, MapPin, Loader2, ExternalLink, X } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { useAuth } from '../context/AuthContext';
-import { egyptianGovernorates } from '../data/governorates';
+import { getEffectiveGovernorates, resolveShippingFeeForGovernorate } from '../data/governorates';
 import { formatEGP } from '../utils/arabicNumbers';
 import { coordsToGoogleMapsUrl, isGoogleMapsUrl, normalizePhone } from '../utils/deliveryAddress';
 import { reverseGeocodeCoords } from '../utils/egyptLocation';
@@ -125,9 +125,12 @@ export const Checkout: React.FC = () => {
     setLocationHint(null);
   };
 
-  const selectedGov = egyptianGovernorates.find(g => g.name_ar === governorate) || egyptianGovernorates[0];
-  const freeThreshold = settings.free_shipping_threshold || 1500;
-  const shippingFee = cartSubtotal >= freeThreshold ? 0 : (selectedGov?.shipping_fee ?? settings.shipping_fee ?? 60);
+  const effectiveGovernorates = useMemo(() => getEffectiveGovernorates(settings), [settings]);
+  const selectedGov = effectiveGovernorates.find(g => g.name_ar === governorate) || effectiveGovernorates[0];
+  const shippingFee = useMemo(
+    () => resolveShippingFeeForGovernorate(governorate, cartSubtotal, settings),
+    [governorate, cartSubtotal, settings]
+  );
   const total = cartSubtotal + shippingFee;
 
   if (cart.length === 0) {
@@ -263,9 +266,9 @@ export const Checkout: React.FC = () => {
                 <label className="block text-xs font-bold text-gray-700 mb-1">المحافظة</label>
                 <select value={governorate} onChange={e => setGovernorate(e.target.value)}
                   className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm bg-white focus:outline-none focus:border-[#fe9931]">
-                  {egyptianGovernorates.map(g => (
+                  {effectiveGovernorates.map(g => (
                     <option key={g.name_ar} value={g.name_ar}>
-                      {g.name_ar} ({g.shipping_fee} ج.م — {g.eta_days})
+                      {g.name_ar} ({g.shipping_fee === 0 ? 'توصيل مجاني' : `${g.shipping_fee} ج.م`} — {g.eta_days})
                     </option>
                   ))}
                 </select>

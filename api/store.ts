@@ -4,6 +4,7 @@ import { generateTotpSecret, totpAuthUrl, verifyTotpCode } from '../lib/totp.js'
 import { randomBytes, createHash, randomInt, timingSafeEqual } from 'node:crypto';
 import { canAccessSection, isFullAdmin, normalizePermissions, publicUser, OWNER_EMAIL } from '../lib/access.js';
 import { normalizePhone } from '../src/utils/deliveryAddress.js';
+import { normalizeGovernorateShippingRates } from '../src/data/governorates.js';
 import { saveOrder, cancelOrder as cancelStoredOrder } from '../server/orderWrites.js';
 import { buildServerOrderWhatsAppMessage, dispatchWhatsAppViaCrm, resolveCrmConfig } from '../server/whatsappCrm.js';
 import {
@@ -539,9 +540,24 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
     const current = (await store.getStoreSettings().catch(() => null)) || {};
     const incoming = args[0] && typeof args[0] === 'object' ? { ...args[0] } : {};
     delete incoming.payment_gateway_public;
+    const nextShippingFee =
+      incoming.shipping_fee !== undefined && Number.isFinite(Number(incoming.shipping_fee))
+        ? Math.max(0, Math.round(Number(incoming.shipping_fee) * 100) / 100)
+        : current.shipping_fee;
+    const nextFreeThreshold =
+      incoming.free_shipping_threshold !== undefined && Number.isFinite(Number(incoming.free_shipping_threshold))
+        ? Math.max(0, Math.round(Number(incoming.free_shipping_threshold) * 100) / 100)
+        : current.free_shipping_threshold;
+    const nextGovRates =
+      incoming.governorate_shipping_rates !== undefined
+        ? normalizeGovernorateShippingRates(incoming.governorate_shipping_rates)
+        : current.governorate_shipping_rates;
     // Keep server-side CRM and payment gateway secrets intact unless updated via their dedicated admin actions
     const merged = {
       ...incoming,
+      shipping_fee: nextShippingFee,
+      free_shipping_threshold: nextFreeThreshold,
+      governorate_shipping_rates: nextGovRates,
       whatsapp_auto_triggers: incoming.whatsapp_auto_triggers ?? current.whatsapp_auto_triggers,
       policy_pages: incoming.policy_pages ?? current.policy_pages,
       meta_feed_token: current.meta_feed_token,

@@ -137,6 +137,7 @@ interface StoreContextType {
   isOfflineCatalog: boolean;
   refreshCatalog: () => void;
   refreshCollections: () => Promise<void>;
+  refreshSettings: () => Promise<StoreSettings | null>;
   updateProduct: (id: string, updated: Partial<Product>) => Promise<boolean>;
   toggleProductVisibility: (id: string, isActive: boolean) => Promise<boolean>;
   deleteProduct: (id: string) => Promise<boolean>;
@@ -675,11 +676,28 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return res;
   };
 
+  const refreshSettings = async (): Promise<StoreSettings | null> => {
+    const fresh = await neonDb.getStoreSettings({ bypassCache: true }).catch(() => null);
+    if (fresh && typeof fresh === 'object') {
+      const merged = { ...defaultSettings, ...fresh };
+      setSettings(merged);
+      writeStoredJson('qamar_store_settings', merged);
+      return merged;
+    }
+    return null;
+  };
+
   const updateSettings = async (next: Partial<StoreSettings>) => {
+    const prevSettings = settings;
     const merged = { ...settings, ...next };
     setSettings(merged);
     writeStoredJson('qamar_store_settings', merged);
-    await neonDb.updateStoreSettings(merged);
+    const res = await neonDb.updateStoreSettings(merged);
+    if (res && (res as any).success === false) {
+      setSettings(prevSettings);
+      writeStoredJson('qamar_store_settings', prevSettings);
+      throw new Error((res as any).error || 'تعذر حفظ الإعدادات في قاعدة البيانات.');
+    }
   };
 
   const cartCount = cart.reduce((s, i) => s + i.quantity, 0);
@@ -697,6 +715,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         const cols = await neonDb.getCollections().catch(() => null);
         if (Array.isArray(cols) && cols.length > 0) setCollections(cols);
       },
+      refreshSettings,
       updateProduct,
       toggleProductVisibility,
       deleteProduct,

@@ -216,6 +216,13 @@ export interface WhatsAppNotificationLog {
   created_at: string;
 }
 
+export interface GovernorateShippingOverride {
+  shipping_fee: number;
+  eta_days?: string;
+}
+
+export type GovernorateShippingRatesMap = Record<string, GovernorateShippingOverride>;
+
 export interface StoreSettings {
   store_name: string;
   store_name_ar: string;
@@ -231,6 +238,7 @@ export interface StoreSettings {
   address_ar: string;
   shipping_fee: number;
   free_shipping_threshold: number;
+  governorate_shipping_rates?: GovernorateShippingRatesMap;
   social_links: { name: string; link: string }[];
   hero_heading: string;
   hero_subheading: string;

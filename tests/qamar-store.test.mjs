@@ -38,6 +38,7 @@ const access = await import(pathToFileURL(resolve(ROOT, 'lib/access.js')).href);
 const googleCred = await import(pathToFileURL(resolve(ROOT, 'lib/googleCredential.js')).href);
 const googleAuthApi = await import(pathToFileURL(resolve(ROOT, 'api/google-auth.js')).href);
 const arabic = await import(pathToFileURL(resolve(ROOT, 'src/utils/arabicNumbers.ts')).href);
+const governoratesMod = await import(pathToFileURL(resolve(ROOT, 'src/data/governorates.ts')).href);
 const delivery = await import(pathToFileURL(resolve(ROOT, 'src/utils/deliveryAddress.ts')).href);
 const egyptLocation = await import(pathToFileURL(resolve(ROOT, 'src/utils/egyptLocation.ts')).href);
 const attribution = await import(pathToFileURL(resolve(ROOT, 'src/utils/visitorAttribution.ts')).href);
@@ -2737,5 +2738,100 @@ describe('Strict Order Links, Admin Corporate Email OTP, Categories & Media Uplo
     assert.match(catalogSrc, /btn-toggle-categories-manager/);
     assert.match(catalogSrc, /btn-create-category/);
     assert.match(catalogSrc, /input-upload-product-images/);
+  });
+
+  test('Governorate shipping overrides normalize, persist via updateStoreSettings, expose publicly, and resolve at checkout', async () => {
+    // 1. Normalization & 0 EGP free-governorate support + free_shipping_threshold precedence
+    const normalized = governoratesMod.normalizeGovernorateShippingRates({
+      'الدقهلية - المنصورة': { shipping_fee: 0, eta_days: 'نفس اليوم' },
+      القاهرة: { shipping_fee: 85.5 },
+      الجيزة: { shipping_fee: -15 },
+      أسوان: { shipping_fee: 'not-a-number' }
+    });
+    assert.deepEqual(normalized, {
+      'الدقهلية - المنصورة': { shipping_fee: 0, eta_days: 'نفس اليوم' },
+      القاهرة: { shipping_fee: 85.5 }
+    });
+
+    const settingsMock = { shipping_fee: 60, free_shipping_threshold: 1500, governorate_shipping_rates: normalized };
+    const effective = governoratesMod.getEffectiveGovernorates(settingsMock);
+    assert.equal(effective.length, 27);
+    assert.equal(effective.find(g => g.name_ar === 'الدقهلية - المنصورة')?.shipping_fee, 0);
+    assert.equal(effective.find(g => g.name_ar === 'الدقهلية - المنصورة')?.eta_days, 'نفس اليوم');
+    assert.equal(effective.find(g => g.name_ar === 'القاهرة')?.shipping_fee, 85.5);
+    assert.equal(effective.find(g => g.name_ar === 'الجيزة')?.shipping_fee, 60);
+
+    // Subtotal below threshold uses custom rate (including 0); >= threshold forces 0
+    assert.equal(governoratesMod.resolveShippingFeeForGovernorate('القاهرة', 500, settingsMock), 85.5);
+    assert.equal(governoratesMod.resolveShippingFeeForGovernorate('الدقهلية - المنصورة', 500, settingsMock), 0);
+    assert.equal(governoratesMod.resolveShippingFeeForGovernorate('القاهرة', 1600, settingsMock), 0);
+
+    // 2. API persistence + secret preservation + public read
+    let persistedSettings = {
+      shipping_fee: 60,
+      free_shipping_threshold: 1500,
+      payment_gateway_secret_key: 'sec-keep',
+      resend_api_key: 're_keep'
+    };
+    const fakeStore = {
+      async getStoreSettings() { return { ...persistedSettings }; },
+      async updateStoreSettings(next) { persistedSettings = next; return { success: true }; }
+    };
+    const noopSql = Object.assign(async () => [], { query: async () => [] });
+
+    // Customer cannot update rates -> 403
+    const custDenyRes = createMockRes();
+    await storeApi.default(
+      { method: 'POST', headers: { host: 'qamar-fragrances.com' }, body: { method: 'updateStoreSettings', args: [{ governorate_shipping_rates: { القاهرة: { shipping_fee: 1 } } }] } },
+      custDenyRes,
+      { sql: noopSql, store: fakeStore, user: { id: 'u-cust', role: 'customer' } }
+    );
+    assert.equal(custDenyRes.statusCode, 403);
+
+    // Admin updates governorate shipping rates -> 200 & clean normalization
+    const admRes = createMockRes();
+    await storeApi.default(
+      {
+        method: 'POST',
+        headers: { host: 'qamar-fragrances.com' },
+        body: {
+          method: 'updateStoreSettings',
+          args: [{
+            governorate_shipping_rates: {
+              القاهرة: { shipping_fee: 75, eta_days: '1-2 يوم' },
+              الإسكندرية: { shipping_fee: 0 },
+              مطروح: { shipping_fee: -50 }
+            }
+          }]
+        }
+      },
+      admRes,
+      { sql: noopSql, store: fakeStore, user: { id: 'u-adm', role: 'admin' } }
+    );
+    assert.equal(admRes.statusCode, 200);
+    assert.equal(persistedSettings.payment_gateway_secret_key, 'sec-keep');
+    assert.equal(persistedSettings.resend_api_key, 're_keep');
+    assert.deepEqual(persistedSettings.governorate_shipping_rates, {
+      القاهرة: { shipping_fee: 75, eta_days: '1-2 يوم' },
+      الإسكندرية: { shipping_fee: 0 }
+    });
+
+    // Public GET exposes governorate_shipping_rates while keeping secrets stripped
+    const pubRes = createMockRes();
+    await storeApi.default(
+      createMockReq({ method: 'GET', query: { method: 'getStoreSettings' } }),
+      pubRes,
+      { sql: noopSql, store: fakeStore }
+    );
+    assert.equal(pubRes.statusCode, 200);
+    assert.deepEqual(pubRes.body.result.governorate_shipping_rates, persistedSettings.governorate_shipping_rates);
+    assert.equal(pubRes.body.result.resend_api_key, undefined);
+
+    // 3. UI wiring verification
+    const checkoutSrc = readFileSync(resolve(ROOT, 'src/pages/Checkout.tsx'), 'utf8');
+    assert.match(checkoutSrc, /getEffectiveGovernorates\(settings\)/);
+    assert.match(checkoutSrc, /resolveShippingFeeForGovernorate/);
+    const editorSrc = readFileSync(resolve(ROOT, 'src/pages/admin/GovernorateShippingRatesCard.tsx'), 'utf8');
+    assert.match(editorSrc, /save-governorate-shipping-btn/);
   });
 });
