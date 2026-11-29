@@ -163,6 +163,10 @@ export const Checkout: React.FC = () => {
       setError('يجب الموافقة على شروط الاستخدام وسياسة الخصوصية والاستبدال والشحن وملفات تعريف الارتباط (Cookies) قبل تأكيد الطلب.');
       return;
     }
+    if (paymentMethod === 'instapay') {
+      setError('الدفع عبر إنستاباي (InstaPay) خارج الخدمة حالياً مؤقتاً لحين التفعيل مع البوابة. يرجى اختيار وسيلة دفع أخرى.');
+      return;
+    }
     setSubmitting(true);
     try {
       const created = await createOrder({
@@ -459,20 +463,16 @@ export const Checkout: React.FC = () => {
                 {
                   id: 'instapay',
                   title: 'إنستاباي (InstaPay)',
-                  sub: gwMethods.instapay
-                    ? `تحصيل فوري أونلاين عبر ${gwName}`
-                    : `تحويل فوري على ${settings.phone || '01003732029'}`,
-                  badge: gwMethods.instapay ? 'تأكيد تلقائي' : undefined
+                  sub: 'غير متاح مؤقتاً — جاري التفعيل مع بوابة الدفع قريباً',
+                  badge: 'خارج الخدمة حالياً',
+                  disabled: true
                 }
               ];
 
-              const showManualRef =
-                (paymentMethod === 'vodafone_cash' && !gwMethods.wallet) ||
-                (paymentMethod === 'instapay' && !gwMethods.instapay);
+              const showManualRef = paymentMethod === 'vodafone_cash' && !gwMethods.wallet;
               const redirectOnline =
                 (paymentMethod === 'card' && gwMethods.card) ||
-                (paymentMethod === 'vodafone_cash' && gwMethods.wallet) ||
-                (paymentMethod === 'instapay' && gwMethods.instapay);
+                (paymentMethod === 'vodafone_cash' && gwMethods.wallet);
 
               return (
                 <>

@@ -303,7 +303,7 @@ export const PaymentGatewaySettingsCard: React.FC = () => {
         </label>
         <label className="flex items-center gap-2 p-2.5 rounded-xl bg-gray-50 border font-bold cursor-pointer">
           <input type="checkbox" checked={enableInstapay} onChange={e => setEnableInstapay(e.target.checked)} className="accent-[#fe9931]" />
-          <span>تحصيل إنستاباي عبر البوابة</span>
+          <span>تحصيل إنستاباي عبر البوابة <span className="text-[10px] font-normal text-amber-700">(معطّل مؤقتاً في الدفع)</span></span>
         </label>
       </div>
 

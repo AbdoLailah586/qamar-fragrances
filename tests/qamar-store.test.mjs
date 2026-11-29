@@ -2117,10 +2117,12 @@ describe('Online Payment Gateway Infrastructure (Kashier / Paymob) & Liquid Glas
     const orderSuccessSrc = readFileSync(resolve(ROOT, 'src/pages/OrderSuccess.tsx'), 'utf8');
     const trackingSrc = readFileSync(resolve(ROOT, 'src/pages/OrderTracking.tsx'), 'utf8');
     const profileSrc = readFileSync(resolve(ROOT, 'src/pages/Profile.tsx'), 'utf8');
+    const checkoutUiSrc = readFileSync(resolve(ROOT, 'src/pages/Checkout.tsx'), 'utf8');
     assert.match(orderSuccessSrc, /retryOrderPayment/);
     assert.match(orderSuccessSrc, /إعادة محاولة الدفع/);
     assert.match(trackingSrc, /retryOrderPayment/);
     assert.match(profileSrc, /retryOrderPayment/);
+    assert.match(checkoutUiSrc, /id: 'instapay'[\s\S]*badge: 'خارج الخدمة حالياً'[\s\S]*disabled: true/);
   });
 
   test('Kashier maps payment methods 1-to-1 (instapay -> instapay, vodafone_cash -> wallet, card -> card)', async () => {
