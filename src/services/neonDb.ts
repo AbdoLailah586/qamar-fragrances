@@ -213,6 +213,9 @@ export const neonDb = {
   async createOrder(order: Order): Promise<any> { return callStore('createOrder', [order]); },
   async getOrders(): Promise<Order[]> { return callStore('getOrders', []); },
   async trackOrder(number: string, phone: string): Promise<Order | null> { return callStore('trackOrder', [number, phone]); },
+  async retryOrderPayment(params: { orderNumber: string; token?: string; phone?: string }): Promise<{ success?: boolean; order_number?: string; checkoutUrl?: string }> {
+    return callStore('retryOrderPayment', [params]);
+  },
   async cancelOrder(orderId: string, reason: string, by: 'customer_whatsapp' | 'admin') {
     return callStore('cancelOrder', [orderId, reason, by]);
   },

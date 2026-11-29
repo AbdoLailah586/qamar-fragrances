@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import {
   LogOut, Package, ShieldCheck, User as UserIcon, MapPin, Pencil,
-  Trash2, Plus, X, AlertTriangle, CheckCircle2
+  Trash2, Plus, X, AlertTriangle, CheckCircle2, RotateCcw
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useStore } from '../context/StoreContext';
+import { neonDb } from '../services/neonDb';
 import { formatEGP } from '../utils/arabicNumbers';
 import { egyptianGovernorates } from '../data/governorates';
 
@@ -63,6 +64,7 @@ export const Profile: React.FC = () => {
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
+  const [retryingOrderNum, setRetryingOrderNum] = useState('');
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -343,18 +345,56 @@ export const Profile: React.FC = () => {
                   </div>
                 ) : (
                   <div className="space-y-3">
-                    {orders.map(o => (
-                      <div key={o.id} className="p-4 rounded-xl border border-gray-100 flex flex-wrap items-center justify-between gap-3 text-sm">
-                        <div>
-                          <p className="font-bold text-[#252a31]" dir="ltr">{o.order_number}</p>
-                          <p className="text-xs text-gray-500 mt-0.5">{new Date(o.created_at).toLocaleDateString('ar-EG')} • {o.items.length} عطور</p>
+                    {orders.map(o => {
+                      const canRetry =
+                        o.payment_method !== 'cod' &&
+                        o.payment_status !== 'paid' &&
+                        o.payment_status !== 'verified' &&
+                        o.order_status !== 'cancelled';
+                      return (
+                        <div key={o.id} className="p-4 rounded-xl border border-gray-100 flex flex-wrap items-center justify-between gap-3 text-sm">
+                          <div>
+                            <p className="font-bold text-[#252a31]" dir="ltr">{o.order_number}</p>
+                            <p className="text-xs text-gray-500 mt-0.5">{new Date(o.created_at).toLocaleDateString('ar-EG')} • {o.items.length} عطور</p>
+                          </div>
+                          <span className="px-3 py-1 rounded-full bg-amber-50 text-[#fe9931] text-xs font-bold">
+                            {ORDER_STATUS_AR[o.order_status] || o.order_status}
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-[#252a31]">{formatEGP(o.total)}</span>
+                            {canRetry && (
+                              <button
+                                type="button"
+                                disabled={retryingOrderNum === o.order_number}
+                                onClick={async () => {
+                                  setRetryingOrderNum(o.order_number);
+                                  setStatusBanner(null);
+                                  try {
+                                    const r = await neonDb.retryOrderPayment({
+                                      orderNumber: o.order_number,
+                                      phone: o.customer_phone
+                                    });
+                                    if (r?.checkoutUrl && typeof window !== 'undefined') {
+                                      window.location.assign(r.checkoutUrl);
+                                      return;
+                                    }
+                                    setStatusBanner({ ok: false, msg: 'تعذر فتح بوابة الدفع لهذا الطلب حالياً.' });
+                                  } catch (err: any) {
+                                    setStatusBanner({ ok: false, msg: err?.message || 'تعذر إعادة محاولة الدفع.' });
+                                  } finally {
+                                    setRetryingOrderNum('');
+                                  }
+                                }}
+                                className="px-3 py-1.5 rounded-full bg-[#fe9931] hover:bg-[#e88722] text-white text-xs font-bold flex items-center gap-1 disabled:opacity-60"
+                              >
+                                <RotateCcw className={`w-3.5 h-3.5 ${retryingOrderNum === o.order_number ? 'animate-spin' : ''}`} />
+                                <span>إعادة الدفع</span>
+                              </button>
+                            )}
+                          </div>
                         </div>
-                        <span className="px-3 py-1 rounded-full bg-amber-50 text-[#fe9931] text-xs font-bold">
-                          {ORDER_STATUS_AR[o.order_status] || o.order_status}
-                        </span>
-                        <span className="font-bold text-[#252a31]">{formatEGP(o.total)}</span>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { PackageSearch, CheckCircle2 } from 'lucide-react';
+import { PackageSearch, CheckCircle2, RotateCcw } from 'lucide-react';
 import { neonDb } from '../services/neonDb';
 import { formatEGP } from '../utils/arabicNumbers';
 import type { Order } from '../types';
@@ -20,6 +20,28 @@ export const OrderTracking: React.FC = () => {
   const [order, setOrder] = useState<Order | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+
+  const handleRetryPayment = async () => {
+    if (!order || retrying) return;
+    setRetrying(true);
+    setError('');
+    try {
+      const res = await neonDb.retryOrderPayment({
+        orderNumber: order.order_number,
+        phone: phone || order.customer_phone
+      });
+      if (res?.checkoutUrl && typeof window !== 'undefined') {
+        window.location.assign(res.checkoutUrl);
+        return;
+      }
+      setError('تعذر فتح صفحة الدفع حالياً.');
+    } catch (err: any) {
+      setError(err?.message || 'تعذر إعادة محاولة الدفع.');
+    } finally {
+      setRetrying(false);
+    }
+  };
 
   const search = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -76,7 +98,33 @@ export const OrderTracking: React.FC = () => {
               <p>العميل: <strong className="text-[#252a31]">{order.customer_name}</strong></p>
               <p>العنوان: {order.governorate} - {order.address_details}</p>
               <p>الإجمالي: <strong className="text-[#fe9931]">{formatEGP(order.total)}</strong></p>
+              <p>
+                حالة الدفع:{' '}
+                <strong className={order.payment_status === 'paid' || order.payment_status === 'verified' ? 'text-green-600' : 'text-red-600'}>
+                  {order.payment_status === 'paid' || order.payment_status === 'verified'
+                    ? 'مدفوع ✓'
+                    : order.payment_status === 'failed'
+                      ? 'لم يكتمل الدفع الإلكتروني'
+                      : order.payment_method === 'cod'
+                        ? 'الدفع عند الاستلام'
+                        : 'بانتظار إتمام الدفع'}
+                </strong>
+              </p>
             </div>
+            {order.payment_method !== 'cod' &&
+              order.payment_status !== 'paid' &&
+              order.payment_status !== 'verified' &&
+              order.order_status !== 'cancelled' && (
+                <button
+                  type="button"
+                  disabled={retrying}
+                  onClick={handleRetryPayment}
+                  className="w-full py-2.5 rounded-full bg-[#fe9931] hover:bg-[#e88722] text-white font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-60"
+                >
+                  <RotateCcw className={`w-4 h-4 ${retrying ? 'animate-spin' : ''}`} />
+                  <span>{retrying ? 'جاري التحويل للدفع...' : 'إعادة محاولة الدفع أونلاين الآن'}</span>
+                </button>
+              )}
           </div>
         )}
       </div>

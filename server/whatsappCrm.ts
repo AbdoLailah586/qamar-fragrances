@@ -8,6 +8,7 @@ export const DEFAULT_WHATSAPP_AUTO_TRIGGERS: WhatsAppAutoTriggers = {
   admin_new_order: false,
   admin_payment_success: false,
   admin_payment_failed: false,
+  payment_failed_customer: false,
   order_confirmed: false,
   payment_verified: false,
   processing: false,
@@ -21,6 +22,7 @@ const AUTO_TRIGGER_KEYS: WhatsAppAutoTriggerKey[] = [
   'admin_new_order',
   'admin_payment_success',
   'admin_payment_failed',
+  'payment_failed_customer',
   'order_confirmed',
   'payment_verified',
   'processing',
@@ -48,6 +50,7 @@ export function resolveWhatsAppAutoTriggers(settings?: any): WhatsAppAutoTrigger
     admin_new_order: adminFlag,
     admin_payment_success: false,
     admin_payment_failed: false,
+    payment_failed_customer: false,
     order_confirmed: orderFlag,
     payment_verified: statusFlag,
     processing: statusFlag,
@@ -120,9 +123,21 @@ export const DEFAULT_WHATSAPP_TEMPLATES: Required<WhatsAppTemplates> = {
     `💡 *التشخيص والتفسير:* {diagnostic_hint}`,
     `👤 العميل: *{customer_name}* ({customer_phone})`,
     `🌐 IP العميل: {client_ip}`,
+    `🔗 *رابط إعادة الدفع للعميل:* {retry_payment_url}`,
     ``,
-    `💬 *تواصل مع العميل للمتابعة أو إرسال رابط بديل:*`,
+    `💬 *تواصل مع العميل للمتابعة:*`,
     `{customer_wa_link}`
+  ].join('\n'),
+  payment_failed_customer: [
+    `⚠️ *عذراً يا {customer_name}، لم تكتمل عملية الدفع — قمر للعطور*`,
+    ``,
+    `طلبك رقم *#{order_number}* بمبلغ *{total} ج.م.* ما زال مسجلاً لدينا، ولكن عملية الدفع الإلكتروني لم تتم.`,
+    `📌 *السبب:* {failure_reason}`,
+    ``,
+    `💳 *لإعادة محاولة الدفع بضغطة واحدة عبر الرابط الآمن التالي:*`,
+    `{retry_payment_url}`,
+    ``,
+    `كما يمكنك الرد على هذه الرسالة وسنساعدك فوراً أو نُكمل الطلب بالطريقة التي تناسبك 🖤✨`
   ].join('\n'),
   payment_verified: [
     `*تم تأكيد الدفع بنجاح - قمر للعطور* 💳✅`,
@@ -203,6 +218,7 @@ export interface GatewayTransactionMeta {
   gatewayMessageEn?: string;
   diagnosticHint?: string;
   clientIp?: string;
+  retryPaymentUrl?: string;
   amount?: number | string;
 }
 
@@ -267,6 +283,7 @@ export function buildServerOrderWhatsAppMessage(
   const gatewayMessageEn = cleanMeta(meta?.gatewayMessageEn, '-');
   const diagnosticHint = cleanMeta(meta?.diagnosticHint, 'راجع تفاصيل العملية في لوحة التاجر.');
   const clientIp = cleanMeta(meta?.clientIp, 'غير متاح');
+  const retryPaymentUrl = cleanMeta(meta?.retryPaymentUrl, '');
   const customerConfirmDraft = `أهلاً بك يا ${order.customer_name || 'عميلنا العزيز'} من قمر للعطور ✨\nبخصوص طلبك رقم *#${order.order_number || order.id || ''}* بإجمالي *${Math.round(effectiveTotalNum)} ج.م.* (${paymentLabel}).\nنرجو تأكيد بيانات الطلب وطريقة الدفع لتجهيز طلبك وشحنه فوراً.`;
   const customerWaLink = customerWaPhone
     ? `https://wa.me/${customerWaPhone}?text=${encodeURIComponent(customerConfirmDraft)}`
@@ -297,6 +314,7 @@ export function buildServerOrderWhatsAppMessage(
     gateway_message_en: gatewayMessageEn,
     diagnostic_hint: diagnosticHint,
     client_ip: clientIp,
+    retry_payment_url: retryPaymentUrl,
     cod_due: codDue,
     governorate: order.governorate || '',
     address: address || order.governorate || '',
@@ -317,6 +335,9 @@ export function buildServerOrderWhatsAppMessage(
     }
     if (type === 'admin_payment_failed' && meta?.failureReason && !rendered.includes(meta.failureReason)) {
       extras.push(`📌 سبب الفشل: ${meta.failureReason}`);
+    }
+    if (type === 'payment_failed_customer' && retryPaymentUrl && !rendered.includes(retryPaymentUrl)) {
+      extras.push(`💳 رابط إعادة محاولة الدفع:\n${retryPaymentUrl}`);
     }
     if (mapsUrl && (type === 'order_confirmed' || type === 'shipped' || type === 'admin_new_order') && !rendered.includes(mapsUrl)) {
       extras.push(`🗺️ موقع التوصيل: ${mapsUrl}`);

@@ -34,6 +34,11 @@ const AUTO_TRIGGER_OPTIONS: Array<{
     desc: 'يرسل لأرقام الإدارة فور رفض أو فشل أي محاولة دفع عبر البوابة مع كود الرد وسبب الفشل التفصيلي.'
   },
   {
+    key: 'payment_failed_customer',
+    title: 'إبلاغ العميل على الواتساب عند فشل الدفع + رابط إعادة المحاولة',
+    desc: 'يرسل للعميل فور فشل الدفع الإلكتروني ليخبره أن الطلب مسجل ويوفر له رابطاً لإعادة محاولة الدفع فوراً.'
+  },
+  {
     key: 'order_confirmed',
     title: 'تأكيد الأوردر للعميل (Confirm Order)',
     desc: 'يرسل للعميل رسالة تأكيد استلام/اعتماد الطلب.'
@@ -74,6 +79,7 @@ const DEFAULT_TRIGGERS_STATE: WhatsAppAutoTriggers = {
   admin_new_order: false,
   admin_payment_success: false,
   admin_payment_failed: false,
+  payment_failed_customer: false,
   order_confirmed: false,
   payment_verified: false,
   processing: false,
@@ -87,14 +93,15 @@ const TEMPLATE_LABELS: { key: keyof WhatsAppTemplates; title: string; desc: stri
   { key: 'admin_new_order', title: '١. تنبيه الأدمن الفوري عند طلب جديد (يُرسل للإدارة)', desc: 'يُرسل لرقم/أرقام الأدمن بكل بيانات العميل والطلب وطريقة الدفع ورابط الشات المباشر لتأكيد الطلب مع العميل.' },
   { key: 'admin_payment_success', title: '٢. تنبيه الأدمن عند نجاح معاملة دفع إلكتروني (يُرسل للإدارة)', desc: 'يُرسل تلقائياً للإدارة عند نجاح الدفع أونلاين مع مرجع العملية والمبلغ والوسيلة.' },
   { key: 'admin_payment_failed', title: '٣. تنبيه الأدمن عند فشل معاملة دفع + سبب الفشل (يُرسل للإدارة)', desc: 'يُرسل تلقائياً للإدارة عند رفض أو فشل العملية مع كود الرد ({response_code}) وسبب الفشل ({failure_reason}).' },
-  { key: 'order_confirmed', title: '٤. تأكيد استلام الطلب (يُرسل للعميل)', desc: 'رسالة تأكيد استلام أو اعتماد الطلب للعميل.' },
-  { key: 'payment_verified', title: '٥. تأكيد الدفع الإلكتروني (يُرسل للعميل)', desc: 'رسالة تأكيد مراجعة أو سداد قيمة الطلب.' },
-  { key: 'processing', title: '٦. تجهيز الطلب وتسليمه لشركة الشحن', desc: 'يُرسل عند تحويل الحالة إلى processing (تسليم لشركة الشحن).' },
-  { key: 'shipped', title: '٧. تم شحن الطلب مع المندوب', desc: 'يُرسل عند التغليف أو تحويل الحالة إلى shipped.' },
-  { key: 'out_for_delivery', title: '٨. الشحنة في طريقها للتسليم اليوم', desc: 'يُرسل عند تحويل الحالة إلى out_for_delivery.' },
-  { key: 'delivered', title: '٩. تم تسليم الطلب بنجاح', desc: 'رسالة تهنئة بعد التسليم.' },
-  { key: 'cancelled', title: '١٠. إلغاء الطلب', desc: 'إشعار مهذب عند إلغاء الطلب.' },
-  { key: 'review_request', title: '١١. طلب تقييم العطر ⭐', desc: 'إشعار سريع بعد التسليم لطلب رأي العميل.' }
+  { key: 'payment_failed_customer', title: '٤. رسالة للعميل عند عدم اكتمال الدفع + رابط إعادة المحاولة (يُرسل للعميل)', desc: 'يرسل للعميل إشعاراً أن طلبه مسجل مع رابط الدفع المباشر ({retry_payment_url}).' },
+  { key: 'order_confirmed', title: '٥. تأكيد استلام الطلب (يُرسل للعميل)', desc: 'رسالة تأكيد استلام أو اعتماد الطلب للعميل.' },
+  { key: 'payment_verified', title: '٦. تأكيد الدفع الإلكتروني (يُرسل للعميل)', desc: 'رسالة تأكيد مراجعة أو سداد قيمة الطلب.' },
+  { key: 'processing', title: '٧. تجهيز الطلب وتسليمه لشركة الشحن', desc: 'يُرسل عند تحويل الحالة إلى processing (تسليم لشركة الشحن).' },
+  { key: 'shipped', title: '٨. تم شحن الطلب مع المندوب', desc: 'يُرسل عند التغليف أو تحويل الحالة إلى shipped.' },
+  { key: 'out_for_delivery', title: '٩. الشحنة في طريقها للتسليم اليوم', desc: 'يُرسل عند تحويل الحالة إلى out_for_delivery.' },
+  { key: 'delivered', title: '١٠. تم تسليم الطلب بنجاح', desc: 'رسالة تهنئة بعد التسليم.' },
+  { key: 'cancelled', title: '١١. إلغاء الطلب', desc: 'إشعار مهذب عند إلغاء الطلب.' },
+  { key: 'review_request', title: '١٢. طلب تقييم العطر ⭐', desc: 'إشعار سريع بعد التسليم لطلب رأي العميل.' }
 ];
 
 export const SystemAdminPanel: React.FC<{ section: 'users' | 'security' | 'settings' | 'whatsapp' | 'emails' }> = ({ section }) => {
@@ -143,6 +150,7 @@ export const SystemAdminPanel: React.FC<{ section: 'users' | 'security' | 'setti
             admin_new_order: cfg.auto_alert_admin_on_order === true,
             admin_payment_success: false,
             admin_payment_failed: false,
+            payment_failed_customer: false,
             order_confirmed: cfg.auto_send_on_order === true,
             payment_verified: cfg.auto_send_on_status_change === true,
             processing: cfg.auto_send_on_status_change === true,
@@ -164,6 +172,7 @@ export const SystemAdminPanel: React.FC<{ section: 'users' | 'security' | 'setti
       admin_new_order: enabled,
       admin_payment_success: enabled,
       admin_payment_failed: enabled,
+      payment_failed_customer: enabled,
       order_confirmed: enabled,
       payment_verified: enabled,
       processing: enabled,
@@ -517,7 +526,7 @@ export const SystemAdminPanel: React.FC<{ section: 'users' | 'security' | 'setti
               <div>
                 <p className="font-extrabold text-sm text-[#252a31]">قوالب الرسائل الجاهزة لقمر للعطور</p>
                 <p className="text-[11px] text-gray-500 mt-0.5">
-                  المتغيرات المتاحة: <code dir="ltr" className="bg-gray-100 px-1.5 py-0.5 rounded">{'{customer_name} {customer_phone} {customer_whatsapp} {customer_wa_link} {order_number} {items} {total} {shipping_fee} {payment_method} {payment_reference} {gateway_provider} {gateway_mode} {acquirer_info} {kashier_order_ref} {card_info} {card_holder} {card_expiry} {response_code} {failure_reason} {gateway_message_en} {diagnostic_hint} {client_ip} {governorate} {address} {maps_url} {courier_name} {cod_due}'}</code>
+                  المتغيرات المتاحة: <code dir="ltr" className="bg-gray-100 px-1.5 py-0.5 rounded">{'{customer_name} {customer_phone} {customer_whatsapp} {customer_wa_link} {order_number} {items} {total} {shipping_fee} {payment_method} {payment_reference} {gateway_provider} {gateway_mode} {acquirer_info} {kashier_order_ref} {card_info} {card_holder} {card_expiry} {response_code} {failure_reason} {gateway_message_en} {diagnostic_hint} {client_ip} {retry_payment_url} {governorate} {address} {maps_url} {courier_name} {cod_due}'}</code>
                 </p>
               </div>
               <button

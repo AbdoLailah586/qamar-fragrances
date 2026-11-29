@@ -19,6 +19,7 @@ export const PaymentGatewaySettingsCard: React.FC = () => {
   const [enableInstapay, setEnableInstapay] = useState(false);
   const [alertAdminSuccess, setAlertAdminSuccess] = useState(false);
   const [alertAdminFailed, setAlertAdminFailed] = useState(false);
+  const [alertCustomerFailed, setAlertCustomerFailed] = useState(false);
 
   const [hasApiKey, setHasApiKey] = useState(false);
   const [hasSecretKey, setHasSecretKey] = useState(false);
@@ -37,6 +38,7 @@ export const PaymentGatewaySettingsCard: React.FC = () => {
       if (waCfg?.whatsapp_auto_triggers && typeof waCfg.whatsapp_auto_triggers === 'object') {
         setAlertAdminSuccess(Boolean(waCfg.whatsapp_auto_triggers.admin_payment_success));
         setAlertAdminFailed(Boolean(waCfg.whatsapp_auto_triggers.admin_payment_failed));
+        setAlertCustomerFailed(Boolean(waCfg.whatsapp_auto_triggers.payment_failed_customer));
       }
       if (!cfg) return;
       setProvider(cfg.provider || 'none');
@@ -86,7 +88,8 @@ export const PaymentGatewaySettingsCard: React.FC = () => {
         await neonDb.saveWhatsAppAdminConfig({
           whatsapp_auto_triggers: {
             admin_payment_success: alertAdminSuccess,
-            admin_payment_failed: alertAdminFailed
+            admin_payment_failed: alertAdminFailed,
+            payment_failed_customer: alertCustomerFailed
           }
         }).catch(() => {});
         setApiKey('');
@@ -304,7 +307,7 @@ export const PaymentGatewaySettingsCard: React.FC = () => {
         </label>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 p-3 rounded-xl bg-green-50/50 border border-green-200">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 p-3 rounded-xl bg-green-50/50 border border-green-200">
         <label className="flex items-start gap-2 cursor-pointer font-bold text-[#252a31]">
           <input
             type="checkbox"
@@ -313,8 +316,8 @@ export const PaymentGatewaySettingsCard: React.FC = () => {
             className="mt-0.5 accent-[#fe9931]"
           />
           <span>
-            تنبيه الإدارة على الواتساب عند نجاح أي معاملة دفع
-            <span className="block text-[10px] text-gray-500 font-normal">يرسل رسالة فورية برقم الطلب والمبلغ ومرجع العملية</span>
+            تنبيه الإدارة عند نجاح أي دفع
+            <span className="block text-[10px] text-gray-500 font-normal">رسالة واتساب للإدارة بالمبلغ والمرجع</span>
           </span>
         </label>
         <label className="flex items-start gap-2 cursor-pointer font-bold text-[#252a31]">
@@ -325,8 +328,20 @@ export const PaymentGatewaySettingsCard: React.FC = () => {
             className="mt-0.5 accent-[#fe9931]"
           />
           <span>
-            تنبيه الإدارة على الواتساب عند فشل أي معاملة + سبب الفشل
-            <span className="block text-[10px] text-gray-500 font-normal">يرسل كود الرد وسبب رفض البطاقة/المحفظة ورابط واتساب العميل</span>
+            تنبيه الإدارة عند فشل أي دفع + السبب
+            <span className="block text-[10px] text-gray-500 font-normal">كود البنك والبطاقة والسبب التفصيلي</span>
+          </span>
+        </label>
+        <label className="flex items-start gap-2 cursor-pointer font-bold text-[#252a31]">
+          <input
+            type="checkbox"
+            checked={alertCustomerFailed}
+            onChange={e => setAlertCustomerFailed(e.target.checked)}
+            className="mt-0.5 accent-[#fe9931]"
+          />
+          <span>
+            إبلاغ العميل على الواتساب + رابط إعادة الدفع
+            <span className="block text-[10px] text-gray-500 font-normal">يرسل للعميل بأن الدفع لم يتم مع رابط إعادة المحاولة</span>
           </span>
         </label>
       </div>

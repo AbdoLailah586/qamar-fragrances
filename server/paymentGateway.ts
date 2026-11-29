@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { logAudit, mapRowToOrder } from './store.js';
-import { buildServerOrderWhatsAppMessage, dispatchWhatsAppViaCrm, resolveCrmConfig } from './whatsappCrm.js';
+import { buildServerOrderWhatsAppMessage, dispatchWhatsAppViaCrm, resolveCrmConfig, type GatewayTransactionMeta } from './whatsappCrm.js';
+import { normalizePhone } from '../src/utils/deliveryAddress.js';
 
 export type PaymentGatewayProvider = 'none' | 'kashier' | 'paymob';
 export type PaymentGatewayMode = 'test' | 'live';
@@ -457,11 +458,62 @@ export async function ensurePaymentTransactionsTable(sql: any) {
   await sql.query(`ALTER TABLE payment_transactions ADD COLUMN IF NOT EXISTS response_code VARCHAR(80);`).catch(() => {});
 }
 
-export function resolveRequestOrigin(req: any, fallbackOrigin = 'https://qamar-fragrances.com'): string {
+export function resolveRequestOrigin(req: any, fallbackOrigin = 'https://qamar-fragrances.vercel.app'): string {
   const host = String(req?.headers?.['x-forwarded-host'] || req?.headers?.host || '').trim();
   if (!host) return fallbackOrigin;
   const proto = String(req?.headers?.['x-forwarded-proto'] || (/^(localhost|127\.0\.0\.1)(:|$)/i.test(host) ? 'http' : 'https')).trim();
   return `${proto}://${host}`;
+}
+
+export function normalizeBaseOrderNumber(rawOrderNumber: string): string {
+  return cleanText(rawOrderNumber).replace(/--TRY-[A-Za-z0-9]+$/i, '');
+}
+
+function getRetryTokenSecret(settings?: any): string {
+  const cfg = resolvePaymentGatewayConfig(settings);
+  return String(
+    process.env.SESSION_SECRET ||
+      process.env.SHIELD_SECRET ||
+      cfg.apiKey ||
+      cfg.secretKey ||
+      'qamar-retry-hmac-secret-2026'
+  );
+}
+
+export function buildRetryPaymentToken(orderNumber: string, customerPhone: string, settings?: any): string {
+  const baseOrder = normalizeBaseOrderNumber(orderNumber).toUpperCase();
+  const normPhone = normalizePhone(String(customerPhone || '')) || 'guest';
+  if (!baseOrder) return '';
+  return createHmac('sha256', getRetryTokenSecret(settings))
+    .update(`retry:${baseOrder}:${normPhone}`)
+    .digest('hex')
+    .slice(0, 32);
+}
+
+export function verifyRetryPaymentToken(
+  orderNumber: string,
+  customerPhone: string,
+  token: string,
+  settings?: any
+): boolean {
+  const cleanTok = String(token || '').trim().toLowerCase();
+  if (!cleanTok || !orderNumber) return false;
+  const expectedWithPhone = buildRetryPaymentToken(orderNumber, customerPhone, settings);
+  if (expectedWithPhone && safeHexEqual(cleanTok, expectedWithPhone)) return true;
+  const expectedGuestFallback = buildRetryPaymentToken(orderNumber, '', settings);
+  return Boolean(expectedGuestFallback && safeHexEqual(cleanTok, expectedGuestFallback));
+}
+
+export function buildRetryPaymentUrl(
+  baseUrl: string,
+  orderNumber: string,
+  customerPhone: string,
+  settings?: any
+): string {
+  const cleanBase = String(baseUrl || 'https://qamar-fragrances.vercel.app').replace(/\/+$/, '');
+  const baseOrder = normalizeBaseOrderNumber(orderNumber);
+  const token = buildRetryPaymentToken(baseOrder, customerPhone, settings);
+  return `${cleanBase}/api/payment-callback?action=retry&order=${encodeURIComponent(baseOrder)}&token=${token}`;
 }
 
 export async function createGatewayCheckoutSession(
@@ -471,6 +523,7 @@ export async function createGatewayCheckoutSession(
     baseUrl: string;
     settings?: any;
     successPathPrefix?: string;
+    isRetry?: boolean;
     fetchFn?: typeof fetch;
   }
 ): Promise<{
@@ -491,7 +544,10 @@ export async function createGatewayCheckoutSession(
   }
 
   const txnId = `txn-${Date.now()}-${randomBytes(4).toString('hex')}`;
-  const orderNumber = String(params.order.order_number || params.order.id);
+  const orderNumber = normalizeBaseOrderNumber(String(params.order.order_number || params.order.id));
+  const gatewayOrderNumber = params.isRetry
+    ? `${orderNumber}--TRY-${randomBytes(3).toString('hex').toUpperCase()}`
+    : orderNumber;
   const orderId = String(params.order.id || orderNumber);
   const amountFixed = amountNum.toFixed(2);
   const cleanBase = params.baseUrl.replace(/\/+$/, '');
@@ -512,7 +568,7 @@ export async function createGatewayCheckoutSession(
     const serverWebhook = `${callbackBase}?provider=kashier`;
     const hash = buildKashierOrderHash({
       merchantId: cfg.merchantId,
-      orderId: orderNumber,
+      orderId: gatewayOrderNumber,
       amount: amountFixed,
       currency: 'EGP',
       apiKey: cfg.apiKey
@@ -539,7 +595,7 @@ export async function createGatewayCheckoutSession(
           body: JSON.stringify({
             amount: amountFixed,
             currency: 'EGP',
-            order: orderNumber,
+            order: gatewayOrderNumber,
             merchantId: cfg.merchantId,
             type: 'one-time',
             allowedMethods,
@@ -547,6 +603,7 @@ export async function createGatewayCheckoutSession(
             failureRedirect: true,
             serverWebhook,
             display: 'ar',
+            metaData: { merchantOrderNumber: orderNumber, isRetry: Boolean(params.isRetry) },
             customer: {
               email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(params.order.customer_email || '').trim())
                 ? String(params.order.customer_email).trim()
@@ -571,7 +628,7 @@ export async function createGatewayCheckoutSession(
     if (!checkoutUrl) {
       const sp = new URLSearchParams({
         merchantId: cfg.merchantId,
-        orderId: orderNumber,
+        orderId: gatewayOrderNumber,
         amount: amountFixed,
         currency: 'EGP',
         hash,
@@ -632,7 +689,7 @@ export async function createGatewayCheckoutSession(
         floor: 'NA',
         building: 'NA'
       },
-      special_reference: orderNumber,
+      special_reference: gatewayOrderNumber,
       notification_url: `${callbackBase}?provider=paymob`,
       redirection_url: `${callbackBase}?provider=paymob`
     })
@@ -651,27 +708,107 @@ export async function createGatewayCheckoutSession(
   return { provider: 'paymob', mode: cfg.mode, checkoutUrl, transactionId: txnId };
 }
 
+async function hasRecentGatewayNotification(
+  sql: any,
+  orderNumber: string,
+  notificationType: 'admin_payment_failed' | 'payment_failed_customer',
+  gatewayTxnId: string
+): Promise<boolean> {
+  const dupRows = await sql`
+    SELECT id FROM whatsapp_notifications
+    WHERE order_number = ${orderNumber}
+      AND notification_type = ${notificationType}
+      AND (
+        (NULLIF(${gatewayTxnId}, '') IS NOT NULL AND message_text LIKE '%' || ${gatewayTxnId} || '%')
+        OR created_at > NOW() - INTERVAL '90 seconds'
+      )
+    LIMIT 1;
+  `.catch(() => []);
+  return Array.isArray(dupRows) && dupRows.length > 0;
+}
+
+export async function retryGatewayPaymentForOrder(
+  sql: any,
+  params: {
+    orderNumber: string;
+    token?: string;
+    phone?: string;
+    userEmail?: string;
+    baseUrl: string;
+    settings?: any;
+    fetchFn?: typeof fetch;
+  }
+): Promise<{
+  ok: boolean;
+  status: number;
+  checkoutUrl?: string;
+  orderNumber?: string;
+  alreadyPaid?: boolean;
+  error?: string;
+}> {
+  const baseOrder = normalizeBaseOrderNumber(String(params.orderNumber || '').replace(/^#/, '')).toUpperCase();
+  if (!/^QMR-[A-Z0-9-]{4,80}$/.test(baseOrder)) {
+    return { ok: false, status: 400, error: 'رقم الطلب غير صالح.' };
+  }
+
+  const rows = await sql`SELECT * FROM orders WHERE upper(order_number) = ${baseOrder} LIMIT 1;`.catch(() => []);
+  if (!rows?.[0]) {
+    return { ok: false, status: 404, error: 'لم يتم العثور على هذا الطلب.' };
+  }
+  const ord = mapRowToOrder(rows[0]);
+
+  const tokenOk = verifyRetryPaymentToken(ord.order_number, ord.customer_phone, params.token || '', params.settings);
+  const phoneOk = Boolean(
+    params.phone && normalizePhone(params.phone) && normalizePhone(params.phone) === normalizePhone(ord.customer_phone)
+  );
+  const emailOk = Boolean(
+    params.userEmail && ord.customer_email && params.userEmail.toLowerCase() === ord.customer_email.toLowerCase()
+  );
+  if (!tokenOk && !phoneOk && !emailOk) {
+    return { ok: false, status: 403, error: 'غير مصرح بإعادة محاولة الدفع لهذا الطلب. تأكد من رقم الهاتف أو افتح الرابط المرسل لك.' };
+  }
+
+  if (ord.payment_status === 'paid' || ord.payment_status === 'verified') {
+    return { ok: false, status: 409, orderNumber: ord.order_number, alreadyPaid: true, error: 'تم سداد هذا الطلب بالفعل!' };
+  }
+  if (ord.order_status === 'cancelled') {
+    return { ok: false, status: 400, orderNumber: ord.order_number, error: 'لا يمكن إعادة دفع طلب ملغي.' };
+  }
+
+  const cfg = resolvePaymentGatewayConfig(params.settings);
+  if (!cfg.configured || cfg.provider === 'none') {
+    return { ok: false, status: 400, orderNumber: ord.order_number, error: 'بوابة الدفع الإلكتروني غير مفعلة حالياً.' };
+  }
+
+  const desiredMethod = normalizeGatewayMethod(ord.payment_method);
+  let retryMethod = ord.payment_method;
+  if (desiredMethod === 'cod' || !(cfg.methods as any)[desiredMethod]) {
+    if (cfg.methods.card) retryMethod = 'card';
+    else if (cfg.methods.wallet) retryMethod = 'vodafone_cash';
+    else if (cfg.methods.instapay) retryMethod = 'instapay';
+    else return { ok: false, status: 400, orderNumber: ord.order_number, error: 'لا توجد وسيلة دفع أونلاين مفعلة حالياً.' };
+  }
+
+  try {
+    const session = await createGatewayCheckoutSession(sql, {
+      order: { ...ord, payment_method: retryMethod },
+      baseUrl: params.baseUrl,
+      settings: params.settings,
+      isRetry: true,
+      fetchFn: params.fetchFn
+    });
+    return { ok: true, status: 200, checkoutUrl: session.checkoutUrl, orderNumber: ord.order_number };
+  } catch (err: any) {
+    return { ok: false, status: 500, orderNumber: ord.order_number, error: err?.message || 'تعذر إنشاء رابط الدفع الجديد.' };
+  }
+}
+
 async function dispatchAdminGatewayAlerts(params: {
   sql: any;
   settings: any;
   type: 'admin_payment_success' | 'admin_payment_failed';
   order: any;
-  meta: {
-    gatewayProvider: string;
-    gatewayMode?: string;
-    acquirerInfo?: string;
-    paymentReference: string;
-    kashierOrderRef?: string;
-    cardInfo?: string;
-    cardHolder?: string;
-    cardExpiry?: string;
-    responseCode?: string;
-    failureReason?: string;
-    gatewayMessageEn?: string;
-    diagnosticHint?: string;
-    clientIp?: string;
-    amount?: number | string;
-  };
+  meta: GatewayTransactionMeta;
   dispatchWhatsApp: typeof dispatchWhatsAppViaCrm;
 }) {
   const crm = resolveCrmConfig(params.settings);
@@ -697,6 +834,7 @@ export async function processPaymentGatewayCallback(params: {
   body: any;
   headers: Record<string, any>;
   settings: any;
+  baseUrl?: string;
   dispatchWhatsApp?: typeof dispatchWhatsAppViaCrm;
   fetchFn?: typeof fetch;
 }): Promise<{
@@ -707,6 +845,7 @@ export async function processPaymentGatewayCallback(params: {
   configured?: boolean;
   orderNumber: string;
   gatewayTxnId: string;
+  retryToken?: string;
   responseCode?: string;
   failureReason?: string;
   error?: string;
@@ -830,6 +969,8 @@ export async function processPaymentGatewayCallback(params: {
     return { verified: false, paid: false, pending: false, orderNumber: '', gatewayTxnId: '', error: 'Unsupported provider' };
   }
 
+  orderNumber = normalizeBaseOrderNumber(orderNumber);
+
   if (!verified || !orderNumber) {
     return { verified, paid: false, pending: false, orderNumber, gatewayTxnId, error: 'Signature verification failed' };
   }
@@ -872,6 +1013,9 @@ export async function processPaymentGatewayCallback(params: {
 
   const dispatch = params.dispatchWhatsApp || dispatchWhatsAppViaCrm;
   const crm = resolveCrmConfig(params.settings);
+  let retryToken = '';
+  const publicBase = String(params.baseUrl || process.env.PUBLIC_APP_URL || 'https://qamar-fragrances.vercel.app').replace(/\/+$/, '');
+
   const sharedAlertMeta = {
     gatewayProvider: provider,
     gatewayMode: cfg.mode,
@@ -948,9 +1092,13 @@ export async function processPaymentGatewayCallback(params: {
           customer_name: cardHolder || 'عميل بوابة الدفع',
           customer_phone: '',
           total: Number(callbackAmount || 0),
-          payment_method: 'card',
-          payment_status: 'failed'
+          payment_method: 'card' as const,
+          payment_status: 'failed' as const
         };
+
+    retryToken = buildRetryPaymentToken(ord.order_number, ord.customer_phone || '', params.settings);
+    const retryPaymentUrl = buildRetryPaymentUrl(publicBase, ord.order_number, ord.customer_phone || '', params.settings);
+    const failMeta: GatewayTransactionMeta = { ...sharedAlertMeta, retryPaymentUrl, amount: callbackAmount ?? ord.total };
 
     await logAudit({
       actorName: `Gateway (${provider})`,
@@ -961,32 +1109,35 @@ export async function processPaymentGatewayCallback(params: {
       after: { payment_status: 'failed', gatewayTxnId, provider, responseCode, failureReason, cardInfo, acquirerInfo }
     }).catch(() => {});
 
-    let alreadyAlerted = false;
     if (crm.configured && crm.shouldAutoSend('admin_payment_failed')) {
-      const dupRows = await params.sql`
-        SELECT id FROM whatsapp_notifications
-        WHERE order_number = ${orderNumber}
-          AND notification_type = 'admin_payment_failed'
-          AND (
-            (NULLIF(${gatewayTxnId}, '') IS NOT NULL AND message_text LIKE '%' || ${gatewayTxnId} || '%')
-            OR created_at > NOW() - INTERVAL '90 seconds'
-          )
-        LIMIT 1;
-      `.catch(() => []);
-      alreadyAlerted = Array.isArray(dupRows) && dupRows.length > 0;
+      const alreadyAdminAlerted = await hasRecentGatewayNotification(params.sql, orderNumber, 'admin_payment_failed', gatewayTxnId);
+      if (!alreadyAdminAlerted) {
+        await dispatchAdminGatewayAlerts({
+          sql: params.sql,
+          settings: params.settings,
+          type: 'admin_payment_failed',
+          order: ord,
+          meta: failMeta,
+          dispatchWhatsApp: dispatch
+        });
+      }
     }
 
-    if (!alreadyAlerted) {
-      await dispatchAdminGatewayAlerts({
-        sql: params.sql,
-        settings: params.settings,
-        type: 'admin_payment_failed',
-        order: ord,
-        meta: { ...sharedAlertMeta, amount: callbackAmount ?? ord.total },
-        dispatchWhatsApp: dispatch
-      });
+    const customerPhoneTarget = (ord as any).customer_whatsapp || ord.customer_phone;
+    if (crm.configured && crm.shouldAutoSend('payment_failed_customer') && customerPhoneTarget) {
+      const alreadyCustAlerted = await hasRecentGatewayNotification(params.sql, orderNumber, 'payment_failed_customer', gatewayTxnId);
+      if (!alreadyCustAlerted) {
+        await dispatch(params.sql, {
+          recipient: customerPhoneTarget,
+          text: buildServerOrderWhatsAppMessage('payment_failed_customer', ord, params.settings, undefined, failMeta),
+          type: 'payment_failed_customer',
+          orderId: (ord as any).id,
+          orderNumber: ord.order_number,
+          settings: params.settings
+        }).catch(() => {});
+      }
     }
   }
 
-  return { verified: true, paid, pending, orderNumber, gatewayTxnId, responseCode, failureReason };
+  return { verified: true, paid, pending, orderNumber, gatewayTxnId, retryToken, responseCode, failureReason };
 }

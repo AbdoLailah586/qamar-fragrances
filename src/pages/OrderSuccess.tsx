@@ -1,19 +1,23 @@
-import React, { useMemo } from 'react';
-import { CheckCircle2, MessageCircle, Search, AlertTriangle, Clock } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { CheckCircle2, MessageCircle, Search, AlertTriangle, Clock, RotateCcw } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
+import { neonDb } from '../services/neonDb';
 import { formatEGP } from '../utils/arabicNumbers';
 import { buildQamarOrderWhatsAppMessage, whatsappUrl } from '../utils/whatsappService';
 
 export const OrderSuccess: React.FC = () => {
   const { currentOrder, orders, settings, navigate } = useStore();
+  const [retrying, setRetrying] = useState(false);
+  const [retryError, setRetryError] = useState('');
 
   const urlPaymentState = useMemo(() => {
-    if (typeof window === 'undefined') return { orderParam: '', paymentParam: '', reasonParam: '' };
+    if (typeof window === 'undefined') return { orderParam: '', paymentParam: '', reasonParam: '', retryToken: '' };
     const sp = new URLSearchParams(window.location.search);
     return {
       orderParam: (sp.get('order') || '').trim(),
       paymentParam: (sp.get('payment') || '').trim().toLowerCase(),
-      reasonParam: (sp.get('reason') || '').trim()
+      reasonParam: (sp.get('reason') || '').trim(),
+      retryToken: (sp.get('retry_token') || '').trim()
     };
   }, []);
 
@@ -42,6 +46,34 @@ export const OrderSuccess: React.FC = () => {
   const isGatewayPaid = urlPaymentState.paymentParam === 'paid' || displayOrder?.payment_status === 'paid' || displayOrder?.payment_status === 'verified';
   const isGatewayPending = urlPaymentState.paymentParam === 'pending';
   const isGatewayFailed = urlPaymentState.paymentParam === 'failed' || urlPaymentState.paymentParam === 'unverified';
+  const canRetryOnline =
+    Boolean(orderNumber) &&
+    !isGatewayPaid &&
+    displayOrder?.order_status !== 'cancelled' &&
+    (isGatewayFailed || isGatewayPending || (displayOrder && displayOrder.payment_method !== 'cod'));
+
+  const handleRetryPayment = async () => {
+    if (!orderNumber || retrying) return;
+    setRetrying(true);
+    setRetryError('');
+    try {
+      const res = await neonDb.retryOrderPayment({
+        orderNumber,
+        token: urlPaymentState.retryToken || undefined,
+        phone: displayOrder?.customer_phone || undefined
+      });
+      if (res?.checkoutUrl && typeof window !== 'undefined') {
+        window.location.assign(res.checkoutUrl);
+        return;
+      }
+      setRetryError('تعذر فتح صفحة الدفع حالياً. يمكنك التواصل معنا عبر واتساب.');
+    } catch (err: any) {
+      setRetryError(err?.message || 'تعذر إعادة محاولة الدفع. يمكنك المحاولة عبر تتبع الطلب أو واتساب.');
+    } finally {
+      setRetrying(false);
+    }
+  };
+
   const waLink = displayOrder
     ? whatsappUrl(settings.whatsapp_number, buildQamarOrderWhatsAppMessage(displayOrder))
     : whatsappUrl(settings.whatsapp_number, `مرحباً قمر للعطور، بخصوص الطلب رقم #${orderNumber}`);
@@ -118,6 +150,17 @@ export const OrderSuccess: React.FC = () => {
         )}
 
         <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+          {canRetryOnline && (
+            <button
+              type="button"
+              disabled={retrying}
+              onClick={handleRetryPayment}
+              className="px-6 py-3 rounded-full bg-[#fe9931] hover:bg-[#e88722] text-white font-bold text-sm flex items-center gap-2 shadow-sm disabled:opacity-60"
+            >
+              <RotateCcw className={`w-4 h-4 ${retrying ? 'animate-spin' : ''}`} />
+              <span>{retrying ? 'جاري فتح بوابة الدفع...' : 'إعادة محاولة الدفع أونلاين الآن'}</span>
+            </button>
+          )}
           <a href={waLink} target="_blank" rel="noreferrer"
              className="px-6 py-3 rounded-full bg-[#25D366] hover:bg-[#1ebd5a] text-white font-bold text-sm flex items-center gap-2">
             <MessageCircle className="w-4 h-4" />
@@ -129,6 +172,9 @@ export const OrderSuccess: React.FC = () => {
             <span>تتبع الطلب</span>
           </button>
         </div>
+        {retryError && (
+          <p className="text-xs font-bold text-red-600">{retryError}</p>
+        )}
       </div>
     </main>
   );

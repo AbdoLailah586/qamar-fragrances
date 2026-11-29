@@ -16,6 +16,7 @@ import {
   toPublicPaymentGatewayState,
   shouldRouteOrderToGateway,
   createGatewayCheckoutSession,
+  retryGatewayPaymentForOrder,
   resolveRequestOrigin,
   normalizeGatewayMethod
 } from '../server/paymentGateway.js';
@@ -601,6 +602,41 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
     if (!/^QMR-[A-Z0-9-]{4,80}$/.test(number) || phone.length !== 11) throw fail(400, 'اكتب رقم الطلب ورقم الهاتف المسجل معًا.');
     const rows = await sql`SELECT * FROM orders WHERE upper(order_number)=${number} AND customer_phone=${phone} LIMIT 1`;
     return rows[0] ? mapRowToOrder(rows[0]) : null;
+  }
+
+  if (method === 'retryOrderPayment') {
+    if (!deps?.skipRateLimit) {
+      const rl = await enforceRateLimitOr429(req, res, sql, {
+        bucket: 'retry_payment_ip',
+        maxHits: 20,
+        windowSeconds: 600,
+        blockSeconds: 600,
+        path: '/api/store:retryOrderPayment',
+        message: 'تم تجاوز محاولات إعادة الدفع مؤقتاً. انتظر قليلاً ثم أعد المحاولة.'
+      });
+      if (rl.limited) throw Object.assign(fail(429, rl.error), { code: 'RATE_LIMITED' });
+    }
+    const payload = args[0] && typeof args[0] === 'object' ? args[0] : {};
+    const orderSettings = (typeof store?.getStoreSettings === 'function' ? await store.getStoreSettings().catch(() => ({})) : {}) || {};
+    const retryRes = await retryGatewayPaymentForOrder(sql, {
+      orderNumber: String(payload.orderNumber || ''),
+      token: String(payload.token || ''),
+      phone: String(payload.phone || ''),
+      userEmail: user?.email,
+      baseUrl: resolveRequestOrigin(req),
+      settings: orderSettings,
+      fetchFn: deps?.fetch
+    });
+    if (!retryRes.ok) {
+      throw Object.assign(fail(retryRes.status || 400, retryRes.error || 'تعذر إعادة محاولة الدفع.'), {
+        alreadyPaid: Boolean(retryRes.alreadyPaid)
+      });
+    }
+    return {
+      success: true,
+      order_number: retryRes.orderNumber,
+      checkoutUrl: retryRes.checkoutUrl
+    };
   }
 
   if (method === 'createOrder') {

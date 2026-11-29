@@ -1327,7 +1327,7 @@ describe('Online Payment Gateway Infrastructure (Kashier / Paymob) & Liquid Glas
       whatsapp_automation_email: 'bot@crm.pro',
       whatsapp_automation_pass: 'secret'
     });
-    for (const key of ['admin_new_order', 'admin_payment_success', 'admin_payment_failed', 'order_confirmed', 'payment_verified', 'processing', 'shipped', 'out_for_delivery', 'delivered', 'cancelled']) {
+    for (const key of ['admin_new_order', 'admin_payment_success', 'admin_payment_failed', 'payment_failed_customer', 'order_confirmed', 'payment_verified', 'processing', 'shipped', 'out_for_delivery', 'delivered', 'cancelled']) {
       assert.equal(defaultCfg.shouldAutoSend(key), false, `Expected ${key} to default to false`);
     }
 
@@ -1908,5 +1908,218 @@ describe('Online Payment Gateway Infrastructure (Kashier / Paymob) & Liquid Glas
     assert.match(enrichedText, /197\.35\.127\.121/);
     assert.match(enrichedText, /A General Error Occured/);
     assert.match(enrichedText, /التشخيص والتفسير/);
+  });
+
+  test('Failed payment notifies customer via WhatsApp with signed retry link, supports 1-click & storefront retry, and normalizes --TRY callback', async () => {
+    const { createHmac } = await import('node:crypto');
+    const apiKey = 'test-kashier-retry-api-key';
+    const secretKey = 'test-kashier-retry-secret';
+    const baseOrder = {
+      id: 'ord-ret-1',
+      order_number: 'QMR-2026-RET1',
+      customer_name: 'أحمد قمر',
+      customer_phone: '01055566677',
+      customer_whatsapp: '01055566677',
+      customer_email: 'ahmed@qamar.eg',
+      governorate: 'القاهرة',
+      address_details: 'التجمع الخامس',
+      items: [{ product: { name_ar: 'عطر قمر', price: 200 }, quantity: 1, unitPrice: 200 }],
+      subtotal: 200,
+      shipping_fee: 0,
+      total: 200,
+      payment_method: 'card',
+      payment_status: 'unpaid',
+      status: 'pending'
+    };
+
+    const settingsWithCustomerRetry = {
+      payment_gateway_provider: 'kashier',
+      payment_gateway_mode: 'test',
+      payment_gateway_merchant_id: 'MID-38745-360',
+      payment_gateway_api_key: apiKey,
+      payment_gateway_secret_key: secretKey,
+      whatsapp_automation_url: 'https://crm.example',
+      whatsapp_automation_email: 'bot@crm.pro',
+      whatsapp_automation_pass: 'secret',
+      admin_alert_whatsapp_number: '01003732029',
+      whatsapp_auto_triggers: {
+        admin_new_order: false,
+        admin_payment_success: false,
+        admin_payment_failed: true,
+        payment_failed_customer: true,
+        order_confirmed: false,
+        payment_verified: false,
+        processing: false,
+        shipped: false,
+        out_for_delivery: false,
+        delivered: false,
+        cancelled: false
+      }
+    };
+
+    const dispatches = [];
+    const updatedToPaid = [];
+    const sqlMock = Object.assign(
+      async (strings, ...vals) => {
+        const q = strings.join('?');
+        if (q.includes("SET payment_status = 'paid'")) {
+          updatedToPaid.push(vals);
+          return [{ ...baseOrder, payment_status: 'paid', status: 'confirmed' }];
+        }
+        if (q.includes('UPDATE orders')) return [baseOrder];
+        if (q.includes('SELECT * FROM orders')) return [baseOrder];
+        return [];
+      },
+      { query: async () => [] }
+    );
+
+    // 1. Failed payment GET redirect generates retry_token in redirect AND sends customer WhatsApp message with retry URL
+    const rQuery = {
+      provider: 'kashier',
+      paymentStatus: 'FAILURE',
+      cardDataToken: 'null',
+      maskedCard: '507808******7984',
+      merchantOrderId: 'QMR-2026-RET1',
+      orderId: 'k-ord-1',
+      cardBrand: 'MEEZA',
+      orderReference: 'ORD-REF-1',
+      transactionId: 'TX-FAIL-RET1',
+      transactionResponseCode: '51',
+      amount: '200',
+      currency: 'EGP',
+      mode: 'test'
+    };
+    const signStr = 'paymentStatus=FAILURE&cardDataToken=null&maskedCard=507808******7984&merchantOrderId=QMR-2026-RET1&orderId=k-ord-1&cardBrand=MEEZA&orderReference=ORD-REF-1&transactionId=TX-FAIL-RET1&amount=200&currency=EGP';
+    rQuery.signature = createHmac('sha256', apiKey).update(signStr).digest('hex');
+
+    const failCallbackRes = createMockRes();
+    await paymentCallbackApi.default(
+      {
+        method: 'GET',
+        url: '/api/payment-callback?' + new URLSearchParams(rQuery).toString(),
+        query: rQuery,
+        headers: { host: 'qamar-fragrances.vercel.app', 'x-forwarded-proto': 'https' }
+      },
+      failCallbackRes,
+      {
+        sql: sqlMock,
+        store: { async getStoreSettings() { return settingsWithCustomerRetry; } },
+        dispatchWhatsApp: async (_sql, payload) => { dispatches.push(payload); return { success: true }; },
+        fetchFn: async () => ({ ok: false, async json() { return {}; } })
+      }
+    );
+    assert.equal(failCallbackRes.statusCode, 302);
+    const redirectLocation = failCallbackRes.headers.location;
+    assert.match(redirectLocation, /retry_token=[a-f0-9]{32}/);
+
+    const custMsg = dispatches.find(d => d.type === 'payment_failed_customer');
+    assert.ok(custMsg, 'Customer WhatsApp failed alert should be sent');
+    assert.equal(custMsg.recipient, '01055566677');
+    assert.match(custMsg.text, /action=retry&order=QMR-2026-RET1&token=[a-f0-9]{32}/);
+
+    // Extract token and hit 1-click GET ?action=retry
+    const tokMatch = redirectLocation.match(/retry_token=([a-f0-9]{32})/);
+    const token = tokMatch[1];
+    let createdRetryOrderId = '';
+    const retryGetRes = createMockRes();
+    await paymentCallbackApi.default(
+      {
+        method: 'GET',
+        url: `/api/payment-callback?action=retry&order=QMR-2026-RET1&token=${token}`,
+        query: { action: 'retry', order: 'QMR-2026-RET1', token },
+        headers: { host: 'qamar-fragrances.vercel.app', 'x-forwarded-proto': 'https' }
+      },
+      retryGetRes,
+      {
+        sql: sqlMock,
+        store: { async getStoreSettings() { return settingsWithCustomerRetry; } },
+        fetchFn: async (_url, init) => {
+          const parsed = JSON.parse(String(init.body));
+          createdRetryOrderId = parsed.order;
+          return {
+            ok: true,
+            async json() {
+              return { _id: 'sess-retry-1', sessionUrl: 'https://payments.kashier.io/session/sess-retry-1?mode=test' };
+            }
+          };
+        }
+      }
+    );
+    assert.equal(retryGetRes.statusCode, 302);
+    assert.equal(retryGetRes.headers.location, 'https://payments.kashier.io/session/sess-retry-1?mode=test');
+    assert.match(createdRetryOrderId, /^QMR-2026-RET1--TRY-[A-F0-9]+$/);
+
+    // 2. Store RPC retryOrderPayment enforces auth (rejects wrong phone with 403, succeeds with matching phone)
+    const badRetryRpcRes = createMockRes();
+    await storeApi.default(
+      createMockReq({
+        method: 'POST',
+        headers: { origin: 'https://qamar-fragrances.vercel.app', host: 'qamar-fragrances.vercel.app', 'x-forwarded-proto': 'https' },
+        body: { method: 'retryOrderPayment', args: [{ orderNumber: 'QMR-2026-RET1', phone: '01099999999' }] }
+      }),
+      badRetryRpcRes,
+      { sql: sqlMock, store: { async getStoreSettings() { return settingsWithCustomerRetry; } }, user: null }
+    );
+    assert.equal(badRetryRpcRes.statusCode, 403);
+
+    const goodRetryRpcRes = createMockRes();
+    await storeApi.default(
+      createMockReq({
+        method: 'POST',
+        headers: { origin: 'https://qamar-fragrances.vercel.app', host: 'qamar-fragrances.vercel.app', 'x-forwarded-proto': 'https' },
+        body: { method: 'retryOrderPayment', args: [{ orderNumber: 'QMR-2026-RET1', phone: '01055566677' }] }
+      }),
+      goodRetryRpcRes,
+      {
+        sql: sqlMock,
+        store: { async getStoreSettings() { return settingsWithCustomerRetry; } },
+        user: null,
+        fetch: async () => ({
+          ok: true,
+          async json() { return { _id: 'sess-retry-2', sessionUrl: 'https://payments.kashier.io/session/sess-retry-2?mode=test' }; }
+        })
+      }
+    );
+    assert.equal(goodRetryRpcRes.statusCode, 200);
+    assert.equal(goodRetryRpcRes.body.result.checkoutUrl, 'https://payments.kashier.io/session/sess-retry-2?mode=test');
+
+    // 3. Subsequent SUCCESS webhook with --TRY- order id marks base order QMR-2026-RET1 paid
+    const retryOkData = {
+      merchantOrderId: createdRetryOrderId,
+      status: 'SUCCESS',
+      transactionId: 'TXN-RETRY-OK',
+      signatureKeys: ['merchantOrderId', 'status']
+    };
+    const retryOkSig = createHmac('sha256', apiKey)
+      .update(`merchantOrderId=${createdRetryOrderId}&status=SUCCESS`)
+      .digest('hex');
+    const retryOkRes = createMockRes();
+    await paymentCallbackApi.default(
+      {
+        method: 'POST',
+        url: '/api/payment-callback?provider=kashier',
+        headers: { 'x-kashier-signature': retryOkSig },
+        body: { data: retryOkData }
+      },
+      retryOkRes,
+      {
+        sql: sqlMock,
+        store: { async getStoreSettings() { return { ...settingsWithCustomerRetry, payment_gateway_secret_key: '' }; } },
+        dispatchWhatsApp: async () => ({ success: true })
+      }
+    );
+    assert.equal(retryOkRes.statusCode, 200);
+    assert.equal(retryOkRes.body.paid, true);
+    assert.equal(retryOkRes.body.order_number, 'QMR-2026-RET1');
+    assert.equal(updatedToPaid.length, 1);
+
+    // 4. UI Retry button wiring assertions
+    const orderSuccessSrc = readFileSync(resolve(ROOT, 'src/pages/OrderSuccess.tsx'), 'utf8');
+    const trackingSrc = readFileSync(resolve(ROOT, 'src/pages/OrderTracking.tsx'), 'utf8');
+    const profileSrc = readFileSync(resolve(ROOT, 'src/pages/Profile.tsx'), 'utf8');
+    assert.match(orderSuccessSrc, /retryOrderPayment/);
+    assert.match(orderSuccessSrc, /إعادة محاولة الدفع/);
+    assert.match(trackingSrc, /retryOrderPayment/);
+    assert.match(profileSrc, /retryOrderPayment/);
   });
 });

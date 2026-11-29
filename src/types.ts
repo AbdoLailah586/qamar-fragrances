@@ -83,7 +83,7 @@ export type OrderStatus =
   | 'cancelled';
 
 export type PaymentMethod = 'cod' | 'instapay' | 'vodafone_cash' | 'card' | 'credit_card';
-export type PaymentStatus = 'unpaid' | 'paid' | 'verified';
+export type PaymentStatus = 'unpaid' | 'failed' | 'paid' | 'verified';
 export type PaymentGatewayProvider = 'none' | 'kashier' | 'paymob';
 export type PaymentGatewayMode = 'test' | 'live';
 
@@ -150,6 +150,7 @@ export type WhatsAppNotificationType =
   | 'admin_new_order'
   | 'admin_payment_success'
   | 'admin_payment_failed'
+  | 'payment_failed_customer'
   | 'payment_verified'
   | 'processing'
   | 'shipped'
@@ -164,6 +165,7 @@ export interface WhatsAppTemplates {
   admin_new_order?: string;
   admin_payment_success?: string;
   admin_payment_failed?: string;
+  payment_failed_customer?: string;
   payment_verified?: string;
   processing?: string;
   shipped?: string;
@@ -177,6 +179,7 @@ export interface WhatsAppAutoTriggers {
   admin_new_order: boolean;
   admin_payment_success: boolean;
   admin_payment_failed: boolean;
+  payment_failed_customer: boolean;
   order_confirmed: boolean;
   payment_verified: boolean;
   processing: boolean;
