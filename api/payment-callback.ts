@@ -34,11 +34,21 @@ export default async function handler(req: any, res: any, deps?: any) {
   });
 
   if (req.method === 'POST') {
+    if (result.ping) {
+      return res.status(200).json({
+        received: true,
+        ping: true,
+        configured: Boolean(result.configured),
+        verified: false,
+        paid: false
+      });
+    }
     return res.status(result.verified ? 200 : 400).json({
       received: true,
       verified: result.verified,
       paid: result.paid,
-      order_number: result.orderNumber
+      order_number: result.orderNumber,
+      failure_reason: result.failureReason || undefined
     });
   }
 
@@ -52,6 +62,9 @@ export default async function handler(req: any, res: any, deps?: any) {
   const sp = new URLSearchParams();
   if (result.orderNumber) sp.set('order', result.orderNumber);
   sp.set('payment', state);
+  if (!result.paid && !result.pending && result.failureReason) {
+    sp.set('reason', result.failureReason.slice(0, 140));
+  }
   res.setHeader('Location', `/ar/order-success?${sp.toString()}`);
   return res.status(302).end();
 }

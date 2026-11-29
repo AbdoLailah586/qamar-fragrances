@@ -8,11 +8,12 @@ export const OrderSuccess: React.FC = () => {
   const { currentOrder, orders, settings, navigate } = useStore();
 
   const urlPaymentState = useMemo(() => {
-    if (typeof window === 'undefined') return { orderParam: '', paymentParam: '' };
+    if (typeof window === 'undefined') return { orderParam: '', paymentParam: '', reasonParam: '' };
     const sp = new URLSearchParams(window.location.search);
     return {
       orderParam: (sp.get('order') || '').trim(),
-      paymentParam: (sp.get('payment') || '').trim().toLowerCase()
+      paymentParam: (sp.get('payment') || '').trim().toLowerCase(),
+      reasonParam: (sp.get('reason') || '').trim()
     };
   }, []);
 
@@ -84,9 +85,16 @@ export const OrderSuccess: React.FC = () => {
             ✓ تم تأكيد الدفع الإلكتروني تلقائياً عبر بوابة الدفع وجاري تجهيز عطورك
           </p>
         ) : isGatewayFailed ? (
-          <p className="text-xs font-bold text-red-700 bg-red-50 border border-red-200 rounded-2xl px-4 py-2 inline-block">
-            تم تسجيل طلبك ويمكنك تأكيد الدفع أو استكمال الطلب مباشرة عبر واتساب خدمة العملاء
-          </p>
+          <div className="space-y-2">
+            {urlPaymentState.reasonParam && (
+              <p className="text-xs font-bold text-red-700 bg-red-50 border border-red-200 rounded-2xl px-4 py-2 inline-block">
+                سبب عدم إتمام الدفع: {urlPaymentState.reasonParam}
+              </p>
+            )}
+            <p className="text-xs font-bold text-red-700 bg-red-50 border border-red-200 rounded-2xl px-4 py-2 inline-block">
+              تم تسجيل طلبك ويمكنك تأكيد الدفع أو استكمال الطلب مباشرة عبر واتساب خدمة العملاء
+            </p>
+          </div>
         ) : (
           <p className="text-xs font-bold text-green-700 bg-green-50 border border-green-200 rounded-full px-4 py-1.5 inline-block">
             ✓ يتم إرسال رسالة تأكيد الطلب تلقائياً على رقم الواتساب المسجل

@@ -6,6 +6,8 @@ export type WhatsAppAutoTriggerKey = keyof WhatsAppAutoTriggers;
 
 export const DEFAULT_WHATSAPP_AUTO_TRIGGERS: WhatsAppAutoTriggers = {
   admin_new_order: false,
+  admin_payment_success: false,
+  admin_payment_failed: false,
   order_confirmed: false,
   payment_verified: false,
   processing: false,
@@ -17,6 +19,8 @@ export const DEFAULT_WHATSAPP_AUTO_TRIGGERS: WhatsAppAutoTriggers = {
 
 const AUTO_TRIGGER_KEYS: WhatsAppAutoTriggerKey[] = [
   'admin_new_order',
+  'admin_payment_success',
+  'admin_payment_failed',
   'order_confirmed',
   'payment_verified',
   'processing',
@@ -42,6 +46,8 @@ export function resolveWhatsAppAutoTriggers(settings?: any): WhatsAppAutoTrigger
   const statusFlag = settings?.auto_send_on_status_change === true;
   return {
     admin_new_order: adminFlag,
+    admin_payment_success: false,
+    admin_payment_failed: false,
     order_confirmed: orderFlag,
     payment_verified: statusFlag,
     processing: statusFlag,
@@ -83,6 +89,31 @@ export const DEFAULT_WHATSAPP_TEMPLATES: Required<WhatsAppTemplates> = {
     `💳 طريقة الدفع المختارة: *{payment_method}*`,
     ``,
     `⏳ *تواصل الآن مع العميل لتأكيد الطلب وطريقة الدفع:*`,
+    `{customer_wa_link}`
+  ].join('\n'),
+  admin_payment_success: [
+    `✅💳 *تم تحصيل معاملة دفع إلكتروني بنجاح — قمر للعطور*`,
+    ``,
+    `🔖 رقم الطلب: *#{order_number}*`,
+    `🏦 البوابة: *{gateway_provider}* | الوسيلة: *{card_info}*`,
+    `💰 المبلغ المحصّل: *{total} ج.م.*`,
+    `🧾 مرجع العملية (Txn ID): *{payment_reference}*`,
+    `👤 العميل: *{customer_name}* ({customer_phone})`,
+    ``,
+    `تم تحويل حالة الدفع إلى مدفوع تلقائياً وجاري التجهيز.`
+  ].join('\n'),
+  admin_payment_failed: [
+    `❌🚨 *فشلت محاولة دفع إلكتروني — تنبيه للإدارة*`,
+    ``,
+    `🔖 رقم الطلب: *#{order_number}*`,
+    `🏦 البوابة: *{gateway_provider}* | الوسيلة: *{card_info}*`,
+    `💰 المبلغ المطلوب: *{total} ج.م.*`,
+    `🧾 مرجع المحاولة: {payment_reference}`,
+    `⚠️ كود الرد: *{response_code}*`,
+    `📌 *سبب الفشل:* {failure_reason}`,
+    `👤 العميل: *{customer_name}* ({customer_phone})`,
+    ``,
+    `💬 *تواصل مع العميل للمتابعة أو إرسال رابط بديل:*`,
     `{customer_wa_link}`
   ].join('\n'),
   payment_verified: [
@@ -150,11 +181,21 @@ function renderTemplate(template: string, vars: Record<string, string>): string 
   return template.replace(/\{([a-z0-9_]+)\}/gi, (_, key) => vars[key] ?? '');
 }
 
+export interface GatewayTransactionMeta {
+  gatewayProvider?: string;
+  paymentReference?: string;
+  cardInfo?: string;
+  responseCode?: string;
+  failureReason?: string;
+  amount?: number | string;
+}
+
 export function buildServerOrderWhatsAppMessage(
   type: WhatsAppNotificationType,
   order: Partial<Order> & { items?: any[] },
   settings?: Partial<StoreSettings> | null,
-  customText?: string
+  customText?: string,
+  meta?: GatewayTransactionMeta
 ): string {
   if (customText && customText.trim()) return customText.trim();
   const templates = { ...DEFAULT_WHATSAPP_TEMPLATES, ...(settings?.whatsapp_templates || {}) };
@@ -179,17 +220,23 @@ export function buildServerOrderWhatsAppMessage(
           ? 'فودافون كاش'
           : 'بطاقة بنكية';
 
+  const effectiveTotalNum = Number(meta?.amount ?? order.total ?? 0);
   const codDue =
     order.payment_status === 'paid' || order.payment_status === 'verified'
       ? '0 ج.م. (مدفوع مسبقاً)'
-      : `${Math.round(Number(order.total || 0))} ج.م.`;
+      : `${Math.round(effectiveTotalNum)} ج.م.`;
 
   const address = [order.governorate, order.city, order.address_details].filter(Boolean).join(' - ');
   const mapsUrl = typeof order.google_maps_url === 'string' ? order.google_maps_url.trim() : '';
   const customerPhone = String(order.customer_phone || '');
   const customerWhatsapp = String(order.customer_whatsapp || customerPhone || '');
   const customerWaPhone = formatWhatsAppPhone(customerWhatsapp);
-  const customerConfirmDraft = `أهلاً بك يا ${order.customer_name || 'عميلنا العزيز'} من قمر للعطور ✨\nبخصوص طلبك رقم *#${order.order_number || order.id || ''}* بإجمالي *${Math.round(Number(order.total || 0))} ج.م.* (${paymentLabel}).\nنرجو تأكيد بيانات الطلب وطريقة الدفع لتجهيز طلبك وشحنه فوراً.`;
+  const paymentReference = String(meta?.paymentReference || order.payment_reference || 'غير متوفر');
+  const gatewayProvider = String(meta?.gatewayProvider || settings?.payment_gateway_provider || 'Gateway').toUpperCase();
+  const cardInfo = String(meta?.cardInfo || paymentLabel || 'دفع إلكتروني');
+  const responseCode = String(meta?.responseCode || '-');
+  const failureReason = String(meta?.failureReason || 'لم يرد سبب محدد من بوابة الدفع');
+  const customerConfirmDraft = `أهلاً بك يا ${order.customer_name || 'عميلنا العزيز'} من قمر للعطور ✨\nبخصوص طلبك رقم *#${order.order_number || order.id || ''}* بإجمالي *${Math.round(effectiveTotalNum)} ج.م.* (${paymentLabel}).\nنرجو تأكيد بيانات الطلب وطريقة الدفع لتجهيز طلبك وشحنه فوراً.`;
   const customerWaLink = customerWaPhone
     ? `https://wa.me/${customerWaPhone}?text=${encodeURIComponent(customerConfirmDraft)}`
     : '';
@@ -204,9 +251,13 @@ export function buildServerOrderWhatsAppMessage(
     items: itemsText || 'منتجات متجر قمر للعطور',
     shipping_fee: String(Math.round(Number(order.shipping_fee || 0))),
     subtotal: String(Math.round(Number(order.subtotal || 0))),
-    total: String(Math.round(Number(order.total || 0))),
+    total: String(Math.round(effectiveTotalNum)),
     payment_method: paymentLabel,
-    payment_reference: String(order.payment_reference || ''),
+    payment_reference: paymentReference,
+    gateway_provider: gatewayProvider,
+    card_info: cardInfo,
+    response_code: responseCode,
+    failure_reason: failureReason,
     cod_due: codDue,
     governorate: order.governorate || '',
     address: address || order.governorate || '',
@@ -224,6 +275,9 @@ export function buildServerOrderWhatsAppMessage(
       if (order.notes && !rendered.includes(order.notes)) {
         extras.push(`📝 ملاحظات العميل: ${order.notes}`);
       }
+    }
+    if (type === 'admin_payment_failed' && meta?.failureReason && !rendered.includes(meta.failureReason)) {
+      extras.push(`📌 سبب الفشل: ${meta.failureReason}`);
     }
     if (mapsUrl && (type === 'order_confirmed' || type === 'shipped' || type === 'admin_new_order') && !rendered.includes(mapsUrl)) {
       extras.push(`🗺️ موقع التوصيل: ${mapsUrl}`);

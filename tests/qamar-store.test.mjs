@@ -1327,7 +1327,7 @@ describe('Online Payment Gateway Infrastructure (Kashier / Paymob) & Liquid Glas
       whatsapp_automation_email: 'bot@crm.pro',
       whatsapp_automation_pass: 'secret'
     });
-    for (const key of ['admin_new_order', 'order_confirmed', 'payment_verified', 'processing', 'shipped', 'out_for_delivery', 'delivered', 'cancelled']) {
+    for (const key of ['admin_new_order', 'admin_payment_success', 'admin_payment_failed', 'order_confirmed', 'payment_verified', 'processing', 'shipped', 'out_for_delivery', 'delivered', 'cancelled']) {
       assert.equal(defaultCfg.shouldAutoSend(key), false, `Expected ${key} to default to false`);
     }
 
@@ -1636,5 +1636,212 @@ describe('Online Payment Gateway Infrastructure (Kashier / Paymob) & Liquid Glas
     assert.match(appSrc, /ContentProtection/);
     assert.match(mainSrc, /initBotId/);
     assert.match(viteSrc, /sourcemap:\s*false/);
+  });
+
+  test('Kashier v3 Payment Sessions, failureRedirect signature, test ping, and WhatsApp admin payment alerts work end-to-end', async () => {
+    const { createHmac } = await import('node:crypto');
+    const apiKey = 'test-kashier-v3-api-key';
+    const secretKey = 'test-secret-key-xyz';
+
+    // 1. Payment Sessions v3 used when secretKey is provided; embeds serverWebhook
+    let calledUrl = '';
+    let calledHeaders = null;
+    let calledBody = null;
+    const sqlNoop = Object.assign(async () => [], { query: async () => [] });
+    const sessionRes = await paymentGateway.createGatewayCheckoutSession(sqlNoop, {
+      order: { id: 'o-v3', order_number: 'QMR-2026-V3', total: 450, payment_method: 'card', customer_email: 'ali@qamar.eg', customer_phone: '01012345678' },
+      baseUrl: 'https://qamar-fragrances.vercel.app',
+      settings: {
+        payment_gateway_provider: 'kashier',
+        payment_gateway_mode: 'test',
+        payment_gateway_merchant_id: 'MID-38745-360',
+        payment_gateway_api_key: apiKey,
+        payment_gateway_secret_key: secretKey
+      },
+      fetchFn: async (url, init) => {
+        calledUrl = String(url);
+        calledHeaders = init.headers;
+        calledBody = JSON.parse(String(init.body));
+        return {
+          ok: true,
+          async json() {
+            return { _id: 'sess-123', sessionUrl: 'https://payments.kashier.io/session/sess-123?mode=test' };
+          }
+        };
+      }
+    });
+    assert.equal(calledUrl, 'https://test-api.kashier.io/v3/payment/sessions');
+    assert.equal(calledHeaders.Authorization, secretKey);
+    assert.equal(calledHeaders['api-key'], apiKey);
+    assert.equal(calledBody.serverWebhook, 'https://qamar-fragrances.vercel.app/api/payment-callback?provider=kashier');
+    assert.equal(sessionRes.checkoutUrl, 'https://payments.kashier.io/session/sess-123?mode=test');
+
+    // 2. Fallback to HPP checkout.kashier.io when Payment Sessions API fails
+    const fallbackRes = await paymentGateway.createGatewayCheckoutSession(sqlNoop, {
+      order: { id: 'o-fb', order_number: 'QMR-2026-FB', total: 300, payment_method: 'card' },
+      baseUrl: 'https://qamar-fragrances.vercel.app',
+      settings: {
+        payment_gateway_provider: 'kashier',
+        payment_gateway_mode: 'test',
+        payment_gateway_merchant_id: 'MID-38745-360',
+        payment_gateway_api_key: apiKey,
+        payment_gateway_secret_key: secretKey
+      },
+      fetchFn: async () => ({ ok: false, async json() { return { message: 'Forbidden' }; } })
+    });
+    assert.match(fallbackRes.checkoutUrl, /^https:\/\/checkout\.kashier\.io\/\?/);
+
+    // 3. Failure redirect signature ignores payment_hint & provider and supports Kashier 10-field format
+    const fixedStr = 'paymentStatus=FAILURE&cardDataToken=null&maskedCard=411111xxxxxx1111&merchantOrderId=QMR-2026-F1&orderId=K-9&cardBrand=Visa&orderReference=REF-1&transactionId=TX-F1&amount=450&currency=EGP';
+    const redirectSig = createHmac('sha256', apiKey).update(fixedStr).digest('hex');
+    const okRedirectSig = paymentGateway.verifyKashierRedirectSignature(
+      {
+        provider: 'kashier',
+        payment_hint: 'failed',
+        paymentStatus: 'FAILURE',
+        maskedCard: '411111xxxxxx1111',
+        merchantOrderId: 'QMR-2026-F1',
+        orderId: 'K-9',
+        cardBrand: 'Visa',
+        orderReference: 'REF-1',
+        transactionId: 'TX-F1',
+        amount: '450',
+        currency: 'EGP',
+        mode: 'test',
+        signature: redirectSig
+      },
+      apiKey
+    );
+    assert.equal(okRedirectSig, true);
+
+    // 4. Webhook test ping returns 200 without modifying orders
+    const pingRes = createMockRes();
+    await paymentCallbackApi.default(
+      {
+        method: 'POST',
+        url: '/api/payment-callback?provider=kashier',
+        headers: {},
+        body: { event: 'test' }
+      },
+      pingRes,
+      { sql: sqlNoop, store: { async getStoreSettings() { return { payment_gateway_provider: 'kashier', payment_gateway_merchant_id: 'MID-38745-360', payment_gateway_api_key: apiKey }; } } }
+    );
+    assert.equal(pingRes.statusCode, 200);
+    assert.equal(pingRes.body.ping, true);
+    assert.equal(pingRes.body.paid, false);
+
+    // 5. Admin WhatsApp alerts sent on both SUCCESS and FAILURE (with reason)
+    const sentAlerts = [];
+    const baseOrder = {
+      id: 'ord-a1',
+      order_number: 'QMR-2026-ALRT1',
+      customer_name: 'محمد قمر',
+      customer_phone: '01099887766',
+      governorate: 'الجيزة',
+      address_details: 'الدقي',
+      items: [{ product: { name_ar: 'عطر قمر', price: 450 }, quantity: 1, unitPrice: 450 }],
+      subtotal: 450,
+      shipping_fee: 0,
+      total: 450,
+      payment_method: 'card',
+      payment_status: 'pending'
+    };
+    const settingsWithAdminAlerts = {
+      payment_gateway_provider: 'kashier',
+      payment_gateway_mode: 'test',
+      payment_gateway_merchant_id: 'MID-38745-360',
+      payment_gateway_api_key: apiKey,
+      whatsapp_automation_url: 'https://crm.example',
+      whatsapp_automation_email: 'bot@crm.pro',
+      whatsapp_automation_pass: 'secret',
+      admin_alert_whatsapp_number: '01003732029',
+      whatsapp_auto_triggers: {
+        admin_new_order: false,
+        admin_payment_success: true,
+        admin_payment_failed: true,
+        order_confirmed: false,
+        payment_verified: false,
+        processing: false,
+        shipped: false,
+        out_for_delivery: false,
+        delivered: false,
+        cancelled: false
+      }
+    };
+    const alertSql = Object.assign(
+      async (strings) => {
+        const q = strings.join('?');
+        if (q.includes('UPDATE orders')) return [baseOrder];
+        if (q.includes('SELECT * FROM orders')) return [baseOrder];
+        return [];
+      },
+      { query: async () => [] }
+    );
+
+    const failData = {
+      merchantOrderId: 'QMR-2026-ALRT1',
+      status: 'FAILURE',
+      transactionId: 'TXN-FAIL-1',
+      transactionResponseCode: 'DECLINED',
+      transactionResponseMessage: { en: 'Insufficient funds', ar: 'الرصيد غير كافٍ' },
+      cardBrand: 'Visa',
+      maskedCard: '411111xxxxxx1111',
+      amount: '450.00',
+      signatureKeys: ['amount', 'merchantOrderId', 'status']
+    };
+    const failSig = createHmac('sha256', apiKey).update('amount=450.00&merchantOrderId=QMR-2026-ALRT1&status=FAILURE').digest('hex');
+    const failRes = createMockRes();
+    await paymentCallbackApi.default(
+      {
+        method: 'POST',
+        url: '/api/payment-callback?provider=kashier',
+        headers: { 'x-kashier-signature': failSig },
+        body: { data: failData }
+      },
+      failRes,
+      {
+        sql: alertSql,
+        store: { async getStoreSettings() { return settingsWithAdminAlerts; } },
+        dispatchWhatsApp: async (_sql, payload) => { sentAlerts.push(payload); return { success: true }; }
+      }
+    );
+    assert.equal(failRes.statusCode, 200);
+    assert.equal(failRes.body.paid, false);
+    assert.equal(sentAlerts.length, 1);
+    assert.equal(sentAlerts[0].type, 'admin_payment_failed');
+    assert.equal(sentAlerts[0].recipient, '201003732029');
+    assert.match(sentAlerts[0].text, /DECLINED/);
+    assert.match(sentAlerts[0].text, /الرصيد غير كافٍ/);
+
+    const okData = {
+      merchantOrderId: 'QMR-2026-ALRT1',
+      status: 'SUCCESS',
+      transactionId: 'TXN-OK-1',
+      cardBrand: 'Mastercard',
+      maskedCard: '512345xxxxxx2345',
+      amount: '450.00',
+      signatureKeys: ['amount', 'merchantOrderId', 'status']
+    };
+    const okSig = createHmac('sha256', apiKey).update('amount=450.00&merchantOrderId=QMR-2026-ALRT1&status=SUCCESS').digest('hex');
+    const okRes = createMockRes();
+    await paymentCallbackApi.default(
+      {
+        method: 'POST',
+        url: '/api/payment-callback?provider=kashier',
+        headers: { 'x-kashier-signature': okSig },
+        body: { data: okData }
+      },
+      okRes,
+      {
+        sql: alertSql,
+        store: { async getStoreSettings() { return settingsWithAdminAlerts; } },
+        dispatchWhatsApp: async (_sql, payload) => { sentAlerts.push(payload); return { success: true }; }
+      }
+    );
+    assert.equal(okRes.statusCode, 200);
+    assert.equal(okRes.body.paid, true);
+    assert.equal(sentAlerts.length, 2);
+    assert.equal(sentAlerts[1].type, 'admin_payment_success');
+    assert.match(sentAlerts[1].text, /TXN-OK-1/);
   });
 });

@@ -17,6 +17,8 @@ export const PaymentGatewaySettingsCard: React.FC = () => {
   const [enableCard, setEnableCard] = useState(true);
   const [enableWallet, setEnableWallet] = useState(false);
   const [enableInstapay, setEnableInstapay] = useState(false);
+  const [alertAdminSuccess, setAlertAdminSuccess] = useState(false);
+  const [alertAdminFailed, setAlertAdminFailed] = useState(false);
 
   const [hasApiKey, setHasApiKey] = useState(false);
   const [hasSecretKey, setHasSecretKey] = useState(false);
@@ -28,7 +30,14 @@ export const PaymentGatewaySettingsCard: React.FC = () => {
 
   const loadConfig = async () => {
     try {
-      const cfg = await neonDb.getPaymentGatewayAdminConfig();
+      const [cfg, waCfg] = await Promise.all([
+        neonDb.getPaymentGatewayAdminConfig(),
+        neonDb.getWhatsAppAdminConfig().catch(() => null)
+      ]);
+      if (waCfg?.whatsapp_auto_triggers && typeof waCfg.whatsapp_auto_triggers === 'object') {
+        setAlertAdminSuccess(Boolean(waCfg.whatsapp_auto_triggers.admin_payment_success));
+        setAlertAdminFailed(Boolean(waCfg.whatsapp_auto_triggers.admin_payment_failed));
+      }
       if (!cfg) return;
       setProvider(cfg.provider || 'none');
       setMode(cfg.mode || 'test');
@@ -74,10 +83,16 @@ export const PaymentGatewaySettingsCard: React.FC = () => {
         payment_gateway_enable_instapay: enableInstapay
       });
       if (res?.success) {
+        await neonDb.saveWhatsAppAdminConfig({
+          whatsapp_auto_triggers: {
+            admin_payment_success: alertAdminSuccess,
+            admin_payment_failed: alertAdminFailed
+          }
+        }).catch(() => {});
         setApiKey('');
         setSecretKey('');
         setHmacSecret('');
-        setBanner({ ok: true, text: 'تم حفظ إعدادات بوابة الدفع وتحديث حالة طرق الدفع بالمتجر بنجاح.' });
+        setBanner({ ok: true, text: 'تم حفظ إعدادات بوابة الدفع وتحديث حالة طرق الدفع وإشعارات الواتساب بنجاح.' });
         await loadConfig();
       } else {
         setBanner({ ok: false, text: res?.error || 'تعذر حفظ إعدادات بوابة الدفع.' });
@@ -186,7 +201,7 @@ export const PaymentGatewaySettingsCard: React.FC = () => {
             />
           </label>
           <label className="space-y-1 font-bold">
-            <span>Kashier Secret Key (اختياري) {hasSecretKey ? '(محفوظ ✓)' : ''}</span>
+            <span>Kashier Secret Key (اختياري — لـ Payment Sessions v3) {hasSecretKey ? '(محفوظ ✓)' : ''}</span>
             <input
               type="password"
               dir="ltr"
@@ -286,6 +301,33 @@ export const PaymentGatewaySettingsCard: React.FC = () => {
         <label className="flex items-center gap-2 p-2.5 rounded-xl bg-gray-50 border font-bold cursor-pointer">
           <input type="checkbox" checked={enableInstapay} onChange={e => setEnableInstapay(e.target.checked)} className="accent-[#fe9931]" />
           <span>تحصيل إنستاباي عبر البوابة</span>
+        </label>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 p-3 rounded-xl bg-green-50/50 border border-green-200">
+        <label className="flex items-start gap-2 cursor-pointer font-bold text-[#252a31]">
+          <input
+            type="checkbox"
+            checked={alertAdminSuccess}
+            onChange={e => setAlertAdminSuccess(e.target.checked)}
+            className="mt-0.5 accent-[#fe9931]"
+          />
+          <span>
+            تنبيه الإدارة على الواتساب عند نجاح أي معاملة دفع
+            <span className="block text-[10px] text-gray-500 font-normal">يرسل رسالة فورية برقم الطلب والمبلغ ومرجع العملية</span>
+          </span>
+        </label>
+        <label className="flex items-start gap-2 cursor-pointer font-bold text-[#252a31]">
+          <input
+            type="checkbox"
+            checked={alertAdminFailed}
+            onChange={e => setAlertAdminFailed(e.target.checked)}
+            className="mt-0.5 accent-[#fe9931]"
+          />
+          <span>
+            تنبيه الإدارة على الواتساب عند فشل أي معاملة + سبب الفشل
+            <span className="block text-[10px] text-gray-500 font-normal">يرسل كود الرد وسبب رفض البطاقة/المحفظة ورابط واتساب العميل</span>
+          </span>
         </label>
       </div>
 

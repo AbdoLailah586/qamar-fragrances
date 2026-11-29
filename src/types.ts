@@ -148,6 +148,8 @@ export interface Order {
 export type WhatsAppNotificationType =
   | 'order_confirmed'
   | 'admin_new_order'
+  | 'admin_payment_success'
+  | 'admin_payment_failed'
   | 'payment_verified'
   | 'processing'
   | 'shipped'
@@ -160,6 +162,8 @@ export type WhatsAppNotificationType =
 export interface WhatsAppTemplates {
   order_confirmed?: string;
   admin_new_order?: string;
+  admin_payment_success?: string;
+  admin_payment_failed?: string;
   payment_verified?: string;
   processing?: string;
   shipped?: string;
@@ -171,6 +175,8 @@ export interface WhatsAppTemplates {
 
 export interface WhatsAppAutoTriggers {
   admin_new_order: boolean;
+  admin_payment_success: boolean;
+  admin_payment_failed: boolean;
   order_confirmed: boolean;
   payment_verified: boolean;
   processing: boolean;
