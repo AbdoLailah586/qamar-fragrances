@@ -166,6 +166,12 @@ export const OrderSuccess: React.FC = () => {
             <MessageCircle className="w-4 h-4" />
             <span>إرسال تفاصيل الطلب عبر واتساب</span>
           </a>
+          {orderNumber && (
+            <button type="button" onClick={() => navigate('order-details', { orderNumber })}
+              className="px-6 py-3 rounded-full bg-[#252a31] text-[#fe9931] font-bold text-sm">
+              عرض تفاصيل الطلب
+            </button>
+          )}
           <button type="button" onClick={() => navigate('track-order')}
             className="px-6 py-3 rounded-full border border-gray-300 text-[#252a31] font-bold text-sm flex items-center gap-2">
             <Search className="w-4 h-4" />

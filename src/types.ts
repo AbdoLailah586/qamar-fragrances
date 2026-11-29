@@ -25,6 +25,7 @@ export interface StoreCollection {
   short_description?: string;
   image: string;
   sort_order: number;
+  is_visible?: boolean;
   products_count?: number;
 }
 

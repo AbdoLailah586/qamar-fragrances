@@ -1,11 +1,12 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import * as XLSX from 'xlsx';
-import { Sparkles, Boxes, Download, Upload, Star, Eye, EyeOff, Copy, Trash2, Edit3, Plus, Check, X, Link2 } from 'lucide-react';
+import { Sparkles, Boxes, Download, Upload, Star, Eye, EyeOff, Copy, Trash2, Edit3, Plus, Check, X, Link2, ImagePlus, FolderPlus, ArrowUp } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { neonDb } from '../../services/neonDb';
 import { formatEGP } from '../../utils/arabicNumbers';
 import { buildProductAdUrl } from '../../utils/adLinks';
-import type { Product } from '../../types';
+import { uploadProductMediaFile } from '../../utils/imageUpload';
+import type { Product, StoreCollection } from '../../types';
 
 function safeCsvCell(val: unknown): string {
   const s = String(val ?? '').replace(/"/g, '""');
@@ -14,18 +15,119 @@ function safeCsvCell(val: unknown): string {
 }
 
 export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'inventory' | 'tools' }> = ({ section }) => {
-  const { products, collections, updateProduct, toggleProductVisibility, deleteProduct, duplicateProduct, bulkAddProducts } = useStore();
+  const { products, collections, updateProduct, toggleProductVisibility, deleteProduct, duplicateProduct, bulkAddProducts, refreshCollections } = useStore();
   const [search, setSearch] = useState('');
   const [catFilter, setCatFilter] = useState('all');
   const [editing, setEditing] = useState<Product | null>(null);
   const [reviews, setReviews] = useState<any[]>([]);
   const [msg, setMsg] = useState('');
+  const [uploadingImg, setUploadingImg] = useState(false);
+  const [manualImageUrl, setManualImageUrl] = useState('');
+
+  // Categories (Collections) Manager State
+  const [showCategoriesCard, setShowCategoriesCard] = useState(false);
+  const [adminCategories, setAdminCategories] = useState<StoreCollection[]>(collections);
+  const [newCatTitle, setNewCatTitle] = useState('');
+  const [newCatHandle, setNewCatHandle] = useState('');
+  const [newCatDesc, setNewCatDesc] = useState('');
+  const [newCatImage, setNewCatImage] = useState('/qamar-images/626c06f2fe557fd9.webp');
+  const [catBusy, setCatBusy] = useState(false);
+  const [editingCat, setEditingCat] = useState<StoreCollection | null>(null);
+
+  const loadAdminCategories = async () => {
+    try {
+      const list = await neonDb.getAdminCollections();
+      if (Array.isArray(list)) setAdminCategories(list);
+    } catch {}
+  };
 
   useEffect(() => {
     if (section === 'tools') {
       neonDb.getAllProductReviews().then(r => setReviews(r.reviews || [])).catch(() => {});
     }
+    if (section === 'products') {
+      void loadAdminCategories();
+    }
   }, [section]);
+
+  useEffect(() => {
+    if (!adminCategories.length && collections.length) setAdminCategories(collections);
+  }, [collections]);
+
+  const activeCategoryList = adminCategories.length ? adminCategories : collections;
+
+  const handleProductImagesUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!files.length || !editing) return;
+    setUploadingImg(true);
+    setMsg('');
+    try {
+      const uploadedUrls: string[] = [];
+      for (const file of files) {
+        const res = await uploadProductMediaFile(file);
+        if (res.success && res.url) uploadedUrls.push(res.url);
+        else if (res.error) setMsg(res.error);
+      }
+      if (uploadedUrls.length) {
+        setEditing(prev => (prev ? { ...prev, images: [...uploadedUrls, ...(prev.images || [])] } : prev));
+        setMsg(`تم رفع ${uploadedUrls.length} صورة بنجاح — اضغط "حفظ التغييرات" لتطبيقها على المنتج.`);
+      }
+    } finally {
+      setUploadingImg(false);
+    }
+  };
+
+  const handleCategoryImageUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    target: 'new' | 'edit'
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUploadingImg(true);
+    try {
+      const res = await uploadProductMediaFile(file);
+      if (res.success && res.url) {
+        if (target === 'new') setNewCatImage(res.url);
+        else setEditingCat(prev => (prev ? { ...prev, image: res.url! } : prev));
+        setMsg('تم رفع صورة التصنيف بنجاح.');
+      } else {
+        setMsg(res.error || 'تعذر رفع صورة التصنيف.');
+      }
+    } finally {
+      setUploadingImg(false);
+    }
+  };
+
+  const handleCreateCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCatTitle.trim() || catBusy) return;
+    setCatBusy(true);
+    setMsg('');
+    try {
+      const res = await neonDb.createCollection({
+        title: newCatTitle.trim(),
+        handle: newCatHandle.trim() || undefined,
+        short_description: newCatDesc.trim(),
+        image: newCatImage.trim() || '/qamar-images/626c06f2fe557fd9.webp',
+        sort_order: activeCategoryList.length
+      });
+      if (res?.success) {
+        setNewCatTitle('');
+        setNewCatHandle('');
+        setNewCatDesc('');
+        setNewCatImage('/qamar-images/626c06f2fe557fd9.webp');
+        await loadAdminCategories();
+        await refreshCollections();
+        setMsg(`تم إنشاء التصنيف الجديد "${res.collection?.title}" بنجاح.`);
+      } else {
+        setMsg(res?.error || 'تعذر إنشاء التصنيف.');
+      }
+    } finally {
+      setCatBusy(false);
+    }
+  };
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -178,16 +280,29 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
           className="flex-1 min-w-[220px] px-4 py-2 rounded-xl border bg-white text-xs" />
         <select value={catFilter} onChange={e => setCatFilter(e.target.value)} className="px-4 py-2 rounded-xl border bg-white text-xs">
           <option value="all">كل المجموعات</option>
-          {collections.map(c => <option key={c.id} value={c.handle}>{c.title}</option>)}
+          {activeCategoryList.map(c => <option key={c.id} value={c.handle}>{c.title}</option>)}
         </select>
+        {section === 'products' && (
+          <button
+            type="button"
+            data-testid="btn-toggle-categories-manager"
+            onClick={() => setShowCategoriesCard(v => !v)}
+            className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition ${
+              showCategoriesCard ? 'bg-[#252a31] text-[#fe9931] border-[#252a31]' : 'bg-white text-[#252a31] hover:border-[#fe9931]'
+            }`}
+          >
+            <FolderPlus className="w-4 h-4" />
+            <span>إدارة التصنيفات ({activeCategoryList.length})</span>
+          </button>
+        )}
         <button type="button" onClick={() => setEditing({
           id: `Product_new_${Date.now()}`,
           handle: `new-perfume-${Date.now()}`,
           name_ar: '',
           name_en: '',
           brand: 'Qamar Fragrances',
-          category: collections[0]?.handle || 'عطور-نيش-وعطور-عربية-للجنسين',
-          categories: [collections[0]?.handle || 'عطور-نيش-وعطور-عربية-للجنسين'],
+          category: activeCategoryList[0]?.handle || 'عطور-نيش-وعطور-عربية-للجنسين',
+          categories: [activeCategoryList[0]?.handle || 'عطور-نيش-وعطور-عربية-للجنسين'],
           price: 95,
           cost_price: 45,
           stock: 50,
@@ -211,6 +326,181 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
         </button>
       </div>
 
+      {section === 'products' && showCategoriesCard && (
+        <div className="bg-white border-2 border-[#252a31]/15 rounded-2xl p-5 space-y-5 shadow-sm">
+          <div className="flex items-center justify-between">
+            <h2 className="font-extrabold text-sm text-[#252a31] flex items-center gap-2">
+              <FolderPlus className="w-4 h-4 text-[#fe9931]" />
+              <span>إضافة وإدارة التصنيفات (Categories)</span>
+            </h2>
+            <button type="button" onClick={() => setShowCategoriesCard(false)} className="text-gray-400 hover:text-gray-600">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <form onSubmit={handleCreateCategory} className="bg-[#f8f9fb] border rounded-xl p-4 space-y-3">
+            <p className="text-xs font-extrabold text-[#252a31]">+ إضافة تصنيف جديد</p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              <input
+                type="text"
+                required
+                data-testid="input-new-category-title"
+                value={newCatTitle}
+                onChange={e => setNewCatTitle(e.target.value)}
+                placeholder="اسم التصنيف (مثال: عطور صيفية ومنعشة)"
+                className="px-3 py-2 border rounded-xl bg-white"
+              />
+              <input
+                type="text"
+                value={newCatHandle}
+                onChange={e => setNewCatHandle(e.target.value)}
+                placeholder="الرابط المختصر handle (اختياري)"
+                className="px-3 py-2 border rounded-xl bg-white"
+              />
+              <input
+                type="text"
+                value={newCatDesc}
+                onChange={e => setNewCatDesc(e.target.value)}
+                placeholder="وصف مختصر (اختياري)"
+                className="px-3 py-2 border rounded-xl bg-white"
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-3 text-xs">
+              <img src={newCatImage} alt="" className="w-10 h-10 rounded-lg object-cover border bg-white" />
+              <label className="px-3.5 py-2 rounded-xl border border-dashed border-[#fe9931] bg-white text-[#252a31] font-bold cursor-pointer flex items-center gap-1.5 hover:bg-amber-50">
+                <ImagePlus className="w-4 h-4 text-[#fe9931]" />
+                <span>{uploadingImg ? 'جاري الرفع...' : 'رفع صورة للتصنيف'}</span>
+                <input type="file" accept="image/*" onChange={e => handleCategoryImageUpload(e, 'new')} className="hidden" />
+              </label>
+              <button
+                type="submit"
+                disabled={catBusy || uploadingImg}
+                data-testid="btn-create-category"
+                className="px-5 py-2 rounded-full bg-[#fe9931] text-white font-bold disabled:opacity-60"
+              >
+                {catBusy ? 'جاري الحفظ...' : 'إضافة التصنيف'}
+              </button>
+            </div>
+          </form>
+
+          {editingCat && (
+            <div className="bg-amber-50/70 border border-[#fe9931] rounded-xl p-4 space-y-3 text-xs">
+              <div className="flex justify-between items-center font-bold">
+                <span>تعديل التصنيف: {editingCat.title}</span>
+                <button type="button" onClick={() => setEditingCat(null)}><X className="w-4 h-4" /></button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <input
+                  type="text"
+                  value={editingCat.title}
+                  onChange={e => setEditingCat({ ...editingCat, title: e.target.value })}
+                  className="px-3 py-2 border rounded-xl bg-white"
+                  placeholder="اسم التصنيف"
+                />
+                <input
+                  type="text"
+                  value={editingCat.short_description || ''}
+                  onChange={e => setEditingCat({ ...editingCat, short_description: e.target.value })}
+                  className="px-3 py-2 border rounded-xl bg-white"
+                  placeholder="وصف مختصر"
+                />
+                <input
+                  type="number"
+                  value={editingCat.sort_order}
+                  onChange={e => setEditingCat({ ...editingCat, sort_order: Number(e.target.value) })}
+                  className="px-3 py-2 border rounded-xl bg-white"
+                  placeholder="الترتيب"
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                <img src={editingCat.image} alt="" className="w-10 h-10 rounded-lg object-cover border bg-white" />
+                <label className="px-3 py-1.5 rounded-xl border bg-white font-bold cursor-pointer flex items-center gap-1.5">
+                  <ImagePlus className="w-3.5 h-3.5 text-[#fe9931]" />
+                  <span>رفع صورة جديدة</span>
+                  <input type="file" accept="image/*" onChange={e => handleCategoryImageUpload(e, 'edit')} className="hidden" />
+                </label>
+                <label className="flex items-center gap-1.5 font-bold">
+                  <input
+                    type="checkbox"
+                    checked={editingCat.is_visible !== false}
+                    onChange={e => setEditingCat({ ...editingCat, is_visible: e.target.checked })}
+                    className="accent-[#fe9931]"
+                  />
+                  <span>ظاهر بالمتجر</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const r = await neonDb.updateCollection(editingCat.id, {
+                      title: editingCat.title,
+                      short_description: editingCat.short_description,
+                      image: editingCat.image,
+                      sort_order: editingCat.sort_order,
+                      is_visible: editingCat.is_visible !== false
+                    });
+                    if (r?.success) {
+                      setEditingCat(null);
+                      await loadAdminCategories();
+                      await refreshCollections();
+                      setMsg('تم تحديث التصنيف بنجاح.');
+                    } else {
+                      setMsg(r?.error || 'تعذر تحديث التصنيف.');
+                    }
+                  }}
+                  className="px-4 py-1.5 rounded-full bg-[#252a31] text-[#fe9931] font-bold"
+                >
+                  حفظ التعديل
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="divide-y border rounded-xl overflow-hidden text-xs">
+            {activeCategoryList.map(c => (
+              <div key={c.id} className="p-3 flex flex-wrap items-center justify-between gap-3 bg-white hover:bg-gray-50">
+                <div className="flex items-center gap-3">
+                  <img src={c.image || '/qamar-images/626c06f2fe557fd9.webp'} alt="" className="w-10 h-10 rounded-lg object-cover bg-gray-100 border" />
+                  <div>
+                    <p className="font-bold text-[#252a31]">{c.title}</p>
+                    <p className="text-[11px] text-gray-500">{c.handle} • {c.products_count ?? 0} منتجات</p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await neonDb.updateCollection(c.id, { is_visible: c.is_visible === false });
+                      await loadAdminCategories();
+                      await refreshCollections();
+                    }}
+                    className="p-1.5 rounded-lg border hover:bg-gray-100"
+                    title="إظهار / إخفاء"
+                  >
+                    {c.is_visible !== false ? <Eye className="w-3.5 h-3.5 text-green-600" /> : <EyeOff className="w-3.5 h-3.5 text-gray-400" />}
+                  </button>
+                  <button type="button" onClick={() => setEditingCat(c)} className="p-1.5 rounded-lg border hover:bg-gray-100" title="تعديل التصنيف">
+                    <Edit3 className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await neonDb.deleteCollection(c.id);
+                      await loadAdminCategories();
+                      await refreshCollections();
+                      setMsg(`تم حذف التصنيف "${c.title}".`);
+                    }}
+                    className="p-1.5 rounded-lg border hover:bg-red-50 text-red-500"
+                    title="حذف"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {editing && (
         <div className="bg-white border-2 border-[#fe9931] rounded-2xl p-5 space-y-4">
           <div className="flex justify-between items-center">
@@ -223,10 +513,92 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
             <input type="number" value={editing.stock} onChange={e => setEditing({ ...editing, stock: Number(e.target.value) })} placeholder="المخزون" className="px-3 py-2 border rounded-xl" />
             <input type="number" value={editing.cost_price ?? 0} onChange={e => setEditing({ ...editing, cost_price: Number(e.target.value) })} placeholder="التكلفة" className="px-3 py-2 border rounded-xl" />
             <select value={editing.category} onChange={e => setEditing({ ...editing, category: e.target.value, categories: [e.target.value] })} className="px-3 py-2 border rounded-xl bg-white">
-              {collections.map(c => <option key={c.id} value={c.handle}>{c.title}</option>)}
+              {activeCategoryList.map(c => <option key={c.id} value={c.handle}>{c.title}</option>)}
             </select>
             <label className="flex items-center gap-2 font-bold"><input type="checkbox" checked={editing.is_featured} onChange={e => setEditing({ ...editing, is_featured: e.target.checked })} className="accent-[#fe9931]" /> عرض في "عطورنا الفائقة"</label>
           </div>
+
+          {/* Product Images Uploader & Gallery Order */}
+          <div className="border-t pt-3 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-extrabold text-[#252a31]">صور المنتج ({(editing.images || []).length}) — الأولى هي الصورة الرئيسية</p>
+              <label className="px-4 py-2 rounded-xl bg-[#252a31] text-[#fe9931] text-xs font-bold flex items-center gap-1.5 cursor-pointer hover:opacity-95">
+                <ImagePlus className="w-4 h-4" />
+                <span>{uploadingImg ? 'جاري رفع الصور...' : 'رفع صور جديدة من جهازك'}</span>
+                <input
+                  type="file"
+                  data-testid="input-upload-product-images"
+                  accept="image/*"
+                  multiple
+                  disabled={uploadingImg}
+                  onChange={handleProductImagesUpload}
+                  className="hidden"
+                />
+              </label>
+            </div>
+
+            <div className="flex flex-wrap gap-3">
+              {(editing.images || []).map((imgUrl, idx) => (
+                <div key={`${imgUrl}-${idx}`} className="relative group border rounded-xl p-1.5 bg-[#f8f9fb] flex flex-col items-center gap-1.5">
+                  <img src={imgUrl} alt="" className="w-20 h-20 rounded-lg object-cover bg-white" />
+                  <div className="flex items-center gap-1 text-[10px]">
+                    {idx === 0 ? (
+                      <span className="px-2 py-0.5 rounded-full bg-[#fe9931] text-white font-bold">رئيسية</span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = [...(editing.images || [])];
+                          const [picked] = next.splice(idx, 1);
+                          next.unshift(picked);
+                          setEditing({ ...editing, images: next });
+                        }}
+                        className="px-1.5 py-0.5 rounded border bg-white hover:border-[#fe9931] font-bold flex items-center gap-0.5"
+                        title="تعيين كصورة رئيسية"
+                      >
+                        <ArrowUp className="w-3 h-3" /> رئيسية
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = (editing.images || []).filter((_, i) => i !== idx);
+                        setEditing({ ...editing, images: next.length ? next : ['/qamar-images/626c06f2fe557fd9.webp'] });
+                      }}
+                      className="p-1 rounded bg-red-50 text-red-600 hover:bg-red-100"
+                      title="حذف الصورة"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex gap-2 text-xs">
+              <input
+                type="url"
+                dir="ltr"
+                value={manualImageUrl}
+                onChange={e => setManualImageUrl(e.target.value)}
+                placeholder="أو أضف رابط صورة مباشر (https://... أو /qamar-images/...)"
+                className="flex-1 px-3 py-1.5 border rounded-xl"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const clean = manualImageUrl.trim();
+                  if (!clean) return;
+                  setEditing({ ...editing, images: [clean, ...(editing.images || [])] });
+                  setManualImageUrl('');
+                }}
+                className="px-3 py-1.5 rounded-xl border font-bold text-[#252a31] hover:border-[#fe9931]"
+              >
+                إضافة رابط
+              </button>
+            </div>
+          </div>
+
           <div className="space-y-2">
             <p className="text-xs font-bold text-gray-600">أسعار الأحجام:</p>
             <div className="flex flex-wrap gap-2">

@@ -8,7 +8,7 @@ export const Home: React.FC = () => {
   const { products, collections, settings, isCatalogLoading, recentlyViewedIds, clearRecentlyViewed, navigate } = useStore();
   const [slideOffset, setSlideOffset] = useState(0);
 
-  const visibleCollections = collections.slice(0, 6);
+  const visibleCollections = collections;
   const perView = 4;
   const maxOffset = Math.max(0, visibleCollections.length - perView);
 

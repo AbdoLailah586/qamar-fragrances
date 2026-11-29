@@ -44,7 +44,11 @@ interface AuthContextType {
   loginWithEmail: (email: string, pass: string) => Promise<boolean>;
   registerWithEmail: (name: string, email: string, pass: string, phone: string) => Promise<boolean>;
   pendingSecondFactor: boolean;
+  secondFactorInfo: { emailOtpSent?: boolean; totpEnabled?: boolean; maskedEmail?: string; notice?: string } | null;
   completeSecondFactor: (code: string) => Promise<void>;
+  resendSecondFactorOtp: () => Promise<any>;
+  requestLoginOtp: (email: string) => Promise<any>;
+  verifyLoginOtp: (email: string, code: string) => Promise<boolean>;
   sendOtp: (email: string, name?: string) => Promise<any>;
   verifyOtpAndRegister: (data: { email: string; code: string; name: string; phone: string; password?: string }) => Promise<any>;
   logout: () => void;
@@ -70,6 +74,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   });
   const [sessionReady, setSessionReady] = useState(false);
   const [pendingSecondFactor, setPendingSecondFactor] = useState(false);
+  const [secondFactorInfo, setSecondFactorInfo] = useState<{ emailOtpSent?: boolean; totpEnabled?: boolean; maskedEmail?: string; notice?: string } | null>(null);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [authMessage, setAuthMessage] = useState('');
   const [redirectAfterLogin, setRedirectAfterLogin] = useState<string | null>(null);
@@ -77,12 +82,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   activeUserId.current = user?.id;
 
   const acceptSignIn = (res: any) => {
-    if (res.requiresTotp) { setUser(null); setPendingSecondFactor(true); return false; }
+    if (res.requiresTotp) {
+      setUser(null);
+      setPendingSecondFactor(true);
+      setSecondFactorInfo({
+        emailOtpSent: Boolean(res.emailOtpSent || res.requiresEmailOtp),
+        totpEnabled: Boolean(res.totpEnabled),
+        maskedEmail: res.maskedEmail,
+        notice: res.error
+      });
+      return false;
+    }
     if (!res.success || !res.user) throw new Error(res.error || 'تعذر تسجيل الدخول.');
     activeUserId.current = res.user.id;
     setSessionReady(true);
     setUser(res.user);
     setPendingSecondFactor(false);
+    setSecondFactorInfo(null);
     setIsAuthModalOpen(false);
     return true;
   };
@@ -152,6 +168,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const completeSecondFactor = async (code: string) => {
     const res = await neonDb.verifyTotpLogin('', code);
     acceptSignIn(res);
+  };
+
+  const resendSecondFactorOtp = async () => {
+    return neonDb.resendSecondFactorOtp();
+  };
+
+  const requestLoginOtp = async (email: string) => {
+    return neonDb.requestLoginOtp(email);
+  };
+
+  const verifyLoginOtp = async (email: string, code: string) => {
+    const res = await neonDb.verifyLoginOtp(email, code);
+    return acceptSignIn(res);
   };
 
   const logout = () => {
@@ -228,7 +257,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       loginWithEmail,
       registerWithEmail,
       pendingSecondFactor,
+      secondFactorInfo,
       completeSecondFactor,
+      resendSecondFactorOtp,
+      requestLoginOtp,
+      verifyLoginOtp,
       sendOtp: (email, name) => neonDb.sendVerificationOtp(email, name),
       verifyOtpAndRegister: async data => {
         const res = await neonDb.verifyOtpAndCreateUser(data);

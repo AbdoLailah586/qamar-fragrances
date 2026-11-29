@@ -52,6 +52,7 @@ const whatsappCrm = await import(pathToFileURL(resolve(ROOT, 'server/whatsappCrm
 const paymentGateway = await import(pathToFileURL(resolve(ROOT, 'server/paymentGateway.ts')).href);
 const paymentCallbackApi = await import(pathToFileURL(resolve(ROOT, 'api/payment-callback.ts')).href);
 const mailer = await import(pathToFileURL(resolve(ROOT, 'server/mailer.ts')).href);
+const mediaApi = await import(pathToFileURL(resolve(ROOT, 'api/media.ts')).href);
 
 function createMockRes() {
   const headers = {};
@@ -67,6 +68,10 @@ function createMockRes() {
       return this;
     },
     json(data) {
+      this.body = data;
+      return this;
+    },
+    send(data) {
       this.body = data;
       return this;
     },
@@ -2440,5 +2445,297 @@ describe('Admin Email Mirroring & Custom Domain Mailer', () => {
     const cardSrc = readFileSync(resolve(ROOT, 'src/pages/admin/AdminEmailSettingsCard.tsx'), 'utf8');
     assert.match(cardSrc, /qamaraboalnaga@gmail\.com/);
     assert.match(cardSrc, /orders@qamar-fragrances\.com/);
+  });
+});
+
+describe('Strict Order Links, Admin Corporate Email OTP, Categories & Media Upload', () => {
+  test('buildEnterpriseOtpEmail renders corporate 2-card OTP design and admin password login requires single-use Email OTP', async () => {
+    const otpMail = mailer.buildEnterpriseOtpEmail({
+      code: '449031',
+      recipientEmail: 'qamaraboalnaga@gmail.com',
+      recipientName: 'مدير قمر',
+      purpose: 'admin_login',
+      supportUrl: 'https://qamar-fragrances.com/ar/contact-us'
+    });
+    assert.match(otpMail.subject, /449 031/);
+    assert.match(otpMail.html, /449 031/);
+    assert.match(otpMail.html, /ألا تتعرف على هذا الطلب؟/);
+    assert.match(otpMail.html, /qamar-fragrances\.com\/ar\/contact-us/);
+
+    const savedOtps = [];
+    const savedSessions = [];
+    const sentEmails = [];
+    const { scryptSync, randomBytes } = await import('node:crypto');
+    const salt = randomBytes(8).toString('hex');
+    const pwHash = `scrypt$${salt}$${scryptSync('AdminPass123!', salt, 64).toString('hex')}`;
+    const adminRow = {
+      id: 'usr-admin-1',
+      name: 'Qamar Owner',
+      email: 'qamaraboalnaga@gmail.com',
+      phone: '01003732029',
+      password_hash: pwHash,
+      role: 'admin',
+      admin_permissions: [],
+      totp_enabled: false,
+      email_verified: true
+    };
+    const mockSql = async (strings, ...vals) => {
+      const q = strings.join('?');
+      if (q.includes('SELECT * FROM users WHERE lower(email)')) return [adminRow];
+      if (q.includes('SELECT COUNT(*)::int AS count FROM email_verifications')) return [{ count: 0 }];
+      if (q.includes('INSERT INTO email_verifications')) {
+        savedOtps.push({ id: savedOtps.length + 1, email: vals[0], code: vals[1], verified: false });
+        return [];
+      }
+      if (q.includes('INSERT INTO app_sessions')) {
+        savedSessions.push({ token_hash: vals[0], user_id: vals[1], two_factor_verified: vals[2] });
+        return [];
+      }
+      if (q.includes('UPDATE app_sessions s SET two_factor_attempts')) {
+        const s = savedSessions.find(x => !x.two_factor_verified);
+        return s ? [{ ...adminRow, token_hash: s.token_hash }] : [];
+      }
+      if (q.includes('UPDATE email_verifications SET attempts')) {
+        const latest = [...savedOtps].reverse().find(x => !x.verified);
+        return latest ? [{ id: latest.id, code: latest.code }] : [];
+      }
+      if (q.includes('UPDATE email_verifications SET verified = true')) {
+        const row = savedOtps.find(x => x.id === vals[0]);
+        if (row) row.verified = true;
+        return [];
+      }
+      if (q.includes('DELETE FROM app_sessions WHERE token_hash')) {
+        return [{ user_id: adminRow.id }];
+      }
+      return [];
+    };
+
+    const loginRes = createMockRes();
+    await storeApi.default(
+      {
+        method: 'POST',
+        headers: { host: 'qamar-fragrances.com', 'x-forwarded-proto': 'https' },
+        body: { method: 'authenticateUser', args: ['qamaraboalnaga@gmail.com', 'AdminPass123!'] }
+      },
+      loginRes,
+      {
+        sql: mockSql,
+        skipBotId: true,
+        skipRateLimit: true,
+        store: { async getStoreSettings() { return { resend_api_key: 're_test' }; } },
+        sendEmail: async (payload) => { sentEmails.push(payload); return { success: true }; }
+      }
+    );
+    assert.equal(loginRes.statusCode, 200);
+    assert.equal(loginRes.body.result.requiresTotp, true);
+    assert.equal(loginRes.body.result.requiresEmailOtp, true);
+    assert.equal(sentEmails.length, 1);
+    assert.equal(savedOtps.length, 1);
+
+    // Extract session cookie from pending login and complete 2FA with the Email OTP
+    const setCookieHeader = String(loginRes.headers['Set-Cookie'] || loginRes.headers['set-cookie'] || '');
+    const cookieToken = setCookieHeader.match(/qamar_session=([a-f0-9]{64})/)?.[1] || 'a'.repeat(64);
+
+    // Wrong OTP must fail 401
+    const bad2faRes = createMockRes();
+    await storeApi.default(
+      {
+        method: 'POST',
+        headers: { host: 'qamar-fragrances.com', cookie: `qamar_session=${cookieToken}` },
+        body: { method: 'completeSecondFactor', args: ['000000'] }
+      },
+      bad2faRes,
+      { sql: mockSql, skipRateLimit: true }
+    );
+    assert.equal(bad2faRes.statusCode, 401);
+
+    // Correct Email OTP logs admin in
+    const ok2faRes = createMockRes();
+    await storeApi.default(
+      {
+        method: 'POST',
+        headers: { host: 'qamar-fragrances.com', cookie: `qamar_session=${cookieToken}` },
+        body: { method: 'completeSecondFactor', args: [savedOtps[0].code] }
+      },
+      ok2faRes,
+      { sql: mockSql, skipRateLimit: true }
+    );
+    assert.equal(ok2faRes.statusCode, 200);
+    assert.equal(ok2faRes.body.result.success, true);
+    assert.equal(ok2faRes.body.result.user.role, 'admin');
+    assert.equal(savedOtps[0].verified, true, 'OTP must be burned after single use');
+  });
+
+  test('getOrderDetails blocks anonymous & cross-customer order ID probing (401/403) and allows ONLY owner account or admin', async () => {
+    const orderRow = {
+      id: 'ord-acl-1',
+      order_number: 'QMR-2026-ACL1',
+      customer_name: 'سارة',
+      customer_phone: '01011223344',
+      customer_email: 'sara@example.com',
+      governorate: 'القاهرة',
+      address_details: 'المعادي',
+      items: [{ product: { id: 'p1', name_ar: 'عطر ليالي', price: 400 }, quantity: 1, unitPrice: 400 }],
+      subtotal: 400,
+      shipping_fee: 0,
+      total: 400,
+      payment_method: 'cod',
+      payment_status: 'unpaid',
+      status: 'pending',
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString()
+    };
+    const mockSql = async (strings, ...vals) => {
+      const q = strings.join('?');
+      if (q.includes('FROM orders WHERE upper(order_number)')) {
+        return String(vals[0] || '').toUpperCase() === 'QMR-2026-ACL1' ? [orderRow] : [];
+      }
+      if (q.includes('FROM payment_transactions')) {
+        return [{ provider: 'kashier', status: 'paid', gateway_reference: 'KSH-99', response_code: '00' }];
+      }
+      return [];
+    };
+
+    // 1. Anonymous user -> 401
+    const anonRes = createMockRes();
+    await storeApi.default(
+      { method: 'POST', headers: { host: 'qamar-fragrances.com' }, body: { method: 'getOrderDetails', args: ['QMR-2026-ACL1'] } },
+      anonRes,
+      { sql: mockSql, user: null, skipRateLimit: true }
+    );
+    assert.equal(anonRes.statusCode, 401);
+
+    // 2. Different logged-in customer trying URL manipulation -> 403
+    const otherRes = createMockRes();
+    await storeApi.default(
+      { method: 'POST', headers: { host: 'qamar-fragrances.com' }, body: { method: 'getOrderDetails', args: ['QMR-2026-ACL1'] } },
+      otherRes,
+      { sql: mockSql, user: { id: 'u-other', email: 'intruder@example.com', role: 'customer', email_verified: true }, skipRateLimit: true }
+    );
+    assert.equal(otherRes.statusCode, 403);
+
+    // 3. Unverified email account claiming order email -> 403
+    const unverifiedRes = createMockRes();
+    await storeApi.default(
+      { method: 'POST', headers: { host: 'qamar-fragrances.com' }, body: { method: 'getOrderDetails', args: ['QMR-2026-ACL1'] } },
+      unverifiedRes,
+      { sql: mockSql, user: { id: 'u-unv', email: 'sara@example.com', role: 'customer', email_verified: false }, skipRateLimit: true }
+    );
+    assert.equal(unverifiedRes.statusCode, 403);
+
+    // 4. Actual verified Owner account -> 200 (no admin transaction internals)
+    const ownerRes = createMockRes();
+    await storeApi.default(
+      { method: 'POST', headers: { host: 'qamar-fragrances.com' }, body: { method: 'getOrderDetails', args: ['QMR-2026-ACL1'] } },
+      ownerRes,
+      { sql: mockSql, user: { id: 'u-sara', email: 'sara@example.com', role: 'customer', email_verified: true }, skipRateLimit: true }
+    );
+    assert.equal(ownerRes.statusCode, 200);
+    assert.equal(ownerRes.body.result.order.order_number, 'QMR-2026-ACL1');
+    assert.equal(ownerRes.body.result.canAdminManage, false);
+    assert.equal(ownerRes.body.result.transaction, null);
+
+    // 5. Store Admin -> 200 + admin management & gateway metadata
+    const adminRes = createMockRes();
+    await storeApi.default(
+      { method: 'POST', headers: { host: 'qamar-fragrances.com' }, body: { method: 'getOrderDetails', args: ['QMR-2026-ACL1'] } },
+      adminRes,
+      { sql: mockSql, user: { id: 'u-adm', email: 'qamaraboalnaga@gmail.com', role: 'admin', email_verified: true }, skipRateLimit: true }
+    );
+    assert.equal(adminRes.statusCode, 200);
+    assert.equal(adminRes.body.result.canAdminManage, true);
+    assert.equal(adminRes.body.result.transaction.gateway_reference, 'KSH-99');
+
+    // 6. WhatsApp templates append direct admin/owner order links automatically
+    const adminMsg = whatsappCrm.buildServerOrderWhatsAppMessage('admin_new_order', orderRow, {}, undefined, { baseUrl: 'https://qamar-fragrances.com' });
+    const custMsg = whatsappCrm.buildServerOrderWhatsAppMessage('order_confirmed', orderRow, {}, undefined, { baseUrl: 'https://qamar-fragrances.com' });
+    assert.match(adminMsg, /https:\/\/qamar-fragrances\.com\/ar\/admin\?section=orders&order=QMR-2026-ACL1/);
+    assert.match(custMsg, /https:\/\/qamar-fragrances\.com\/ar\/orders\/QMR-2026-ACL1/);
+  });
+
+  test('api/media upload enforces admin catalog RBAC, blocks SVG/XSS, serves binary images with immutable cache, and Category CRUD enforces RBAC', async () => {
+    const storedMedia = new Map();
+    const sqlMock = async (strings, ...vals) => {
+      const q = strings.join('?');
+      if (q.includes('INSERT INTO media_assets')) {
+        storedMedia.set(vals[0], { id: vals[0], mime_type: vals[1], data_base64: vals[2] });
+        return [];
+      }
+      if (q.includes('SELECT mime_type, data_base64 FROM media_assets')) {
+        const hit = storedMedia.get(vals[0]);
+        return hit ? [hit] : [];
+      }
+      return [];
+    };
+
+    const validPngB64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
+    // 1. Customer cannot upload product image -> 403
+    const custUploadRes = createMockRes();
+    await mediaApi.default(
+      {
+        method: 'POST',
+        headers: { host: 'qamar-fragrances.com' },
+        body: { mimeType: 'image/png', dataBase64: validPngB64 }
+      },
+      custUploadRes,
+      { sql: sqlMock, user: { id: 'u-cust', role: 'customer', admin_permissions: [] }, skipBotId: true, skipRateLimit: true }
+    );
+    assert.equal(custUploadRes.statusCode, 403);
+
+    // 2. Admin cannot upload unsafe SVG -> 400
+    const svgUploadRes = createMockRes();
+    await mediaApi.default(
+      {
+        method: 'POST',
+        headers: { host: 'qamar-fragrances.com' },
+        body: { mimeType: 'image/svg+xml', dataBase64: Buffer.from('<svg></svg>').toString('base64') }
+      },
+      svgUploadRes,
+      { sql: sqlMock, user: { id: 'u-adm', role: 'admin' }, skipBotId: true, skipRateLimit: true }
+    );
+    assert.equal(svgUploadRes.statusCode, 400);
+
+    // 3. Admin uploads PNG -> 200 + GET /api/media?id=... serves exact bytes with immutable cache
+    const okUploadRes = createMockRes();
+    await mediaApi.default(
+      {
+        method: 'POST',
+        headers: { host: 'qamar-fragrances.com' },
+        body: { filename: 'perfume.png', mimeType: 'image/png', dataBase64: validPngB64 }
+      },
+      okUploadRes,
+      { sql: sqlMock, user: { id: 'u-adm', role: 'admin' }, skipBotId: true, skipRateLimit: true }
+    );
+    assert.equal(okUploadRes.statusCode, 200);
+    assert.match(okUploadRes.body.url, /^\/api\/media\?id=med-[a-f0-9]+$/);
+
+    const getRes = createMockRes();
+    await mediaApi.default(
+      { method: 'GET', url: okUploadRes.body.url, query: { id: okUploadRes.body.id } },
+      getRes,
+      { sql: sqlMock }
+    );
+    assert.equal(getRes.statusCode, 200);
+    assert.equal(getRes.headers['content-type'], 'image/png');
+    assert.match(String(getRes.headers['cache-control']), /immutable/);
+
+    // 4. Category CRUD RPCs reject unauthenticated callers (403)
+    const noopSql = Object.assign(async () => [], { query: async () => [] });
+    for (const method of ['getAdminCollections', 'createCollection', 'updateCollection', 'deleteCollection']) {
+      const denyRes = createMockRes();
+      await storeApi.default(
+        { method: 'POST', headers: { host: 'qamar-fragrances.com' }, body: { method, args: [] } },
+        denyRes,
+        { sql: noopSql, user: null }
+      );
+      assert.equal(denyRes.statusCode, 403, `${method} must reject unauthenticated callers`);
+    }
+
+    // 5. Catalog UI contains Category creator & image file uploader
+    const catalogSrc = readFileSync(resolve(ROOT, 'src/pages/admin/InventoryAndCatalogPanel.tsx'), 'utf8');
+    assert.match(catalogSrc, /btn-toggle-categories-manager/);
+    assert.match(catalogSrc, /btn-create-category/);
+    assert.match(catalogSrc, /input-upload-product-images/);
   });
 });

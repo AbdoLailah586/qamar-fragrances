@@ -354,7 +354,14 @@ export const Profile: React.FC = () => {
                       return (
                         <div key={o.id} className="p-4 rounded-xl border border-gray-100 flex flex-wrap items-center justify-between gap-3 text-sm">
                           <div>
-                            <p className="font-bold text-[#252a31]" dir="ltr">{o.order_number}</p>
+                            <button
+                              type="button"
+                              onClick={() => navigate('order-details', { orderNumber: o.order_number })}
+                              className="font-bold text-[#252a31] hover:text-[#fe9931] hover:underline"
+                              dir="ltr"
+                            >
+                              {o.order_number}
+                            </button>
                             <p className="text-xs text-gray-500 mt-0.5">{new Date(o.created_at).toLocaleDateString('ar-EG')} • {o.items.length} عطور</p>
                           </div>
                           <span className="px-3 py-1 rounded-full bg-amber-50 text-[#fe9931] text-xs font-bold">
@@ -362,6 +369,13 @@ export const Profile: React.FC = () => {
                           </span>
                           <div className="flex items-center gap-2">
                             <span className="font-bold text-[#252a31]">{formatEGP(o.total)}</span>
+                            <button
+                              type="button"
+                              onClick={() => navigate('order-details', { orderNumber: o.order_number })}
+                              className="px-3 py-1.5 rounded-full border border-gray-200 hover:border-[#fe9931] text-xs font-bold text-[#252a31]"
+                            >
+                              التفاصيل
+                            </button>
                             {canRetry && (
                               <button
                                 type="button"

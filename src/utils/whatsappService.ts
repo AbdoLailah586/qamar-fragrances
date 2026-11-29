@@ -51,9 +51,12 @@ export function buildQamarCustomerMessage(
   const customTemplate = settings?.whatsapp_templates?.[type as keyof typeof settings.whatsapp_templates];
   if (customTemplate && customTemplate.trim()) {
     const address = [order.governorate, order.city, order.address_details].filter(Boolean).join(' - ');
+    const originBase = typeof window !== 'undefined' ? window.location.origin : 'https://qamar-fragrances.com';
+    const orderUrl = `${originBase}/ar/orders/${encodeURIComponent(order.order_number || order.id)}`;
     const map: Record<string, string> = {
       customer_name: order.customer_name || 'عميلنا العزيز',
       order_number: order.order_number || order.id,
+      order_url: orderUrl,
       items: itemsText,
       shipping_fee: String(Math.round(order.shipping_fee || 0)),
       subtotal: String(Math.round(order.subtotal || 0)),
@@ -134,7 +137,9 @@ export function buildQamarCustomerMessage(
     ].join('\n');
   }
 
-  return [
+  const originBase = typeof window !== 'undefined' ? window.location.origin : 'https://qamar-fragrances.com';
+  const orderLinkLine = `🔎 عرض تفاصيل طلبك: ${originBase}/ar/orders/${encodeURIComponent(order.order_number || order.id)}`;
+  const body = [
     `*أهلاً بك يا ${order.customer_name} في قمر للعطور | Qamar Fragrances* ✨`,
     ``,
     `تم استلام طلبك رقم *#${order.order_number}* بنجاح وجاري مراجعته وتجهيزه لك بعناية.`,
@@ -146,9 +151,11 @@ export function buildQamarCustomerMessage(
     `💰 *الإجمالي النهائي:* *${Math.round(order.total)} ج.م.* (${paymentLabel})`,
     `📍 العنوان: ${[order.governorate, order.city, order.address_details].filter(Boolean).join(' - ')}`,
     ...(order.google_maps_url ? [`🗺️ موقع الخريطة: ${order.google_maps_url}`] : []),
+    orderLinkLine,
     ``,
     `سيصلك إشعار فور شحن الطلب مع المندوب. شرفنا تواصلك!`
   ].join('\n');
+  return body;
 }
 
 export function formatWhatsAppRecipient(phone = '201003732029'): string {

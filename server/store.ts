@@ -1,4 +1,5 @@
 import { neon } from '@neondatabase/serverless';
+import { randomBytes } from 'node:crypto';
 import { cancelOrder as cancelStoredOrder } from './orderWrites.js';
 import { decodeDeliveryNotes } from '../src/utils/deliveryAddress.js';
 import {
@@ -308,6 +309,121 @@ export const neonDb = {
       console.error('getCollections error:', error);
       return [];
     }
+  },
+
+  async getAdminCollections(): Promise<StoreCollection[]> {
+    try {
+      const rows = await sql`
+        SELECT c.*, (
+          SELECT COUNT(*)::int FROM products p
+          WHERE p.category = c.handle OR p.categories ? c.handle
+        ) AS products_count
+        FROM collections c
+        ORDER BY c.sort_order ASC, c.title ASC;
+      `;
+      return rows as StoreCollection[];
+    } catch (error) {
+      console.error('getAdminCollections error:', error);
+      return [];
+    }
+  },
+
+  async createCollection(
+    input: { title: string; handle?: string; short_description?: string; image?: string; sort_order?: number; is_visible?: boolean },
+    actor?: { id: string; name: string }
+  ) {
+    const title = String(input?.title || '').trim();
+    if (!title) return { success: false, error: 'أدخل اسم التصنيف (Category).' };
+    const rawSlug = String(input?.handle || title)
+      .trim()
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\-]+/gu, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 90);
+    const baseHandle = rawSlug || `category-${Date.now().toString(36)}`;
+    let handle = baseHandle;
+    const existing = await sql`SELECT id FROM collections WHERE handle = ${handle} LIMIT 1;`.catch(() => []);
+    if (existing?.[0]) handle = `${baseHandle}-${Date.now().toString(36).slice(-4)}`;
+
+    const id = `ProductCollection_${randomBytes(6).toString('hex')}`;
+    const image = String(input?.image || '/qamar-images/626c06f2fe557fd9.webp').trim();
+    const shortDesc = String(input?.short_description || '').trim();
+    const sortOrder = Number.isFinite(Number(input?.sort_order)) ? Number(input.sort_order) : 99;
+    const isVisible = input?.is_visible !== false;
+
+    const rows = await sql`
+      INSERT INTO collections (id, handle, title, short_description, image, sort_order, is_visible)
+      VALUES (${id}, ${handle}, ${title}, ${shortDesc}, ${image}, ${sortOrder}, ${isVisible})
+      RETURNING *;
+    `;
+    if (actor) {
+      await logAudit({
+        actorId: actor.id,
+        actorName: actor.name,
+        action: 'COLLECTION_CREATED',
+        entity: 'collection',
+        entityId: id,
+        after: { handle, title, isVisible }
+      });
+    }
+    return { success: true, collection: rows?.[0] };
+  },
+
+  async updateCollection(
+    id: string,
+    updates: { title?: string; handle?: string; short_description?: string; image?: string; sort_order?: number; is_visible?: boolean },
+    actor?: { id: string; name: string }
+  ) {
+    if (!id) return { success: false, error: 'معرّف التصنيف مطلوب.' };
+    const currentRows = await sql`SELECT * FROM collections WHERE id = ${id} LIMIT 1;`;
+    const before = currentRows?.[0];
+    if (!before) return { success: false, error: 'التصنيف غير موجود.' };
+
+    const nextTitle = typeof updates?.title === 'string' && updates.title.trim() ? updates.title.trim() : before.title;
+    const nextDesc = typeof updates?.short_description === 'string' ? updates.short_description.trim() : before.short_description;
+    const nextImage = typeof updates?.image === 'string' && updates.image.trim() ? updates.image.trim() : before.image;
+    const nextSort = Number.isFinite(Number(updates?.sort_order)) ? Number(updates.sort_order) : before.sort_order;
+    const nextVisible = updates?.is_visible !== undefined ? Boolean(updates.is_visible) : before.is_visible;
+
+    const rows = await sql`
+      UPDATE collections
+      SET title = ${nextTitle},
+          short_description = ${nextDesc},
+          image = ${nextImage},
+          sort_order = ${nextSort},
+          is_visible = ${nextVisible}
+      WHERE id = ${id}
+      RETURNING *;
+    `;
+    if (actor) {
+      await logAudit({
+        actorId: actor.id,
+        actorName: actor.name,
+        action: 'COLLECTION_UPDATED',
+        entity: 'collection',
+        entityId: id,
+        before: { title: before.title, is_visible: before.is_visible },
+        after: { title: nextTitle, is_visible: nextVisible }
+      });
+    }
+    return { success: true, collection: rows?.[0] };
+  },
+
+  async deleteCollection(id: string, actor?: { id: string; name: string }) {
+    if (!id) return { success: false, error: 'معرّف التصنيف مطلوب.' };
+    const rows = await sql`DELETE FROM collections WHERE id = ${id} RETURNING id, title, handle;`;
+    if (!rows?.[0]) return { success: false, error: 'التصنيف غير موجود.' };
+    if (actor) {
+      await logAudit({
+        actorId: actor.id,
+        actorName: actor.name,
+        action: 'COLLECTION_DELETED',
+        entity: 'collection',
+        entityId: id,
+        before: rows[0]
+      });
+    }
+    return { success: true };
   },
 
   async getAllProducts(params?: { includeHidden?: boolean }): Promise<Product[]> {

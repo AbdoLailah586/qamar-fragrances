@@ -16,6 +16,7 @@ export type AppTab =
   | 'cart'
   | 'checkout'
   | 'order-success'
+  | 'order-details'
   | 'track-order'
   | 'profile'
   | 'admin'
@@ -69,6 +70,8 @@ interface RouteState {
   category: string;
   search: string;
   productHandle?: string;
+  orderNumber?: string;
+  adminSection?: string;
 }
 
 function parseUrlRoute(): RouteState {
@@ -97,13 +100,31 @@ function parseUrlRoute(): RouteState {
   if (pathname === '/cart') return { tab: 'cart', category: 'all', search: '' };
   if (pathname === '/checkout') return { tab: 'checkout', category: 'all', search: '' };
   if (pathname === '/order-success') return { tab: 'order-success', category: 'all', search: '' };
+  if (pathname.startsWith('/orders/') || pathname.startsWith('/order/')) {
+    const rawNum = pathname.startsWith('/orders/')
+      ? pathname.slice('/orders/'.length)
+      : pathname.slice('/order/'.length);
+    if (rawNum) return { tab: 'order-details', category: 'all', search: '', orderNumber: rawNum.split('/')[0] };
+  }
   if (pathname === '/track-order' || pathname === '/tracking') return { tab: 'track-order', category: 'all', search: '' };
   if (pathname === '/profile' || pathname === '/account') return { tab: 'profile', category: 'all', search: '' };
   if (pathname === '/terms' || pathname === '/terms-of-use' || pathname === '/policies') return { tab: 'terms', category: 'all', search: '' };
   if (pathname === '/privacy' || pathname === '/privacy-policy') return { tab: 'privacy', category: 'all', search: '' };
   if (pathname === '/refund' || pathname === '/return-policy' || pathname === '/returns') return { tab: 'refund', category: 'all', search: '' };
   if (pathname === '/shipping' || pathname === '/shipping-policy') return { tab: 'shipping', category: 'all', search: '' };
-  if (pathname === '/admin') return { tab: 'admin', category: 'all', search: '' };
+  if (pathname.startsWith('/admin/orders/')) {
+    const rawNum = pathname.slice('/admin/orders/'.length).split('/')[0];
+    return { tab: 'admin', category: 'all', search: '', adminSection: 'orders', orderNumber: rawNum || undefined };
+  }
+  if (pathname === '/admin') {
+    return {
+      tab: 'admin',
+      category: 'all',
+      search: '',
+      adminSection: sp.get('section') || undefined,
+      orderNumber: sp.get('order') || undefined
+    };
+  }
 
   return { tab: 'home', category: 'all', search: '' };
 }
@@ -115,6 +136,7 @@ interface StoreContextType {
   isCatalogLoading: boolean;
   isOfflineCatalog: boolean;
   refreshCatalog: () => void;
+  refreshCollections: () => Promise<void>;
   updateProduct: (id: string, updated: Partial<Product>) => Promise<boolean>;
   toggleProductVisibility: (id: string, isActive: boolean) => Promise<boolean>;
   deleteProduct: (id: string) => Promise<boolean>;
@@ -152,7 +174,9 @@ interface StoreContextType {
   searchQuery: string;
   setSearchQuery: (q: string) => void;
   selectedProduct: Product | null;
-  navigate: (tab: AppTab, options?: { category?: string; search?: string; product?: Product; productHandle?: string }) => void;
+  selectedOrderNumber: string;
+  adminSectionParam?: string;
+  navigate: (tab: AppTab, options?: { category?: string; search?: string; product?: Product; productHandle?: string; orderNumber?: string; adminSection?: string }) => void;
   openProduct: (product: Product) => void;
   sessionId: string;
   visitorAttribution: VisitorAttribution;
@@ -207,6 +231,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [selectedCategory, setSelectedCategory] = useState<string>(initialRoute.category);
   const [searchQuery, setSearchQuery] = useState<string>(initialRoute.search);
   const [pendingHandle, setPendingHandle] = useState<string | undefined>(initialRoute.productHandle);
+  const [selectedOrderNumber, setSelectedOrderNumber] = useState<string>(initialRoute.orderNumber || '');
+  const [adminSectionParam, setAdminSectionParam] = useState<string | undefined>(initialRoute.adminSection);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
 
   // Sync URL popstate
@@ -217,6 +243,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setSelectedCategory(r.category);
       setSearchQuery(r.search);
       setPendingHandle(r.productHandle);
+      setSelectedOrderNumber(r.orderNumber || '');
+      setAdminSectionParam(r.adminSection);
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
@@ -398,6 +426,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       cart: 'سلة التسوق | قمر للعطور',
       checkout: 'إتمام الطلب | قمر للعطور',
       'order-success': 'تم تأكيد الطلب | قمر للعطور',
+      'order-details': 'تفاصيل الطلب | قمر للعطور',
       'track-order': 'تتبع طلبك | قمر للعطور',
       profile: 'حسابي | قمر للعطور',
       terms: 'شروط الاستخدام | قمر للعطور',
@@ -432,10 +461,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   useEffect(() => { writeStoredJson('qamar_wishlist', wishlist); }, [wishlist]);
 
-  const navigate = (tab: AppTab, options?: { category?: string; search?: string; product?: Product; productHandle?: string }) => {
+  const navigate = (tab: AppTab, options?: { category?: string; search?: string; product?: Product; productHandle?: string; orderNumber?: string; adminSection?: string }) => {
     setCurrentTab(tab);
     if (options?.category !== undefined) setSelectedCategory(options.category);
     if (options?.search !== undefined) setSearchQuery(options.search);
+    if (options?.orderNumber !== undefined) setSelectedOrderNumber(options.orderNumber);
+    if (options?.adminSection !== undefined) setAdminSectionParam(options.adminSection);
     if (options?.product) {
       setSelectedProduct(options.product);
       setPendingHandle(options.product.handle);
@@ -458,6 +489,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } else if (tab === 'product') {
       const h = options?.product?.handle || options?.productHandle || selectedProduct?.handle || '';
       nextPath = `/ar/product/all/${encodeURIComponent(h)}`;
+    } else if (tab === 'order-details') {
+      const num = options?.orderNumber || selectedOrderNumber || '';
+      nextPath = `/ar/orders/${encodeURIComponent(num)}`;
     } else if (tab === 'contact') nextPath = '/ar/contact-us';
     else if (tab === 'cart') nextPath = '/ar/cart';
     else if (tab === 'checkout') nextPath = '/ar/checkout';
@@ -468,7 +502,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     else if (tab === 'privacy') nextPath = '/ar/privacy-policy';
     else if (tab === 'refund') nextPath = '/ar/return-policy';
     else if (tab === 'shipping') nextPath = '/ar/shipping-policy';
-    else if (tab === 'admin') nextPath = '/ar/admin';
+    else if (tab === 'admin') {
+      const qs = new URLSearchParams();
+      if (options?.adminSection) qs.set('section', options.adminSection);
+      if (options?.orderNumber) qs.set('order', options.orderNumber);
+      nextPath = `/ar/admin${qs.toString() ? `?${qs.toString()}` : ''}`;
+    }
 
     if (typeof window !== 'undefined' && window.location.pathname + window.location.search !== nextPath) {
       window.history.pushState({}, '', nextPath);
@@ -654,6 +693,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       isCatalogLoading,
       isOfflineCatalog,
       refreshCatalog: () => setReloadTick(t => t + 1),
+      refreshCollections: async () => {
+        const cols = await neonDb.getCollections().catch(() => null);
+        if (Array.isArray(cols) && cols.length > 0) setCollections(cols);
+      },
       updateProduct,
       toggleProductVisibility,
       deleteProduct,
@@ -687,6 +730,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       searchQuery,
       setSearchQuery,
       selectedProduct,
+      selectedOrderNumber,
+      adminSectionParam,
       navigate,
       openProduct,
       sessionId,

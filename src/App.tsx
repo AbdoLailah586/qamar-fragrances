@@ -14,6 +14,7 @@ import { ContactUs } from './pages/ContactUs';
 import { CartPage } from './pages/CartPage';
 import { Checkout } from './pages/Checkout';
 import { OrderSuccess } from './pages/OrderSuccess';
+import { OrderDetails } from './pages/OrderDetails';
 import { OrderTracking } from './pages/OrderTracking';
 import { Profile } from './pages/Profile';
 import { PolicyPage } from './pages/PolicyPage';
@@ -56,6 +57,7 @@ const StorefrontRouter: React.FC = () => {
         {currentTab === 'cart' && <CartPage />}
         {currentTab === 'checkout' && <Checkout />}
         {currentTab === 'order-success' && <OrderSuccess />}
+        {currentTab === 'order-details' && <OrderDetails />}
         {currentTab === 'track-order' && <OrderTracking />}
         {currentTab === 'profile' && <Profile />}
         {(currentTab === 'terms' || currentTab === 'privacy' || currentTab === 'refund' || currentTab === 'shipping') && (

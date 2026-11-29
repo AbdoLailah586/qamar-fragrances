@@ -2,7 +2,7 @@ import { neon } from '@neondatabase/serverless';
 import { currentUser, sameOrigin } from '../lib/session.js';
 import { canAccessSection } from '../lib/access.js';
 import { enforceRateLimitOr429, verifyBotIdIfActive } from '../lib/rateLimit.js';
-import { sendEmail } from '../lib/mailer.js';
+import { sendEmail, buildEnterpriseOtpEmail } from '../lib/mailer.js';
 import { randomInt } from 'node:crypto';
 
 export default async function handler(req, res) {
@@ -49,11 +49,22 @@ export default async function handler(req, res) {
       if (sRows?.[0]?.data && typeof sRows[0].data === 'object') storeSettings = sRows[0].data;
     } catch {}
 
+    const proto = String(req.headers?.['x-forwarded-proto'] || 'https').split(',')[0].trim();
+    const host = String(req.headers?.host || 'qamar-fragrances.com').split(',')[0].trim();
+    const originUrl = `${proto === 'http' ? 'http' : 'https'}://${host}`;
+    const otpMail = buildEnterpriseOtpEmail({
+      code: otpCode,
+      recipientEmail: cleanEmail,
+      recipientName: name,
+      purpose: 'verification',
+      supportUrl: `${originUrl}/ar/contact-us`
+    });
+
     const mailRes = await sendEmail({
       to: cleanEmail,
-      subject: `رمز تأكيد حسابك في قمر للعطور (${otpCode})`,
-      text: `مرحباً ${name}، رمز التحقق الخاص بك في قمر للعطور هو: ${otpCode} (صالح لمدة 10 دقائق).`,
-      html: `<div dir="rtl" style="font-family:Cairo,Tahoma,sans-serif;padding:24px;background:#fcfcfd;color:#4f4335;"><h2 style="color:#fe9931;">قمر للعطور | Qamar Fragrances</h2><p>مرحباً ${name}، رمز التحقق الخاص بك هو:</p><div style="font-size:32px;font-weight:bold;letter-spacing:6px;color:#fe9931;padding:12px 20px;border:2px dashed #fe9931;display:inline-block;border-radius:12px;">${otpCode}</div><p style="font-size:12px;color:#585757;">صالح لمدة 10 دقائق.</p></div>`,
+      subject: otpMail.subject,
+      text: otpMail.text,
+      html: otpMail.html,
       settings: storeSettings
     });
 

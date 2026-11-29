@@ -74,6 +74,9 @@ export const neonDb = {
     return callStore('registerCustomer', [name, email, phone, password]);
   },
   async verifyTotpLogin(_email: string, code: string) { return callStore('completeSecondFactor', [code]); },
+  async resendSecondFactorOtp() { return callAction('resendSecondFactorOtp', []); },
+  async requestLoginOtp(email: string) { return callAction('requestLoginOtp', [email]); },
+  async verifyLoginOtp(email: string, code: string) { return callStore('verifyLoginOtp', [email, code]); },
   async getUserAccess(userId: string) { return callStore('getUserAccess', [userId]); },
   async updateUserAccess(userId: string, access: { role: 'admin' | 'customer'; permissions: string[] }) {
     return callStore('updateUserAccess', [userId, access]);
@@ -141,6 +144,18 @@ export const neonDb = {
 
   async getCollections(): Promise<StoreCollection[]> {
     return await callPublicStoreGet('getCollections');
+  },
+  async getAdminCollections(): Promise<StoreCollection[]> {
+    return await callStore('getAdminCollections', []);
+  },
+  async createCollection(data: { title: string; handle?: string; short_description?: string; image?: string; sort_order?: number; is_visible?: boolean }) {
+    return await callAction('createCollection', [data]);
+  },
+  async updateCollection(id: string, updates: { title?: string; handle?: string; short_description?: string; image?: string; sort_order?: number; is_visible?: boolean }) {
+    return await callAction('updateCollection', [id, updates]);
+  },
+  async deleteCollection(id: string) {
+    return await callAction('deleteCollection', [id]);
   },
 
   async getAllProducts(params?: { includeHidden?: boolean }): Promise<Product[]> {
@@ -213,6 +228,9 @@ export const neonDb = {
   async createOrder(order: Order): Promise<any> { return callStore('createOrder', [order]); },
   async getOrders(): Promise<Order[]> { return callStore('getOrders', []); },
   async trackOrder(number: string, phone: string): Promise<Order | null> { return callStore('trackOrder', [number, phone]); },
+  async getOrderDetails(orderNumber: string): Promise<{ order: Order; canAdminManage: boolean; transaction: any }> {
+    return callStore('getOrderDetails', [orderNumber]);
+  },
   async retryOrderPayment(params: { orderNumber: string; token?: string; phone?: string }): Promise<{ success?: boolean; order_number?: string; checkoutUrl?: string }> {
     return callStore('retryOrderPayment', [params]);
   },

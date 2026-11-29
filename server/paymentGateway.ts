@@ -850,7 +850,8 @@ async function dispatchAdminGatewayAlerts(params: {
     (Boolean(params.dispatchEmail) || emailCfg.configured);
   if (!shouldWa && !shouldEmail) return;
 
-  const text = buildServerOrderWhatsAppMessage(params.type, params.order, params.settings, undefined, params.meta);
+  const metaWithBase: GatewayTransactionMeta = { ...params.meta, baseUrl: params.baseUrl || params.meta?.baseUrl };
+  const text = buildServerOrderWhatsAppMessage(params.type, params.order, params.settings, undefined, metaWithBase);
   if (shouldWa) {
     for (const recipient of crm.adminAlertRecipients) {
       await params.dispatchWhatsApp(params.sql, {
@@ -1108,7 +1109,7 @@ export async function processPaymentGatewayCallback(params: {
       if (crm.configured && crm.shouldAutoSend('payment_verified') && (ord.customer_whatsapp || ord.customer_phone)) {
         await dispatch(params.sql, {
           recipient: ord.customer_whatsapp || ord.customer_phone,
-          text: buildServerOrderWhatsAppMessage('payment_verified', ord, params.settings),
+          text: buildServerOrderWhatsAppMessage('payment_verified', ord, params.settings, undefined, { baseUrl: publicBase }),
           type: 'payment_verified',
           orderId: ord.id,
           orderNumber: ord.order_number,
@@ -1153,7 +1154,7 @@ export async function processPaymentGatewayCallback(params: {
 
     retryToken = buildRetryPaymentToken(ord.order_number, ord.customer_phone || '', params.settings);
     const retryPaymentUrl = buildRetryPaymentUrl(publicBase, ord.order_number, ord.customer_phone || '', params.settings);
-    const failMeta: GatewayTransactionMeta = { ...sharedAlertMeta, retryPaymentUrl, amount: callbackAmount ?? ord.total };
+    const failMeta: GatewayTransactionMeta = { ...sharedAlertMeta, retryPaymentUrl, amount: callbackAmount ?? ord.total, baseUrl: publicBase };
 
     await logAudit({
       actorName: `Gateway (${provider})`,

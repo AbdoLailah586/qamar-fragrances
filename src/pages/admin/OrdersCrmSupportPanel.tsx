@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   LayoutDashboard, BarChart3, ShoppingBag, Truck, MessageSquare, PackageCheck,
-  MessageCircle, Star, CheckCircle2, X, Send, ExternalLink, MapPin
+  MessageCircle, Star, CheckCircle2, X, Send, ExternalLink, MapPin, Eye, Link2, CreditCard
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { neonDb } from '../../services/neonDb';
@@ -19,12 +19,19 @@ const WA_PRESETS: { type: WhatsAppNotificationType; label: string }[] = [
   { type: 'review_request', label: 'طلب تقييم ⭐' }
 ];
 
-export const OrdersCrmSupportPanel: React.FC<{ section: 'overview' | 'analytics' | 'orders' | 'fulfillment' | 'crm' | 'support'; onGo?: (s: string) => void }> = ({ section, onGo }) => {
-  const { products, orders, collections, settings, activeCarts, updateOrderStatus, refreshActiveCarts, refreshOrders } = useStore();
+export const OrdersCrmSupportPanel: React.FC<{
+  section: 'overview' | 'analytics' | 'orders' | 'fulfillment' | 'crm' | 'support';
+  onGo?: (s: string) => void;
+  deepLinkOrderNumber?: string;
+}> = ({ section, onGo, deepLinkOrderNumber }) => {
+  const { products, orders, collections, settings, activeCarts, updateOrderStatus, refreshActiveCarts, refreshOrders, navigate } = useStore();
   const [tickets, setTickets] = useState<any[]>([]);
   const [activeTicket, setActiveTicket] = useState<any>(null);
   const [replyText, setReplyText] = useState('');
   const [refusals, setRefusals] = useState<any[]>([]);
+  const [inspectOrder, setInspectOrder] = useState<Order | null>(null);
+  const [inspectTxn, setInspectTxn] = useState<any>(null);
+  const [inspectLoading, setInspectLoading] = useState(false);
 
   // WhatsApp Quick Send Modal
   const [waOrder, setWaOrder] = useState<Order | null>(null);
@@ -32,6 +39,39 @@ export const OrdersCrmSupportPanel: React.FC<{ section: 'overview' | 'analytics'
   const [waText, setWaText] = useState('');
   const [waAlert, setWaAlert] = useState<{ ok: boolean; msg: string } | null>(null);
   const [sendingWa, setSendingWa] = useState(false);
+
+  const openOrderInspector = async (ordOrNum: Order | string) => {
+    const orderNum = typeof ordOrNum === 'string' ? ordOrNum : ordOrNum.order_number;
+    if (!orderNum) return;
+    if (typeof ordOrNum !== 'string') {
+      setInspectOrder(ordOrNum);
+    }
+    navigate('admin', { adminSection: section === 'fulfillment' ? 'fulfillment' : 'orders', orderNumber: orderNum });
+    setInspectLoading(true);
+    try {
+      const details = await neonDb.getOrderDetails(orderNum);
+      if (details?.order) setInspectOrder(details.order);
+      setInspectTxn(details?.transaction || null);
+    } catch {
+      const localMatch = orders.find(o => o.order_number?.toUpperCase() === orderNum.toUpperCase());
+      if (localMatch) setInspectOrder(localMatch);
+    } finally {
+      setInspectLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if ((section === 'orders' || section === 'fulfillment') && deepLinkOrderNumber) {
+      const localMatch = orders.find(o => o.order_number?.toUpperCase() === deepLinkOrderNumber.toUpperCase());
+      if (localMatch && (!inspectOrder || inspectOrder.order_number !== localMatch.order_number)) {
+        setInspectOrder(localMatch);
+      }
+      void neonDb.getOrderDetails(deepLinkOrderNumber).then(res => {
+        if (res?.order) setInspectOrder(res.order);
+        if (res?.transaction) setInspectTxn(res.transaction);
+      }).catch(() => {});
+    }
+  }, [section, deepLinkOrderNumber, orders.length]);
 
   useEffect(() => {
     if (section === 'support') neonDb.listSupportTickets().then(setTickets).catch(() => {});
@@ -158,7 +198,15 @@ export const OrdersCrmSupportPanel: React.FC<{ section: 'overview' | 'analytics'
                 <tr><td colSpan={7} className="p-8 text-center text-gray-400">لا توجد طلبات حتى الآن.</td></tr>
               ) : orders.map(o => (
                 <tr key={o.id}>
-                  <td className="p-3 font-bold whitespace-nowrap" dir="ltr">{o.order_number}</td>
+                  <td className="p-3 font-bold whitespace-nowrap" dir="ltr">
+                    <button
+                      type="button"
+                      onClick={() => openOrderInspector(o)}
+                      className="text-[#fe9931] hover:underline font-extrabold"
+                    >
+                      {o.order_number}
+                    </button>
+                  </td>
                   <td className="p-3">{o.customer_name}<br /><span className="text-gray-400" dir="ltr">{o.customer_whatsapp || o.customer_phone}</span></td>
                   <td className="p-3">
                     <div>{o.governorate}{o.city ? ` - ${o.city}` : ''}</div>
@@ -193,6 +241,22 @@ export const OrdersCrmSupportPanel: React.FC<{ section: 'overview' | 'analytics'
                           <PackageCheck className="w-3.5 h-3.5" /> شحن
                         </button>
                       )}
+                      <button type="button" onClick={() => openOrderInspector(o)} title="عرض تفاصيل الطلب"
+                        className="px-2 py-1 rounded-lg bg-[#252a31] text-[#fe9931] font-bold flex items-center gap-1">
+                        <Eye className="w-3.5 h-3.5" /> تفاصيل
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const url = `${window.location.origin}/ar/orders/${encodeURIComponent(o.order_number)}`;
+                          try { await navigator.clipboard.writeText(url); } catch {}
+                          setWaAlert({ ok: true, msg: `تم نسخ رابط الطلب الآمن (${o.order_number}) — متاح لصاحب الطلب والإدارة فقط.` });
+                        }}
+                        title="نسخ رابط الطلب الآمن"
+                        className="px-2 py-1 rounded-lg border border-gray-200 bg-white text-gray-700 hover:border-[#fe9931] font-bold flex items-center gap-1"
+                      >
+                        <Link2 className="w-3 h-3" /> رابط
+                      </button>
                       <button type="button" onClick={() => openWaModal(o)}
                         className="px-2.5 py-1 rounded-lg bg-[#25D366] text-white font-bold flex items-center gap-1">
                         <MessageCircle className="w-3.5 h-3.5" /> واتساب
@@ -208,6 +272,103 @@ export const OrdersCrmSupportPanel: React.FC<{ section: 'overview' | 'analytics'
             </tbody>
           </table>
         </div>
+
+        {inspectOrder && (
+          <div
+            className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
+            onClick={() => {
+              setInspectOrder(null);
+              setInspectTxn(null);
+              navigate('admin', { adminSection: section === 'fulfillment' ? 'fulfillment' : 'orders', orderNumber: '' });
+            }}
+          >
+            <div onClick={e => e.stopPropagation()} className="w-full max-w-2xl bg-white rounded-3xl shadow-2xl p-6 space-y-5 my-8 max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between border-b pb-3">
+                <div>
+                  <h3 className="font-extrabold text-base text-[#252a31] flex items-center gap-2">
+                    <ShoppingBag className="w-5 h-5 text-[#fe9931]" />
+                    <span>تفاصيل الطلب <span dir="ltr">#{inspectOrder.order_number}</span></span>
+                  </h3>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    {new Date(inspectOrder.created_at).toLocaleString('ar-EG')} • {inspectOrder.customer_name}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => navigate('order-details', { orderNumber: inspectOrder.order_number })}
+                    className="px-3 py-1.5 rounded-full border border-gray-200 text-xs font-bold text-[#252a31] hover:border-[#fe9931]"
+                  >
+                    فتح الصفحة الكاملة ↗
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInspectOrder(null);
+                      setInspectTxn(null);
+                      navigate('admin', { adminSection: section === 'fulfillment' ? 'fulfillment' : 'orders', orderNumber: '' });
+                    }}
+                    className="p-1.5 rounded-full hover:bg-gray-100"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+              </div>
+
+              {inspectLoading && <p className="text-xs text-gray-400">جاري تحديث بيانات البوابة والتفاصيل...</p>}
+
+              <div className="grid sm:grid-cols-2 gap-4 text-xs">
+                <div className="bg-gray-50 rounded-2xl p-4 space-y-1.5">
+                  <p className="font-extrabold text-[#252a31] mb-1">بيانات العميل والشحن</p>
+                  <p>الاسم: <strong>{inspectOrder.customer_name}</strong></p>
+                  <p>الهاتف: <strong dir="ltr">{inspectOrder.customer_phone}</strong></p>
+                  {inspectOrder.customer_whatsapp && <p>واتساب: <strong dir="ltr">{inspectOrder.customer_whatsapp}</strong></p>}
+                  {inspectOrder.customer_email && <p>الإيميل: <strong dir="ltr">{inspectOrder.customer_email}</strong></p>}
+                  <p>العنوان: {inspectOrder.governorate}{inspectOrder.city ? ` - ${inspectOrder.city}` : ''} - {inspectOrder.address_details}</p>
+                  {inspectOrder.notes && <p className="text-amber-800 bg-amber-50 p-2 rounded-lg">ملاحظة: {inspectOrder.notes}</p>}
+                  {inspectOrder.google_maps_url && (
+                    <a href={inspectOrder.google_maps_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[#fe9931] font-bold hover:underline pt-1">
+                      <MapPin className="w-3.5 h-3.5" /> فتح الخريطة
+                    </a>
+                  )}
+                </div>
+
+                <div className="bg-gray-50 rounded-2xl p-4 space-y-1.5">
+                  <p className="font-extrabold text-[#252a31] mb-1 flex items-center gap-1.5"><CreditCard className="w-4 h-4 text-[#fe9931]" /> الدفع والحالة</p>
+                  <p>الوسيلة: <strong>{inspectOrder.payment_method}</strong></p>
+                  <p>حالة الدفع: <strong className={inspectOrder.payment_status === 'paid' || inspectOrder.payment_status === 'verified' ? 'text-green-600' : 'text-amber-700'}>{inspectOrder.payment_status}</strong></p>
+                  {inspectOrder.payment_reference && <p>المرجع: <code dir="ltr">{inspectOrder.payment_reference}</code></p>}
+                  {inspectTxn && (
+                    <div className="p-2 rounded-xl bg-white border text-[11px] space-y-0.5 mt-1">
+                      <div>بوابة: <strong>{String(inspectTxn.provider || '').toUpperCase()}</strong> ({inspectTxn.status})</div>
+                      {inspectTxn.response_code && <div>كود الرد: <code dir="ltr">{inspectTxn.response_code}</code></div>}
+                      {inspectTxn.failure_reason && <div className="text-red-600 font-bold">سبب الفشل: {inspectTxn.failure_reason}</div>}
+                    </div>
+                  )}
+                  <div className="pt-2 border-t flex justify-between font-extrabold text-sm">
+                    <span>الإجمالي:</span>
+                    <span className="text-[#fe9931]">{formatEGP(inspectOrder.total, false)}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="border rounded-2xl divide-y text-xs">
+                {(inspectOrder.items || []).map((item, idx) => (
+                  <div key={idx} className="p-3 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <img src={item.product?.images?.[0] || '/qamar-images/626c06f2fe557fd9.webp'} alt="" className="w-10 h-10 rounded-lg object-cover bg-gray-100" />
+                      <div>
+                        <p className="font-bold text-[#252a31]">{item.product?.name_ar}</p>
+                        <p className="text-gray-500">{item.selectedSize || ''} × {item.quantity}</p>
+                      </div>
+                    </div>
+                    <span className="font-bold text-[#fe9931]">{formatEGP(item.unitPrice * item.quantity, false)}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
 
         {waOrder && (
           <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setWaOrder(null)}>

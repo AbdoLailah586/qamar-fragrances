@@ -79,7 +79,8 @@ export default async function middleware(request) {
   }
 
   const isApi = path.startsWith('/api/');
-  const isImage = path.startsWith('/qamar-images/') || path.startsWith('/pwa/');
+  const isMediaGet = path === '/api/media' && (method === 'GET' || method === 'HEAD');
+  const isImage = path.startsWith('/qamar-images/') || path.startsWith('/pwa/') || isMediaGet;
   const cookieHeader = request.headers.get('cookie') || '';
   const shieldCookie = extractCookie(cookieHeader, SHIELD_COOKIE_NAME);
 
@@ -134,7 +135,7 @@ export default async function middleware(request) {
   // 5. Verified search & social preview crawlers (Googlebot, Meta OG, WhatsApp) allowed on public HTML/images ONLY
   const goodCrawler = isVerifiedGoodCrawlerUa(ua);
   if (goodCrawler) {
-    if (isApi && !path.startsWith('/api/og-product')) {
+    if (isApi && !path.startsWith('/api/og-product') && !isMediaGet) {
       return jsonBlock(403, { error: 'Restricted API endpoint' });
     }
     if (!['GET', 'HEAD'].includes(method)) {

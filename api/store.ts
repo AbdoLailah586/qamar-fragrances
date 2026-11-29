@@ -1,12 +1,19 @@
 import { neonDb, mapRowToOrder, logAudit } from '../server/store.js';
-import { database, currentUser, issueSession, endSession, sameOrigin, passwordHash, passwordMatches, pendingSecondFactor } from '../lib/session.js';
+import { database, currentUser, issueSession, endSession, sameOrigin, passwordHash, passwordMatches, pendingSecondFactor, sessionToken } from '../lib/session.js';
 import { generateTotpSecret, totpAuthUrl, verifyTotpCode } from '../lib/totp.js';
-import { randomBytes, createHash } from 'node:crypto';
+import { randomBytes, createHash, randomInt, timingSafeEqual } from 'node:crypto';
 import { canAccessSection, isFullAdmin, normalizePermissions, publicUser, OWNER_EMAIL } from '../lib/access.js';
 import { normalizePhone } from '../src/utils/deliveryAddress.js';
 import { saveOrder, cancelOrder as cancelStoredOrder } from '../server/orderWrites.js';
 import { buildServerOrderWhatsAppMessage, dispatchWhatsAppViaCrm, resolveCrmConfig } from '../server/whatsappCrm.js';
-import { dispatchAdminNotificationEmail, resolveEmailConfig, stripEmailSecrets } from '../server/mailer.js';
+import {
+  buildEnterpriseOtpEmail,
+  dispatchAdminNotificationEmail,
+  maskEmailAddress,
+  resolveEmailConfig,
+  sendEmail,
+  stripEmailSecrets
+} from '../server/mailer.js';
 import {
   enforceRateLimitOr429,
   getRateLimitSecurityReport,
@@ -26,6 +33,57 @@ const fail = (status: number, message: string) => Object.assign(new Error(messag
 const forbidden = () => fail(403, 'هذا الإجراء غير متاح ضمن صلاحيات حسابك.');
 const hasAny = (user: any, sections: string[]) => sections.some(section => canAccessSection(user, section));
 
+function safeOtpMatch(expected: unknown, provided: unknown): boolean {
+  const aStr = String(expected || '').replace(/\s+/g, '').trim();
+  const bStr = String(provided || '').replace(/\s+/g, '').trim();
+  if (!aStr || aStr.length !== bStr.length) return false;
+  return timingSafeEqual(Buffer.from(aStr), Buffer.from(bStr));
+}
+
+async function issueAndSendLoginEmailOtp(params: {
+  sql: any;
+  req: any;
+  email: string;
+  name?: string;
+  purpose: 'admin_login' | 'login';
+  settings?: any;
+  sendEmailFn?: (p: any) => Promise<any>;
+}) {
+  const cleanEmail = String(params.email || '').trim().toLowerCase();
+  if (!cleanEmail || !cleanEmail.includes('@')) return { sent: false, error: 'بريد غير صالح.' };
+  const emailCfg = resolveEmailConfig(params.settings);
+  if (!emailCfg.configured && !params.sendEmailFn) {
+    return { sent: false, error: 'إعدادات البريد غير مفعلة.' };
+  }
+  const recent = await params.sql`
+    SELECT COUNT(*)::int AS count FROM email_verifications WHERE lower(email)=${cleanEmail} AND created_at>NOW()-INTERVAL '1 hour'
+  `.catch(() => [{ count: 0 }]);
+  if ((recent?.[0]?.count || 0) >= 12) {
+    return { sent: false, error: 'تم إرسال رموز تحقق كثيرة مؤقتاً. انتظر قليلاً.' };
+  }
+  const otpCode = randomInt(100000, 1000000).toString();
+  await params.sql`
+    INSERT INTO email_verifications (email, code, expires_at) VALUES (${cleanEmail}, ${otpCode}, NOW() + INTERVAL '10 minutes')
+  `;
+  const originUrl = resolveRequestOrigin(params.req) || 'https://qamar-fragrances.com';
+  const otpMail = buildEnterpriseOtpEmail({
+    code: otpCode,
+    recipientEmail: cleanEmail,
+    recipientName: params.name,
+    purpose: params.purpose,
+    supportUrl: `${originUrl.replace(/\/$/, '')}/ar/contact-us`
+  });
+  const sender = params.sendEmailFn || sendEmail;
+  const mailRes = await sender({
+    to: cleanEmail,
+    subject: otpMail.subject,
+    text: otpMail.text,
+    html: otpMail.html,
+    settings: params.settings
+  });
+  return { sent: Boolean(mailRes?.success), error: mailRes?.error };
+}
+
 const productSections = ['products', 'inventory', 'quality', 'stocktake', 'reorder', 'labels', 'suppliers'];
 const orderSections = ['overview', 'analytics', 'orders', 'crm'];
 
@@ -34,6 +92,10 @@ const policies: Record<string, string[]> = {
   updateProduct: ['products'],
   bulkInsertProducts: ['products'],
   deleteProduct: ['products'],
+  getAdminCollections: ['products', 'inventory'],
+  createCollection: ['products'],
+  updateCollection: ['products'],
+  deleteCollection: ['products'],
   getAllUsers: ['users'],
   getUserInsights: ['users'],
   getGuestVisitors: ['users', 'crm'],
@@ -157,13 +219,143 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
       if (rl.limited) throw Object.assign(fail(429, rl.error), { code: 'RATE_LIMITED' });
     }
     const pending = await pendingSecondFactor(req, sql);
-    if (!pending || !pending.totp_enabled || !verifyTotpCode(pending.totp_secret, args[0])) {
-      throw Object.assign(fail(401, 'كود المصادقة غير صحيح أو انتهت جلسة التحقق.'), { code: 'TOTP_INVALID' });
+    if (!pending) {
+      throw Object.assign(fail(401, 'انتهت جلسة التحقق أو كود المصادقة غير صالح.'), { code: 'TOTP_INVALID' });
+    }
+    const cleanCode = String(args[0] || '').replace(/\s+/g, '').trim();
+    const totpValid = Boolean(pending.totp_enabled && verifyTotpCode(pending.totp_secret, cleanCode));
+    let emailOtpRowId: any = null;
+    if (!totpValid && cleanCode.length === 6 && pending.email) {
+      const otpRows = await sql`
+        UPDATE email_verifications SET attempts = attempts + 1
+        WHERE id = (
+          SELECT id FROM email_verifications
+          WHERE lower(email) = ${String(pending.email).trim().toLowerCase()} AND verified = false AND expires_at > NOW()
+          ORDER BY id DESC LIMIT 1
+        ) AND attempts < 8
+        RETURNING id, code
+      `.catch(() => []);
+      if (otpRows?.[0] && safeOtpMatch(otpRows[0].code, cleanCode)) {
+        emailOtpRowId = otpRows[0].id;
+      }
+    }
+    if (!totpValid && !emailOtpRowId) {
+      throw Object.assign(fail(401, 'كود المصادقة غير صحيح أو انتهت صلاحيته.'), { code: 'TOTP_INVALID' });
+    }
+    if (emailOtpRowId) {
+      await sql`UPDATE email_verifications SET verified = true WHERE id = ${emailOtpRowId}`.catch(() => {});
     }
     const claimed = await sql`DELETE FROM app_sessions WHERE token_hash=${pending.token_hash} AND two_factor_verified=false RETURNING user_id`;
     if (!claimed.length) throw forbidden();
     await issueSession(req, res, pending.id, sql);
     return { success: true, user: publicUser(pending) };
+  }
+
+  if (method === 'resendSecondFactorOtp') {
+    if (!deps?.skipRateLimit) {
+      const rl = await enforceRateLimitOr429(req, res, sql, {
+        bucket: 'auth_2fa_resend_ip',
+        maxHits: 6,
+        windowSeconds: 900,
+        blockSeconds: 900,
+        path: '/api/store:resendSecondFactorOtp',
+        message: 'تم إرسال رموز تحقق كثيرة مؤقتاً. انتظر قليلاً.'
+      });
+      if (rl.limited) throw Object.assign(fail(429, rl.error), { code: 'RATE_LIMITED' });
+    }
+    const tok = sessionToken(req);
+    if (!/^[a-f0-9]{64}$/.test(tok)) throw fail(401, 'انتهت جلسة التحقق. أعد تسجيل الدخول.');
+    const tokHash = createHash('sha256').update(tok).digest('hex');
+    const pendingRows = await sql`
+      SELECT u.* FROM app_sessions s JOIN users u ON u.id=s.user_id
+      WHERE s.token_hash=${tokHash} AND s.two_factor_verified=false AND s.expires_at>NOW() LIMIT 1
+    `;
+    const pendingUser = pendingRows?.[0];
+    if (!pendingUser) throw fail(401, 'انتهت جلسة التحقق. أعد تسجيل الدخول.');
+    const settings = (typeof store?.getStoreSettings === 'function' ? await store.getStoreSettings().catch(() => ({})) : {}) || {};
+    const sentRes = await issueAndSendLoginEmailOtp({
+      sql,
+      req,
+      email: pendingUser.email,
+      name: pendingUser.name,
+      purpose: 'admin_login',
+      settings,
+      sendEmailFn: deps?.sendEmail
+    });
+    if (!sentRes.sent) throw fail(400, sentRes.error || 'تعذر إرسال الكود إلى البريد.');
+    return { success: true, maskedEmail: maskEmailAddress(pendingUser.email), message: 'تم إرسال كود تحقق جديد إلى بريدك الإلكتروني.' };
+  }
+
+  if (method === 'requestLoginOtp') {
+    const cleanEmail = String(args[0] || '').trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) throw fail(400, 'أدخل بريداً إلكترونياً صالحاً.');
+    if (!deps?.skipRateLimit) {
+      const rl = await enforceRateLimitOr429(req, res, sql, {
+        bucket: 'login_otp_ip',
+        maxHits: 8,
+        windowSeconds: 900,
+        blockSeconds: 900,
+        path: '/api/store:requestLoginOtp',
+        message: 'تم إرسال أكواد دخول كثيرة مؤقتاً. انتظر قليلاً.'
+      });
+      if (rl.limited) throw Object.assign(fail(429, rl.error), { code: 'RATE_LIMITED' });
+    }
+    const userRows = await sql`SELECT id, name, email, role, admin_permissions FROM users WHERE lower(email)=${cleanEmail} LIMIT 1`;
+    const found = userRows?.[0];
+    if (found) {
+      const settings = (typeof store?.getStoreSettings === 'function' ? await store.getStoreSettings().catch(() => ({})) : {}) || {};
+      const isPriv = found.role === 'admin' || cleanEmail === OWNER_EMAIL || (Array.isArray(found.admin_permissions) && found.admin_permissions.length > 0);
+      await issueAndSendLoginEmailOtp({
+        sql,
+        req,
+        email: found.email,
+        name: found.name,
+        purpose: isPriv ? 'admin_login' : 'login',
+        settings,
+        sendEmailFn: deps?.sendEmail
+      });
+    }
+    return {
+      success: true,
+      maskedEmail: maskEmailAddress(cleanEmail),
+      message: 'إذا كان هذا البريد مسجلاً لدينا، فقد أرسلنا إليه كود دخول مكوناً من 6 أرقام.'
+    };
+  }
+
+  if (method === 'verifyLoginOtp') {
+    const cleanEmail = String(args[0] || '').trim().toLowerCase();
+    const cleanCode = String(args[1] || '').replace(/\s+/g, '').trim();
+    if (!cleanEmail || cleanCode.length !== 6) throw fail(400, 'أدخل البريد الإلكتروني وكود التحقق المكون من 6 أرقام.');
+    if (!deps?.skipRateLimit) {
+      const rl = await enforceRateLimitOr429(req, res, sql, {
+        bucket: 'verify_login_otp_ip',
+        maxHits: 10,
+        windowSeconds: 900,
+        blockSeconds: 900,
+        path: '/api/store:verifyLoginOtp',
+        message: 'تم تجاوز محاولات إدخال الكود مؤقتاً.'
+      });
+      if (rl.limited) throw Object.assign(fail(429, rl.error), { code: 'RATE_LIMITED' });
+    }
+    const otpRows = await sql`
+      UPDATE email_verifications SET attempts = attempts + 1
+      WHERE id = (
+        SELECT id FROM email_verifications
+        WHERE lower(email) = ${cleanEmail} AND verified = false AND expires_at > NOW()
+        ORDER BY id DESC LIMIT 1
+      ) AND attempts < 8
+      RETURNING id, code
+    `.catch(() => []);
+    if (!otpRows?.[0] || !safeOtpMatch(otpRows[0].code, cleanCode)) {
+      throw fail(401, 'كود الدخول غير صحيح أو انتهت صلاحيته.');
+    }
+    const userRows = await sql`SELECT * FROM users WHERE lower(email)=${cleanEmail} LIMIT 1`;
+    const row = userRows?.[0];
+    if (!row) throw fail(401, 'كود الدخول غير صحيح أو انتهت صلاحيته.');
+    await sql`UPDATE email_verifications SET verified=true WHERE id=${otpRows[0].id}`.catch(() => {});
+    await sql`UPDATE users SET email_verified=true, updated_at=NOW() WHERE id=${row.id}`.catch(() => {});
+    await issueSession(req, res, row.id, sql, true);
+    return { success: true, user: publicUser(row) };
   }
 
   if (method === 'authenticateUser') {
@@ -203,8 +395,40 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
     if (!row.password_hash.startsWith('scrypt$')) {
       await sql`UPDATE users SET password_hash=${passwordHash(password)} WHERE id=${row.id}`;
     }
-    await issueSession(req, res, row.id, sql, !row.totp_enabled);
-    if (row.totp_enabled) return { success: false, requiresTotp: true, code: 'TOTP_REQUIRED', error: 'أدخل كود تطبيق المصادقة لإكمال الدخول.' };
+    const isPrivilegedAccount =
+      row.role === 'admin' ||
+      cleanEmail === OWNER_EMAIL ||
+      (Array.isArray(row.admin_permissions) && row.admin_permissions.length > 0);
+    let emailOtpSent = false;
+    if (isPrivilegedAccount) {
+      const settings = (typeof store?.getStoreSettings === 'function' ? await store.getStoreSettings().catch(() => ({})) : {}) || {};
+      const otpRes = await issueAndSendLoginEmailOtp({
+        sql,
+        req,
+        email: row.email || cleanEmail,
+        name: row.name,
+        purpose: 'admin_login',
+        settings,
+        sendEmailFn: deps?.sendEmail
+      }).catch(() => ({ sent: false }));
+      emailOtpSent = Boolean(otpRes?.sent);
+    }
+    const requireSecondFactor = Boolean(row.totp_enabled) || emailOtpSent;
+    await issueSession(req, res, row.id, sql, !requireSecondFactor);
+    if (requireSecondFactor) {
+      return {
+        success: false,
+        requiresTotp: true,
+        requiresEmailOtp: emailOtpSent,
+        emailOtpSent,
+        totpEnabled: Boolean(row.totp_enabled),
+        maskedEmail: maskEmailAddress(row.email || cleanEmail),
+        code: row.totp_enabled ? 'TOTP_REQUIRED' : 'EMAIL_OTP_REQUIRED',
+        error: emailOtpSent
+          ? 'تم إرسال كود تحقق مكون من 6 أرقام إلى بريدك الإلكتروني لإكمال دخول الإدارة.'
+          : 'أدخل كود تطبيق المصادقة لإكمال الدخول.'
+      };
+    }
     return { success: true, user: publicUser(row) };
   }
 
@@ -493,6 +717,8 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
     if (nextEmail === user.email.toLowerCase()) return { success: true, user };
     const conflict = await sql`SELECT id FROM users WHERE lower(email)=${nextEmail} AND id<>${user.id} LIMIT 1`;
     if (conflict.length) throw fail(409, 'هذا البريد الإلكتروني مستخدم لحساب آخر بالفعل.');
+    const orderConflict = await sql`SELECT id FROM orders WHERE lower(customer_email)=${nextEmail} LIMIT 1`.catch(() => []);
+    if (orderConflict.length) throw fail(403, 'هذا البريد مرتبط بطلبات قائمة ولا يمكن تعيينه بدون تحقق الملكية.');
     const rows = await sql`
       UPDATE users SET email=${nextEmail}, email_verified=false, updated_at=NOW()
       WHERE id=${user.id} AND lower(email)<>${OWNER_EMAIL}
@@ -558,7 +784,7 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
             const settings = await store.getStoreSettings().catch(() => ({}));
             const crm = resolveCrmConfig(settings);
             if (crm.configured && crm.shouldAutoSend(waType as any) && (ord.customer_whatsapp || ord.customer_phone)) {
-              const text = buildServerOrderWhatsAppMessage(waType, ord, settings);
+              const text = buildServerOrderWhatsAppMessage(waType, ord, settings, undefined, { baseUrl: resolveRequestOrigin(req) });
               const dispatch = deps?.dispatchWhatsApp || dispatchWhatsAppViaCrm;
               await dispatch(sql, {
                 recipient: ord.customer_whatsapp || ord.customer_phone,
@@ -600,6 +826,54 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
       await logAudit({ actorId: user?.id, actorName: user?.name, action: 'META_FEED_TOKEN_ROTATED', entity: 'settings', entityId: 'main' });
     }
     return { success: true, token };
+  }
+
+  if (method === 'getOrderDetails') {
+    if (!deps?.skipRateLimit) {
+      const rl = await enforceRateLimitOr429(req, res, sql, {
+        bucket: 'order_details_ip',
+        maxHits: 30,
+        windowSeconds: 600,
+        blockSeconds: 600,
+        path: '/api/store:getOrderDetails',
+        message: 'تم تجاوز محاولات عرض تفاصيل الطلبات مؤقتاً. انتظر قليلاً ثم أعد المحاولة.'
+      });
+      if (rl.limited) throw Object.assign(fail(429, rl.error), { code: 'RATE_LIMITED' });
+    }
+    if (!user) {
+      throw Object.assign(fail(401, 'يجب تسجيل الدخول بحسابك أو بحساب الإدارة لعرض تفاصيل هذا الطلب.'), { code: 'AUTH_REQUIRED' });
+    }
+    const number = String(args[0] || '').trim().replace(/^#/, '').toUpperCase();
+    const isAdminViewer = hasAny(user, orderSections);
+    if (!/^QMR-[A-Z0-9-]{4,80}$/.test(number)) {
+      throw fail(403, 'غير مصرح لك بعرض تفاصيل هذا الطلب — العرض متاح لصاحب الطلب أو الإدارة فقط.');
+    }
+    const rows = await sql`SELECT * FROM orders WHERE upper(order_number)=${number} LIMIT 1`;
+    const row = rows?.[0];
+    const isOwnerViewer = Boolean(
+      row?.customer_email &&
+      user.email &&
+      user.email_verified !== false &&
+      String(row.customer_email).trim().toLowerCase() === String(user.email).trim().toLowerCase()
+    );
+    if (!row || (!isAdminViewer && !isOwnerViewer)) {
+      throw fail(403, 'غير مصرح لك بعرض تفاصيل هذا الطلب — العرض متاح لصاحب الطلب أو الإدارة فقط.');
+    }
+    let transaction = null;
+    if (isAdminViewer) {
+      const txRows = await sql`
+        SELECT provider, status, gateway_reference, response_code, failure_reason, created_at
+        FROM payment_transactions
+        WHERE upper(order_number) = ${number}
+        ORDER BY created_at DESC LIMIT 1
+      `.catch(() => []);
+      transaction = txRows?.[0] || null;
+    }
+    return {
+      order: mapRowToOrder(row),
+      canAdminManage: isAdminViewer,
+      transaction
+    };
   }
 
   if (method === 'trackOrder') {
@@ -747,12 +1021,13 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
           (Boolean(deps?.dispatchEmail) ||
             (emailCfg.configured && (!deps?.dispatchWhatsApp || Boolean(deps?.fetch) || Boolean(orderSettings?.resend_api_key || orderSettings?.smtp_pass))));
 
+        const reqOrigin = resolveRequestOrigin(req);
         const jobs: Promise<any>[] = [];
         if (canRunWa && crm.configured && crm.shouldAutoSend('order_confirmed') && customerRecipient) {
           jobs.push(
             dispatch(sql, {
               recipient: customerRecipient,
-              text: buildServerOrderWhatsAppMessage('order_confirmed', fullOrder, orderSettings),
+              text: buildServerOrderWhatsAppMessage('order_confirmed', fullOrder, orderSettings, undefined, { baseUrl: reqOrigin }),
               type: 'order_confirmed',
               orderId: safeOrderId,
               orderNumber: safeOrderNumber,
@@ -761,7 +1036,7 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
           );
         }
         if (wantAdminNewOrder) {
-          const adminText = buildServerOrderWhatsAppMessage('admin_new_order', fullOrder, orderSettings);
+          const adminText = buildServerOrderWhatsAppMessage('admin_new_order', fullOrder, orderSettings, undefined, { baseUrl: reqOrigin });
           if (canRunWa && crm.configured && adminRecipients.length > 0) {
             for (const adminPhone of adminRecipients) {
               jobs.push(
@@ -783,7 +1058,7 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
                 text: adminText,
                 order: fullOrder,
                 settings: orderSettings,
-                baseUrl: resolveRequestOrigin(req),
+                baseUrl: reqOrigin,
                 dispatchEmail: deps?.dispatchEmail,
                 fetchFn: deps?.fetch
               })
@@ -836,6 +1111,9 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
     const actor = user ? { id: user.id, name: user.name } : undefined;
     if (method === 'updateProduct') args[2] = actor;
     if (method === 'deleteProduct') args[1] = actor;
+    if (method === 'createCollection') args[1] = actor;
+    if (method === 'updateCollection') args[2] = actor;
+    if (method === 'deleteCollection') args[1] = actor;
     if (method === 'updateProductReviewStatus') args[2] = actor;
     if (method === 'deleteProductReview') args[1] = actor;
     if (method === 'upsertOilReserve') args[1] = actor;

@@ -18,14 +18,28 @@ export const AuthModal: React.FC = () => {
     loginWithEmail,
     registerWithEmail,
     pendingSecondFactor,
+    secondFactorInfo,
     completeSecondFactor,
+    resendSecondFactorOtp,
+    requestLoginOtp,
+    verifyLoginOtp,
     sendOtp,
     verifyOtpAndRegister,
     redirectAfterLogin
   } = useAuth();
   const { navigate } = useStore();
 
-  const [mode, setMode] = useState<'login' | 'register' | 'otp_verify'>('login');
+  const applyPostLoginRedirect = () => {
+    if (!redirectAfterLogin) return;
+    if (redirectAfterLogin.startsWith('/') && typeof window !== 'undefined') {
+      window.history.pushState({}, '', redirectAfterLogin);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    } else {
+      navigate(redirectAfterLogin as any);
+    }
+  };
+
+  const [mode, setMode] = useState<'login' | 'register' | 'otp_verify' | 'login_otp'>('login');
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
@@ -127,10 +141,24 @@ export const AuthModal: React.FC = () => {
     try {
       if (pendingSecondFactor) {
         await completeSecondFactor(totpCode);
-        if (redirectAfterLogin) navigate(redirectAfterLogin as any);
+        applyPostLoginRedirect();
       } else if (mode === 'login') {
         const ok = await loginWithEmail(email, password);
-        if (ok && redirectAfterLogin) navigate(redirectAfterLogin as any);
+        if (ok) applyPostLoginRedirect();
+      } else if (mode === 'login_otp') {
+        const cleanOtp = totpCode.replace(/\D/g, '').slice(0, 6);
+        if (cleanOtp.length === 6) {
+          const ok = await verifyLoginOtp(email.trim(), cleanOtp);
+          if (ok) applyPostLoginRedirect();
+        } else {
+          const res: any = await requestLoginOtp(email.trim());
+          if (res?.success) {
+            setResendCooldown(60);
+            setSuccessMsg(res.message || `تم إرسال كود الدخول إلى: ${email}`);
+          } else {
+            setError(res?.error || 'تعذر إرسال كود الدخول.');
+          }
+        }
       } else if (mode === 'register') {
         const otpRes: any = await sendOtp(email.trim(), name.trim());
         if (otpRes?.success) {
@@ -139,7 +167,7 @@ export const AuthModal: React.FC = () => {
           setSuccessMsg(otpRes.message || `تم إرسال كود التأكيد إلى بريدك: ${email}`);
         } else if (String(otpRes?.error || '').includes('SMTP_USER')) {
           const ok = await registerWithEmail(name, email, password, phone);
-          if (ok && redirectAfterLogin) navigate(redirectAfterLogin as any);
+          if (ok) applyPostLoginRedirect();
         } else {
           setError(otpRes?.error || 'تعذر إرسال كود التحقق إلى بريدك الإلكتروني.');
         }
@@ -194,7 +222,7 @@ export const AuthModal: React.FC = () => {
       });
       if (res?.success) {
         confetti({ particleCount: 70, spread: 70, origin: { y: 0.6 } });
-        if (redirectAfterLogin) navigate(redirectAfterLogin as any);
+        applyPostLoginRedirect();
       } else {
         setError(res?.error || 'كود التأكيد غير صحيح.');
       }
@@ -237,9 +265,11 @@ export const AuthModal: React.FC = () => {
               ? 'التحقق الثنائي (2FA)'
               : mode === 'otp_verify'
                 ? 'تأكيد البريد الإلكتروني'
-                : mode === 'login'
-                  ? 'تسجيل الدخول'
-                  : 'إنشاء حساب جديد'}
+                : mode === 'login_otp'
+                  ? 'الدخول بكود البريد (OTP)'
+                  : mode === 'login'
+                    ? 'تسجيل الدخول'
+                    : 'إنشاء حساب جديد'}
           </h2>
           <button
             type="button"
@@ -321,6 +351,13 @@ export const AuthModal: React.FC = () => {
               </div>
             )}
 
+            {successMsg && (
+              <div className="p-3 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-medium flex items-center gap-2">
+                <CheckCircle className="w-4 h-4 shrink-0" />
+                <span>{successMsg}</span>
+              </div>
+            )}
+
             {!pendingSecondFactor && (
               <>
                 <div className="space-y-2">
@@ -368,21 +405,54 @@ export const AuthModal: React.FC = () => {
             )}
 
             {pendingSecondFactor ? (
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1.5">كود تطبيق المصادقة (6 أرقام)</label>
-                <div className="relative">
-                  <KeyRound className="w-4 h-4 text-gray-400 absolute right-3.5 top-3.5" />
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    autoFocus
-                    maxLength={6}
-                    required
-                    value={totpCode}
-                    onChange={e => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                    placeholder="123456"
-                    className="w-full pr-10 pl-4 py-2.5 rounded-xl border border-gray-200 text-sm text-center tracking-widest focus:outline-none focus:border-[#fe9931]"
-                  />
+              <div className="space-y-3">
+                {secondFactorInfo?.notice && (
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium">
+                    {secondFactorInfo.notice}
+                    {secondFactorInfo.maskedEmail ? ` (${secondFactorInfo.maskedEmail})` : ''}
+                  </div>
+                )}
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1.5">
+                    {secondFactorInfo?.emailOtpSent && !secondFactorInfo?.totpEnabled
+                      ? 'كود التحقق المرسل للبريد (6 أرقام)'
+                      : 'كود التحقق (البريد أو تطبيق المصادقة - 6 أرقام)'}
+                  </label>
+                  <div className="relative">
+                    <KeyRound className="w-4 h-4 text-gray-400 absolute right-3.5 top-3.5" />
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      autoFocus
+                      maxLength={6}
+                      required
+                      value={totpCode}
+                      onChange={e => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      placeholder="123456"
+                      className="w-full pr-10 pl-4 py-2.5 rounded-xl border border-gray-200 text-sm text-center tracking-widest focus:outline-none focus:border-[#fe9931]"
+                    />
+                  </div>
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={async () => {
+                      setError('');
+                      setLoading(true);
+                      try {
+                        const r = await resendSecondFactorOtp();
+                        if (r?.success) setSuccessMsg(r.message || 'تم إرسال كود تحقق جديد إلى بريدك الإلكتروني.');
+                        else setError(r?.error || 'تعذر إعادة إرسال الكود.');
+                      } finally {
+                        setLoading(false);
+                      }
+                    }}
+                    className="text-xs font-bold text-[#fe9931] hover:underline flex items-center gap-1"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>إعادة إرسال الكود إلى البريد الإلكتروني</span>
+                  </button>
                 </div>
               </div>
             ) : (
@@ -435,21 +505,39 @@ export const AuthModal: React.FC = () => {
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-bold text-gray-700 mb-1.5">كلمة المرور</label>
-                  <div className="relative">
-                    <Lock className="w-4 h-4 text-gray-400 absolute right-3.5 top-3.5" />
-                    <input
-                      type="password"
-                      required
-                      minLength={6}
-                      value={password}
-                      onChange={e => setPassword(e.target.value)}
-                      placeholder="••••••"
-                      className="w-full pr-10 pl-4 py-2.5 rounded-xl border border-gray-200 text-sm focus:outline-none focus:border-[#fe9931]"
-                    />
+                {mode !== 'login_otp' ? (
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 mb-1.5">كلمة المرور</label>
+                    <div className="relative">
+                      <Lock className="w-4 h-4 text-gray-400 absolute right-3.5 top-3.5" />
+                      <input
+                        type="password"
+                        required
+                        minLength={6}
+                        value={password}
+                        onChange={e => setPassword(e.target.value)}
+                        placeholder="••••••"
+                        className="w-full pr-10 pl-4 py-2.5 rounded-xl border border-gray-200 text-sm focus:outline-none focus:border-[#fe9931]"
+                      />
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 mb-1.5">كود التحقق المرسل للبريد (اتركه فارغاً لطلب الكود أولاً)</label>
+                    <div className="relative">
+                      <KeyRound className="w-4 h-4 text-gray-400 absolute right-3.5 top-3.5" />
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={6}
+                        value={totpCode}
+                        onChange={e => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        placeholder="449031"
+                        className="w-full pr-10 pl-4 py-2.5 rounded-xl border border-gray-200 text-sm text-center tracking-widest focus:outline-none focus:border-[#fe9931]"
+                      />
+                    </div>
+                  </div>
+                )}
               </>
             )}
 
@@ -509,23 +597,44 @@ export const AuthModal: React.FC = () => {
               disabled={loading}
               className="w-full py-3 rounded-full bg-[#fe9931] hover:bg-[#e88722] text-white font-bold text-sm transition disabled:opacity-60"
             >
-              {loading ? 'جاري التنفيذ...' : pendingSecondFactor ? 'تأكيد الدخول' : mode === 'login' ? 'تسجيل الدخول' : 'إنشاء الحساب'}
+              {loading
+                ? 'جاري التنفيذ...'
+                : pendingSecondFactor
+                  ? 'تأكيد الدخول'
+                  : mode === 'login_otp'
+                    ? totpCode.replace(/\D/g, '').length === 6
+                      ? 'تأكيد الكود والدخول'
+                      : 'إرسال كود الدخول (OTP) إلى البريد'
+                    : mode === 'login'
+                      ? 'تسجيل الدخول'
+                      : 'إنشاء الحساب'}
             </button>
 
             {!pendingSecondFactor && (
-              <div className="text-center text-xs text-gray-500 pt-1">
+              <div className="text-center text-xs text-gray-500 pt-1 space-y-1.5">
                 {mode === 'login' ? (
                   <>
-                    ليس لديك حساب؟{' '}
-                    <button type="button" onClick={() => { setMode('register'); setError(''); }} className="text-[#fe9931] font-bold">
-                      أنشئ حساباً الآن
-                    </button>
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() => { setMode('login_otp'); setTotpCode(''); setError(''); setSuccessMsg(''); }}
+                        className="text-[#252a31] font-bold hover:text-[#fe9931] underline"
+                      >
+                        الدخول السريع بكود البريد (OTP) للإدارة والعملاء
+                      </button>
+                    </div>
+                    <div>
+                      ليس لديك حساب؟{' '}
+                      <button type="button" onClick={() => { setMode('register'); setError(''); }} className="text-[#fe9931] font-bold">
+                        أنشئ حساباً الآن
+                      </button>
+                    </div>
                   </>
                 ) : (
                   <>
                     لديك حساب بالفعل؟{' '}
-                    <button type="button" onClick={() => { setMode('login'); setError(''); }} className="text-[#fe9931] font-bold">
-                      تسجيل الدخول
+                    <button type="button" onClick={() => { setMode('login'); setTotpCode(''); setError(''); setSuccessMsg(''); }} className="text-[#fe9931] font-bold">
+                      تسجيل الدخول بكلمة المرور
                     </button>
                   </>
                 )}

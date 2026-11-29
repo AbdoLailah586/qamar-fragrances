@@ -2,6 +2,8 @@ import { randomBytes } from 'node:crypto';
 import {
   DEFAULT_ADMIN_ALERT_EMAIL,
   DEFAULT_DOMAIN_FROM_EMAIL,
+  buildEnterpriseOtpEmail,
+  maskEmailAddress,
   resolveEmailConfig,
   sendEmail,
   stripEmailSecrets,
@@ -14,6 +16,8 @@ import { formatWhatsAppPhone } from './whatsappCrm.js';
 export {
   DEFAULT_ADMIN_ALERT_EMAIL,
   DEFAULT_DOMAIN_FROM_EMAIL,
+  buildEnterpriseOtpEmail,
+  maskEmailAddress,
   resolveEmailConfig,
   sendEmail,
   stripEmailSecrets,
@@ -105,7 +109,13 @@ export function buildAdminAlertEmailContent(params: {
     })
     .join('');
 
+  const orderDetailsAdminUrl = orderNumber
+    ? `${siteUrl}/ar/admin?section=orders&order=${encodeURIComponent(orderNumber)}`
+    : `${siteUrl}/ar/admin`;
   const buttonsHtml = [
+    orderNumber
+      ? `<a href="${escapeHtml(orderDetailsAdminUrl)}" style="display:inline-block;background:#fe9931;color:#252a31;text-decoration:none;font-weight:800;padding:10px 18px;border-radius:10px;font-size:13px;margin-left:8px;margin-bottom:8px;">عرض تفاصيل الطلب الكاملة</a>`
+      : '',
     waDirectUrl
       ? `<a href="${escapeHtml(waDirectUrl)}" style="display:inline-block;background:#16a34a;color:#ffffff;text-decoration:none;font-weight:700;padding:10px 18px;border-radius:10px;font-size:13px;margin-left:8px;margin-bottom:8px;">مراسلة العميل واتساب</a>`
       : '',

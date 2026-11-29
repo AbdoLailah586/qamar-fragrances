@@ -220,6 +220,7 @@ export interface GatewayTransactionMeta {
   clientIp?: string;
   retryPaymentUrl?: string;
   amount?: number | string;
+  baseUrl?: string;
 }
 
 export function buildServerOrderWhatsAppMessage(
@@ -284,6 +285,10 @@ export function buildServerOrderWhatsAppMessage(
   const diagnosticHint = cleanMeta(meta?.diagnosticHint, 'راجع تفاصيل العملية في لوحة التاجر.');
   const clientIp = cleanMeta(meta?.clientIp, 'غير متاح');
   const retryPaymentUrl = cleanMeta(meta?.retryPaymentUrl, '');
+  const siteBase = String(meta?.baseUrl || process.env.PUBLIC_APP_URL || 'https://qamar-fragrances.com').replace(/\/+$/, '');
+  const orderNumForLink = String(order.order_number || order.id || '').trim();
+  const orderUrl = orderNumForLink ? `${siteBase}/ar/orders/${encodeURIComponent(orderNumForLink)}` : '';
+  const adminOrderUrl = orderNumForLink ? `${siteBase}/ar/admin?section=orders&order=${encodeURIComponent(orderNumForLink)}` : '';
   const customerConfirmDraft = `أهلاً بك يا ${order.customer_name || 'عميلنا العزيز'} من قمر للعطور ✨\nبخصوص طلبك رقم *#${order.order_number || order.id || ''}* بإجمالي *${Math.round(effectiveTotalNum)} ج.م.* (${paymentLabel}).\nنرجو تأكيد بيانات الطلب وطريقة الدفع لتجهيز طلبك وشحنه فوراً.`;
   const customerWaLink = customerWaPhone
     ? `https://wa.me/${customerWaPhone}?text=${encodeURIComponent(customerConfirmDraft)}`
@@ -296,6 +301,8 @@ export function buildServerOrderWhatsAppMessage(
     customer_email: String(order.customer_email || ''),
     customer_wa_link: customerWaLink,
     order_number: order.order_number || order.id || '',
+    order_url: orderUrl,
+    admin_order_url: adminOrderUrl,
     items: itemsText || 'منتجات متجر قمر للعطور',
     shipping_fee: String(Math.round(Number(order.shipping_fee || 0))),
     subtotal: String(Math.round(Number(order.subtotal || 0))),
@@ -341,6 +348,12 @@ export function buildServerOrderWhatsAppMessage(
     }
     if (mapsUrl && (type === 'order_confirmed' || type === 'shipped' || type === 'admin_new_order') && !rendered.includes(mapsUrl)) {
       extras.push(`🗺️ موقع التوصيل: ${mapsUrl}`);
+    }
+    const isAdminAlertType = type === 'admin_new_order' || type === 'admin_payment_success' || type === 'admin_payment_failed';
+    if (isAdminAlertType && adminOrderUrl && !rendered.includes(adminOrderUrl)) {
+      extras.push(`🔗 رابط تفاصيل الطلب (للإدارة):\n${adminOrderUrl}`);
+    } else if (!isAdminAlertType && type !== 'custom' && orderUrl && !rendered.includes(orderUrl)) {
+      extras.push(`🔎 عرض تفاصيل طلبك:\n${orderUrl}`);
     }
     if (extras.length) {
       rendered = `${rendered}\n${extras.join('\n')}`;
