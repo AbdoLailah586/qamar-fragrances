@@ -442,12 +442,14 @@ export async function createGatewayCheckoutSession(
             type: 'one-time',
             allowedMethods,
             merchantRedirect,
-            failureRedirect,
+            failureRedirect: true,
             serverWebhook,
             display: 'ar',
             customer: {
-              email: String(params.order.customer_email || 'customer@qamar-fragrances.com'),
-              reference: String(params.order.customer_id || params.order.customer_phone || orderNumber)
+              email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(params.order.customer_email || '').trim())
+                ? String(params.order.customer_email).trim()
+                : 'customer@qamar-fragrances.com',
+              reference: String(params.order.customer_id || params.order.customer_phone || orderNumber).trim()
             }
           }),
           signal: AbortSignal.timeout(8000)

@@ -1673,6 +1673,7 @@ describe('Online Payment Gateway Infrastructure (Kashier / Paymob) & Liquid Glas
     assert.equal(calledUrl, 'https://test-api.kashier.io/v3/payment/sessions');
     assert.equal(calledHeaders.Authorization, secretKey);
     assert.equal(calledHeaders['api-key'], apiKey);
+    assert.equal(calledBody.failureRedirect, true);
     assert.equal(calledBody.serverWebhook, 'https://qamar-fragrances.vercel.app/api/payment-callback?provider=kashier');
     assert.equal(sessionRes.checkoutUrl, 'https://payments.kashier.io/session/sess-123?mode=test');
 
