@@ -1844,5 +1844,69 @@ describe('Online Payment Gateway Infrastructure (Kashier / Paymob) & Liquid Glas
     assert.equal(sentAlerts.length, 2);
     assert.equal(sentAlerts[1].type, 'admin_payment_success');
     assert.match(sentAlerts[1].text, /TXN-OK-1/);
+
+    // 6. Real-world Kashier enrichment: strips literal 'null' response code, pulls cardBrand/maskedCard/holder/UPG/QNB/IP & adds clear diagnosis
+    const enrichAlerts = [];
+    const redirQuery = {
+      provider: 'kashier',
+      paymentStatus: 'FAILURE',
+      cardDataToken: 'null',
+      maskedCard: '507808******7984',
+      merchantOrderId: 'QMR-2026-ALRT1',
+      orderId: 'ord-ref-k1',
+      cardBrand: 'MEEZA',
+      orderReference: 'TEST-ORD-193549141',
+      transactionId: 'TX-3874536001',
+      amount: '140',
+      currency: 'EGP',
+      mode: 'test'
+    };
+    const redirStr = 'paymentStatus=FAILURE&cardDataToken=null&maskedCard=507808******7984&merchantOrderId=QMR-2026-ALRT1&orderId=ord-ref-k1&cardBrand=MEEZA&orderReference=TEST-ORD-193549141&transactionId=TX-3874536001&amount=140&currency=EGP';
+    redirQuery.signature = createHmac('sha256', apiKey).update(redirStr).digest('hex');
+
+    const enrichRes = createMockRes();
+    await paymentCallbackApi.default(
+      {
+        method: 'GET',
+        url: '/api/payment-callback?' + new URLSearchParams(redirQuery).toString(),
+        query: redirQuery,
+        headers: {}
+      },
+      enrichRes,
+      {
+        sql: alertSql,
+        store: { async getStoreSettings() { return { ...settingsWithAdminAlerts, payment_gateway_secret_key: secretKey }; } },
+        dispatchWhatsApp: async (_sql, payload) => { enrichAlerts.push(payload); return { success: true }; },
+        fetchFn: async () => ({
+          ok: true,
+          async json() {
+            return {
+              body: {
+                transactionId: 'TX-3874536001',
+                method: 'card',
+                provider: 'upg',
+                pcc: { financial_institution: 'qnb' },
+                transactionResponseCode: 'null',
+                transactionResponseMessage: { en: 'A General Error Occured, please contact support.', ar: 'حدث خطأ عام ، يرجى الاتصال بالدعم.' },
+                order: { orderReference: 'TEST-ORD-193549141' },
+                metaData: { termsAndConditions: { ip: '197.35.127.121' } },
+                sourceOfFunds: { cardBrand: 'MEEZA', maskedCard: '507808******7984', cardHolderName: 'Abdulrahman Reda', expiryMonth: '01', expiryYear: '28' }
+              }
+            };
+          }
+        })
+      }
+    );
+    assert.equal(enrichRes.statusCode, 302);
+    assert.equal(enrichAlerts.length, 1);
+    const enrichedText = enrichAlerts[0].text;
+    assert.doesNotMatch(enrichedText, /كود الرد البنكي:\s*\*?null\*?/);
+    assert.match(enrichedText, /UPG \/ QNB/);
+    assert.match(enrichedText, /MEEZA \(507808\*\*\*\*\*\*7984\)/);
+    assert.match(enrichedText, /Abdulrahman Reda/);
+    assert.match(enrichedText, /01\/28/);
+    assert.match(enrichedText, /197\.35\.127\.121/);
+    assert.match(enrichedText, /A General Error Occured/);
+    assert.match(enrichedText, /التشخيص والتفسير/);
   });
 });

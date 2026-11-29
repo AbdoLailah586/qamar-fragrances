@@ -30,7 +30,8 @@ export default async function handler(req: any, res: any, deps?: any) {
     body,
     headers: req.headers || {},
     settings,
-    dispatchWhatsApp: deps?.dispatchWhatsApp
+    dispatchWhatsApp: deps?.dispatchWhatsApp,
+    fetchFn: deps?.fetchFn
   });
 
   if (req.method === 'POST') {

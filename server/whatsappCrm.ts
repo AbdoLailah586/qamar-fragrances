@@ -94,24 +94,32 @@ export const DEFAULT_WHATSAPP_TEMPLATES: Required<WhatsAppTemplates> = {
   admin_payment_success: [
     `✅💳 *تم تحصيل معاملة دفع إلكتروني بنجاح — قمر للعطور*`,
     ``,
-    `🔖 رقم الطلب: *#{order_number}*`,
-    `🏦 البوابة: *{gateway_provider}* | الوسيلة: *{card_info}*`,
+    `🔖 رقم الطلب: *#{order_number}* ({gateway_mode})`,
+    `🏦 البوابة والمعالج: *{gateway_provider}* ({acquirer_info})`,
+    `💳 البطاقة / الوسيلة: *{card_info}*`,
+    `🪪 حامل البطاقة: {card_holder} | انتهاء: {card_expiry}`,
     `💰 المبلغ المحصّل: *{total} ج.م.*`,
-    `🧾 مرجع العملية (Txn ID): *{payment_reference}*`,
+    `🧾 رقم العملية: *{payment_reference}* | مرجع كاشير: {kashier_order_ref}`,
     `👤 العميل: *{customer_name}* ({customer_phone})`,
+    `🌐 IP العميل: {client_ip}`,
     ``,
     `تم تحويل حالة الدفع إلى مدفوع تلقائياً وجاري التجهيز.`
   ].join('\n'),
   admin_payment_failed: [
     `❌🚨 *فشلت محاولة دفع إلكتروني — تنبيه للإدارة*`,
     ``,
-    `🔖 رقم الطلب: *#{order_number}*`,
-    `🏦 البوابة: *{gateway_provider}* | الوسيلة: *{card_info}*`,
+    `🔖 رقم الطلب: *#{order_number}* ({gateway_mode})`,
+    `🏦 البوابة والمعالج: *{gateway_provider}* ({acquirer_info})`,
+    `💳 البطاقة / الوسيلة: *{card_info}*`,
+    `🪪 حامل البطاقة: {card_holder} | انتهاء: {card_expiry}`,
     `💰 المبلغ المطلوب: *{total} ج.م.*`,
-    `🧾 مرجع المحاولة: {payment_reference}`,
-    `⚠️ كود الرد: *{response_code}*`,
-    `📌 *سبب الفشل:* {failure_reason}`,
+    `🧾 رقم العملية: *{payment_reference}* | مرجع كاشير: {kashier_order_ref}`,
+    `⚠️ كود الرد البنكي: *{response_code}*`,
+    `📌 *رسالة البوابة:* {failure_reason}`,
+    `🔎 *الرسالة الإنجليزية:* {gateway_message_en}`,
+    `💡 *التشخيص والتفسير:* {diagnostic_hint}`,
     `👤 العميل: *{customer_name}* ({customer_phone})`,
+    `🌐 IP العميل: {client_ip}`,
     ``,
     `💬 *تواصل مع العميل للمتابعة أو إرسال رابط بديل:*`,
     `{customer_wa_link}`
@@ -183,10 +191,18 @@ function renderTemplate(template: string, vars: Record<string, string>): string 
 
 export interface GatewayTransactionMeta {
   gatewayProvider?: string;
+  gatewayMode?: string;
+  acquirerInfo?: string;
   paymentReference?: string;
+  kashierOrderRef?: string;
   cardInfo?: string;
+  cardHolder?: string;
+  cardExpiry?: string;
   responseCode?: string;
   failureReason?: string;
+  gatewayMessageEn?: string;
+  diagnosticHint?: string;
+  clientIp?: string;
   amount?: number | string;
 }
 
@@ -198,8 +214,11 @@ export function buildServerOrderWhatsAppMessage(
   meta?: GatewayTransactionMeta
 ): string {
   if (customText && customText.trim()) return customText.trim();
-  const templates = { ...DEFAULT_WHATSAPP_TEMPLATES, ...(settings?.whatsapp_templates || {}) };
-  const template = templates[type] || DEFAULT_WHATSAPP_TEMPLATES.order_confirmed;
+  const customSaved = settings?.whatsapp_templates?.[type as keyof WhatsAppTemplates];
+  const template =
+    typeof customSaved === 'string' && customSaved.trim()
+      ? customSaved
+      : DEFAULT_WHATSAPP_TEMPLATES[type] || DEFAULT_WHATSAPP_TEMPLATES.order_confirmed;
 
   const itemsText = (Array.isArray(order.items) ? order.items : [])
     .map((item: any, idx: number) => {
@@ -231,11 +250,23 @@ export function buildServerOrderWhatsAppMessage(
   const customerPhone = String(order.customer_phone || '');
   const customerWhatsapp = String(order.customer_whatsapp || customerPhone || '');
   const customerWaPhone = formatWhatsAppPhone(customerWhatsapp);
-  const paymentReference = String(meta?.paymentReference || order.payment_reference || 'غير متوفر');
-  const gatewayProvider = String(meta?.gatewayProvider || settings?.payment_gateway_provider || 'Gateway').toUpperCase();
-  const cardInfo = String(meta?.cardInfo || paymentLabel || 'دفع إلكتروني');
-  const responseCode = String(meta?.responseCode || '-');
-  const failureReason = String(meta?.failureReason || 'لم يرد سبب محدد من بوابة الدفع');
+  const cleanMeta = (v?: string, fallback = 'غير متوفر') => {
+    const s = String(v || '').trim();
+    return !s || /^(null|undefined|n\/a)$/i.test(s) ? fallback : s;
+  };
+  const paymentReference = cleanMeta(meta?.paymentReference || order.payment_reference);
+  const gatewayProvider = cleanMeta(meta?.gatewayProvider || settings?.payment_gateway_provider, 'Gateway').toUpperCase();
+  const gatewayMode = meta?.gatewayMode === 'live' ? 'Live فعلي' : 'Test اختبار';
+  const acquirerInfo = cleanMeta(meta?.acquirerInfo, gatewayProvider);
+  const cardInfo = cleanMeta(meta?.cardInfo, paymentLabel || 'دفع إلكتروني');
+  const cardHolder = cleanMeta(meta?.cardHolder, 'غير مسجل');
+  const cardExpiry = cleanMeta(meta?.cardExpiry, '--/--');
+  const kashierOrderRef = cleanMeta(meta?.kashierOrderRef);
+  const responseCode = cleanMeta(meta?.responseCode, 'غير مرسل من البوابة');
+  const failureReason = cleanMeta(meta?.failureReason, 'لم يرد سبب محدد من بوابة الدفع');
+  const gatewayMessageEn = cleanMeta(meta?.gatewayMessageEn, '-');
+  const diagnosticHint = cleanMeta(meta?.diagnosticHint, 'راجع تفاصيل العملية في لوحة التاجر.');
+  const clientIp = cleanMeta(meta?.clientIp, 'غير متاح');
   const customerConfirmDraft = `أهلاً بك يا ${order.customer_name || 'عميلنا العزيز'} من قمر للعطور ✨\nبخصوص طلبك رقم *#${order.order_number || order.id || ''}* بإجمالي *${Math.round(effectiveTotalNum)} ج.م.* (${paymentLabel}).\nنرجو تأكيد بيانات الطلب وطريقة الدفع لتجهيز طلبك وشحنه فوراً.`;
   const customerWaLink = customerWaPhone
     ? `https://wa.me/${customerWaPhone}?text=${encodeURIComponent(customerConfirmDraft)}`
@@ -255,9 +286,17 @@ export function buildServerOrderWhatsAppMessage(
     payment_method: paymentLabel,
     payment_reference: paymentReference,
     gateway_provider: gatewayProvider,
+    gateway_mode: gatewayMode,
+    acquirer_info: acquirerInfo,
+    kashier_order_ref: kashierOrderRef,
     card_info: cardInfo,
+    card_holder: cardHolder,
+    card_expiry: cardExpiry,
     response_code: responseCode,
     failure_reason: failureReason,
+    gateway_message_en: gatewayMessageEn,
+    diagnostic_hint: diagnosticHint,
+    client_ip: clientIp,
     cod_due: codDue,
     governorate: order.governorate || '',
     address: address || order.governorate || '',

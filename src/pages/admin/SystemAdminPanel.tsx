@@ -517,7 +517,7 @@ export const SystemAdminPanel: React.FC<{ section: 'users' | 'security' | 'setti
               <div>
                 <p className="font-extrabold text-sm text-[#252a31]">قوالب الرسائل الجاهزة لقمر للعطور</p>
                 <p className="text-[11px] text-gray-500 mt-0.5">
-                  المتغيرات المتاحة: <code dir="ltr" className="bg-gray-100 px-1.5 py-0.5 rounded">{'{customer_name} {customer_phone} {customer_whatsapp} {customer_wa_link} {order_number} {items} {total} {shipping_fee} {payment_method} {payment_reference} {gateway_provider} {card_info} {response_code} {failure_reason} {governorate} {address} {maps_url} {courier_name} {cod_due}'}</code>
+                  المتغيرات المتاحة: <code dir="ltr" className="bg-gray-100 px-1.5 py-0.5 rounded">{'{customer_name} {customer_phone} {customer_whatsapp} {customer_wa_link} {order_number} {items} {total} {shipping_fee} {payment_method} {payment_reference} {gateway_provider} {gateway_mode} {acquirer_info} {kashier_order_ref} {card_info} {card_holder} {card_expiry} {response_code} {failure_reason} {gateway_message_en} {diagnostic_hint} {client_ip} {governorate} {address} {maps_url} {courier_name} {cod_due}'}</code>
                 </p>
               </div>
               <button

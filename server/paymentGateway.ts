@@ -250,50 +250,152 @@ export function verifyKashierWebhookSignature(body: any, headerSig: string, apiK
   return false;
 }
 
+function cleanText(val: unknown): string {
+  const s = String(val ?? '').trim();
+  if (!s || /^(null|undefined|n\/a)$/i.test(s)) return '';
+  return s;
+}
+
 const KASHIER_FAILURE_REASON_MAP: Record<string, string> = {
   DECLINED: 'تم رفض العملية من البنك المُصدر (يرجى مراجعة الرصيد أو تفعيل الشراء أونلاين)',
+  DO_NOT_HONOR: 'رفض البنك المُصدر إتمام العملية (Do Not Honor — راجع البنك أو فعّل الدفع الإلكتروني)',
   INSUFFICIENT_FUNDS: 'الرصيد غير كافٍ في البطاقة أو المحفظة',
   EXPIRED_CARD: 'البطاقة المستخدمة منتهية الصلاحية',
   INVALID_CARD: 'بيانات البطاقة غير صحيحة',
   INVALID_CARD_NUMBER: 'رقم البطاقة غير صحيح',
-  TIMED_OUT: 'انتهت مهلة الدفع أو لم يتم إدخال كود OTP في الوقت المحدد',
+  INVALID_CVV: 'رمز الأمان (CVV) غير صحيح',
+  TIMED_OUT: 'انتهت مهلة الدفع أو لم يتم إدخال كود التحقق (OTP) في الوقت المحدد',
   TIMEOUT: 'انتهت مهلة إتمام الدفع',
   AUTHENTICATION_FAILED: 'فشل التحقق الثنائي (3D Secure / OTP)',
   '3DS_FAILED': 'فشل التحقق الثنائي (3D Secure / OTP)',
   CANCELLED: 'ألغى العميل عملية الدفع قبل إتمامها',
   USER_CANCELLED: 'ألغى العميل عملية الدفع',
+  RESTRICTED_CARD: 'البطاقة مقيدة أو غير مفعلة للشراء أونلاين',
+  LOST_CARD: 'بطاقة مُبلغ عنها كمفقودة',
+  STOLEN_CARD: 'بطاقة مُبلغ عنها كمسروقة',
+  FRAUD_SUSPECTED: 'تم حظر العملية للاشتباه الأمني من نظام البنك',
+  SECURITY_VIOLATION: 'فشل التحقق الأمني أو CVV غير مطابق',
+  EXCEEDS_WITHDRAWAL_LIMIT: 'تجاوز الحد الأقصى اليومي للشراء على البطاقة',
+  TRANSACTION_NOT_PERMITTED: 'نوع المعاملة غير مسموح على هذه البطاقة (أو الشراء أونلاين مغلق)',
+  ISSUER_UNAVAILABLE: 'البنك المُصدر للبطاقة غير متاح حالياً — حاول لاحقاً',
   ACQUIRER_SYSTEM_ERROR: 'خطأ مؤقت من شبكة البنك — يُنصح بإعادة المحاولة',
   UNSPECIFIED_FAILURE: 'فشل غير محدد من بوابة الدفع',
-  FAILURE: 'فشلت عملية الدفع'
+  FAILURE: 'فشلت عملية الدفع',
+  '05': 'رفض البنك المُصدر (05 Do Not Honor — قد يكون بسبب الرصيد أو غلق الشراء أونلاين)',
+  '14': 'رقم البطاقة غير صحيح (14)',
+  '41': 'البطاقة مُبلغ عن فقدانها (41)',
+  '43': 'البطاقة مُبلغ عن سرقتها (43)',
+  '51': 'الرصيد غير كافٍ في البطاقة (51 Insufficient Funds)',
+  '54': 'البطاقة منتهية الصلاحية (54 Expired Card)',
+  '55': 'الرقم السري أو كود التحقق غير صحيح (55)',
+  '57': 'المعاملة غير مسموحة على هذه البطاقة — فعّل الشراء أونلاين من البنك (57)',
+  '59': 'رفض أمني من البنك المُصدر (59)',
+  '61': 'تجاوز الحد الأقصى للمبلغ المسموح به يومياً على البطاقة (61)',
+  '62': 'بطاقة مقيدة الاستخدام (62)',
+  '63': 'انتهاك أمني أو CVV خاطئ (63)',
+  '65': 'تجاوز عدد محاولات الشراء المسموح بها (65)',
+  '75': 'تجاوز محاولات إدخال OTP الخاطئة (75)',
+  '91': 'بنك المُصدر غير متاح حالياً للرد (91)',
+  '96': 'عطل فني مؤقت في شبكة البنك (96)'
 };
 
-function extractKashierFailureInfo(source: Record<string, any>, fallbackFailedHint = false) {
-  const responseCode = String(
-    source?.transactionResponseCode || source?.responseCode || source?.kashierResponseCode || ''
-  ).trim();
-  const rawMsgObj = source?.transactionResponseMessage || source?.messages;
-  const gatewayMessage = String(
-    (typeof rawMsgObj === 'object' && rawMsgObj ? rawMsgObj.ar || rawMsgObj.en : rawMsgObj) ||
-      source?.failureReason ||
-      source?.reason ||
-      source?.error?.cause ||
-      source?.message ||
-      ''
-  ).trim();
+async function fetchKashierTransactionDetails(
+  gatewayTxnId: string,
+  cfg: ResolvedGatewayConfig,
+  fetchImpl: typeof fetch
+): Promise<Record<string, any> | null> {
+  if (!gatewayTxnId || !cfg.secretKey || cfg.provider !== 'kashier') return null;
+  const base = cfg.mode === 'live' ? 'https://api.kashier.io' : 'https://test-api.kashier.io';
+  try {
+    const res = await fetchImpl(`${base}/v2/aggregator/transactions/${encodeURIComponent(gatewayTxnId)}`, {
+      method: 'GET',
+      headers: { Authorization: cfg.secretKey },
+      signal: AbortSignal.timeout(4000)
+    });
+    if (!res.ok) return null;
+    const json: any = await res.json().catch(() => null);
+    return json?.body && typeof json.body === 'object' ? json.body : json && typeof json === 'object' ? json : null;
+  } catch {
+    return null;
+  }
+}
+
+function extractKashierFailureInfo(
+  source: Record<string, any>,
+  extraTx: Record<string, any> | null,
+  cfgMode: PaymentGatewayMode,
+  fallbackFailedHint = false
+) {
+  const tx = extraTx || {};
+  const sof = tx.sourceOfFunds && typeof tx.sourceOfFunds === 'object' ? tx.sourceOfFunds : {};
+  const pcc = tx.pcc && typeof tx.pcc === 'object' ? tx.pcc : {};
+
+  const responseCode =
+    cleanText(tx.transactionResponseCode) ||
+    cleanText(source?.transactionResponseCode) ||
+    cleanText(tx.gatewayCode) ||
+    cleanText(tx.acquirerResponseCode) ||
+    cleanText(tx.pccResponseCode) ||
+    cleanText(source?.responseCode) ||
+    cleanText(source?.kashierResponseCode) ||
+    '';
+
+  const pickLang = (obj: any, lang: 'ar' | 'en') =>
+    typeof obj === 'object' && obj ? cleanText(obj[lang]) : '';
+  const msgObj = tx.transactionResponseMessage || source?.transactionResponseMessage || tx.messages || source?.messages;
+  const gatewayMessageAr =
+    pickLang(msgObj, 'ar') ||
+    cleanText(typeof msgObj === 'string' ? msgObj : '') ||
+    cleanText(tx.reason || source?.failureReason || source?.reason || tx.error?.cause || source?.error?.cause || source?.message || '');
+  const gatewayMessageEn =
+    pickLang(msgObj, 'en') ||
+    cleanText(tx.error?.cause || tx.reason || '');
+
   const mappedAr = responseCode ? KASHIER_FAILURE_REASON_MAP[responseCode.toUpperCase()] || '' : '';
   let failureReason = '';
-  if (mappedAr && gatewayMessage && mappedAr !== gatewayMessage) {
-    failureReason = `${mappedAr} (${gatewayMessage})`;
+  if (mappedAr && gatewayMessageAr && mappedAr !== gatewayMessageAr) {
+    failureReason = `${mappedAr} (${gatewayMessageAr})`;
   } else {
-    failureReason = mappedAr || gatewayMessage || (responseCode ? `رمز الرفض: ${responseCode}` : '');
+    failureReason = mappedAr || gatewayMessageAr || gatewayMessageEn || (responseCode ? `رمز الرفض: ${responseCode}` : '');
   }
   if (!failureReason && fallbackFailedHint) {
     failureReason = 'تم رفض العملية أو إلغاؤها من صفحة الدفع.';
   }
-  const brand = String(source?.cardBrand || source?.method || source?.sourceOfFunds || '').trim();
-  const masked = String(source?.maskedCard || '').trim();
-  const cardInfo = [brand, masked].filter(Boolean).join(' ') || undefined;
-  return { responseCode, failureReason, cardInfo };
+
+  const brand = cleanText(sof.cardBrand || source?.cardBrand || tx.method || source?.method);
+  const masked = cleanText(sof.maskedCard || sof.extendedMaskedCard || source?.maskedCard);
+  const cardInfo = [brand, masked ? `(${masked})` : ''].filter(Boolean).join(' ') || undefined;
+  const cardHolder = cleanText(sof.cardHolderName || source?.cardHolderName) || undefined;
+  const expMonth = cleanText(sof.expiryMonth);
+  const expYear = cleanText(sof.expiryYear);
+  const cardExpiry = expMonth && expYear ? `${expMonth}/${expYear}` : undefined;
+  const acquirerInfo =
+    [cleanText(tx.provider).toUpperCase(), cleanText(pcc.financial_institution).toUpperCase()].filter(Boolean).join(' / ') ||
+    undefined;
+  const kashierOrderRef = cleanText(tx.order?.orderReference || source?.orderReference) || undefined;
+  const clientIp = cleanText(tx.metaData?.termsAndConditions?.ip) || undefined;
+
+  let diagnosticHint = '';
+  if (mappedAr) {
+    diagnosticHint = mappedAr;
+  } else if (cfgMode === 'test' && (!responseCode || /خطأ عام|General Error/i.test(`${gatewayMessageAr} ${gatewayMessageEn}`))) {
+    diagnosticHint = `بوابة ${acquirerInfo || 'كاشير'} في وضع Test لا تفحص الرصيد البنكي الحقيقي وترجع رداً عاماً للبطاقات الحقيقية؛ عند التشغيل الفعلي (Live) أو استخدام كروت اختبار كاشير يظهر كود البنك التفصيلي (مثل نفاد الرصيد 51 أو رفض البنك 05).`;
+  } else if (!responseCode) {
+    diagnosticHint = 'لم يُرجع مُصدر البطاقة كود خطأ رقمي — راجع حالة البطاقة/الرصيد وتفعيل الشراء أونلاين أو سجل المعاملة في لوحة كاشير.';
+  }
+
+  return {
+    responseCode,
+    failureReason,
+    gatewayMessageEn,
+    diagnosticHint,
+    cardInfo,
+    cardHolder,
+    cardExpiry,
+    acquirerInfo,
+    kashierOrderRef,
+    clientIp
+  };
 }
 
 const PAYMOB_HMAC_FIELDS = [
@@ -556,10 +658,18 @@ async function dispatchAdminGatewayAlerts(params: {
   order: any;
   meta: {
     gatewayProvider: string;
+    gatewayMode?: string;
+    acquirerInfo?: string;
     paymentReference: string;
+    kashierOrderRef?: string;
     cardInfo?: string;
+    cardHolder?: string;
+    cardExpiry?: string;
     responseCode?: string;
     failureReason?: string;
+    gatewayMessageEn?: string;
+    diagnosticHint?: string;
+    clientIp?: string;
     amount?: number | string;
   };
   dispatchWhatsApp: typeof dispatchWhatsAppViaCrm;
@@ -588,6 +698,7 @@ export async function processPaymentGatewayCallback(params: {
   headers: Record<string, any>;
   settings: any;
   dispatchWhatsApp?: typeof dispatchWhatsAppViaCrm;
+  fetchFn?: typeof fetch;
 }): Promise<{
   verified: boolean;
   paid: boolean;
@@ -635,36 +746,39 @@ export async function processPaymentGatewayCallback(params: {
   let gatewayTxnId = '';
   let responseCode = '';
   let failureReason = '';
+  let gatewayMessageEn = '';
+  let diagnosticHint = '';
   let cardInfo: string | undefined;
+  let cardHolder: string | undefined;
+  let cardExpiry: string | undefined;
+  let acquirerInfo: string | undefined;
+  let kashierOrderRef: string | undefined;
+  let clientIp: string | undefined;
   let callbackAmount: number | string | undefined;
+  let kashierCallbackSource: Record<string, any> = {};
+  let extraKashierTx: Record<string, any> | null = null;
 
   if (provider === 'kashier') {
     if (params.method === 'POST' && params.body?.data) {
       const headerSig = String(params.headers?.['x-kashier-signature'] || '');
       verified = verifyKashierWebhookSignature(params.body, headerSig, cfg.apiKey);
       const d = params.body.data;
-      orderNumber = String(d.merchantOrderId || '');
-      gatewayTxnId = String(d.transactionId || d.kashierOrderId || '');
+      kashierCallbackSource = d;
+      orderNumber = cleanText(d.merchantOrderId);
+      gatewayTxnId = cleanText(d.transactionId || d.kashierOrderId);
       callbackAmount = d.amount;
-      const status = String(d.status || '').toUpperCase();
+      const status = cleanText(d.status).toUpperCase();
       paid = verified && ['SUCCESS', 'CAPTURED', 'APPROVED', 'PAID'].includes(status);
       pending = verified && ['PENDING', 'IN_PROGRESS', 'INITIATED'].includes(status);
-      const info = extractKashierFailureInfo(d, verified && !paid && !pending);
-      responseCode = info.responseCode;
-      failureReason = paid || pending ? '' : info.failureReason;
-      cardInfo = info.cardInfo;
     } else {
       verified = verifyKashierRedirectSignature(params.query, cfg.apiKey);
-      orderNumber = String(params.query?.merchantOrderId || '');
-      gatewayTxnId = String(params.query?.transactionId || params.query?.orderReference || '');
+      kashierCallbackSource = params.query || {};
+      orderNumber = cleanText(params.query?.merchantOrderId);
+      gatewayTxnId = cleanText(params.query?.transactionId || params.query?.orderReference);
       callbackAmount = params.query?.amount;
-      const status = String(params.query?.paymentStatus || (params.query?.payment_hint === 'failed' ? 'FAILURE' : '')).toUpperCase();
+      const status = cleanText(params.query?.paymentStatus || (params.query?.payment_hint === 'failed' ? 'FAILURE' : '')).toUpperCase();
       paid = verified && ['SUCCESS', 'CAPTURED', 'APPROVED', 'PAID'].includes(status);
       pending = verified && ['PENDING', 'IN_PROGRESS', 'INITIATED'].includes(status);
-      const info = extractKashierFailureInfo(params.query || {}, verified && !paid && !pending);
-      responseCode = info.responseCode;
-      failureReason = paid || pending ? '' : info.failureReason;
-      cardInfo = info.cardInfo;
     }
   } else if (provider === 'paymob') {
     const obj = params.method === 'POST' ? params.body?.obj || params.body : params.query;
@@ -699,18 +813,18 @@ export async function processPaymentGatewayCallback(params: {
       gatewayTxnId = String(params.query.id || '');
       paid = verified && String(params.query.success) === 'true' && String(params.query.pending) !== 'true';
       pending = verified && String(params.query.pending) === 'true';
-      responseCode = String(params.query.txn_response_code || '').trim();
-      failureReason = paid || pending ? '' : String(params.query['data.message'] || responseCode || 'تعذر إتمام الدفع عبر Paymob');
-      cardInfo = [params.query['source_data.sub_type'], params.query['source_data.pan']].filter(Boolean).join(' ') || undefined;
+      responseCode = cleanText(params.query.txn_response_code);
+      failureReason = paid || pending ? '' : cleanText(params.query['data.message']) || responseCode || 'تعذر إتمام الدفع عبر Paymob';
+      cardInfo = [cleanText(params.query['source_data.sub_type']), cleanText(params.query['source_data.pan'])].filter(Boolean).join(' ') || undefined;
     } else if (obj) {
       verified = verifyPaymobHmac(obj, hmacVal, cfg.hmacSecret);
       orderNumber = String(obj?.order?.merchant_order_id || obj?.special_reference || '');
       gatewayTxnId = String(obj?.id || '');
       paid = verified && Boolean(obj?.success) && !obj?.pending;
       pending = verified && Boolean(obj?.pending);
-      responseCode = String(obj?.txn_response_code || obj?.data?.txn_response_code || '').trim();
-      failureReason = paid || pending ? '' : String(obj?.data?.message || responseCode || 'تعذر إتمام الدفع عبر Paymob');
-      cardInfo = [obj?.source_data?.sub_type, obj?.source_data?.pan].filter(Boolean).join(' ') || undefined;
+      responseCode = cleanText(obj?.txn_response_code || obj?.data?.txn_response_code);
+      failureReason = paid || pending ? '' : cleanText(obj?.data?.message) || responseCode || 'تعذر إتمام الدفع عبر Paymob';
+      cardInfo = [cleanText(obj?.source_data?.sub_type), cleanText(obj?.source_data?.pan)].filter(Boolean).join(' ') || undefined;
     }
   } else {
     return { verified: false, paid: false, pending: false, orderNumber: '', gatewayTxnId: '', error: 'Unsupported provider' };
@@ -720,20 +834,59 @@ export async function processPaymentGatewayCallback(params: {
     return { verified, paid: false, pending: false, orderNumber, gatewayTxnId, error: 'Signature verification failed' };
   }
 
+  // Enrich verified Kashier callbacks via Transactions API (masked card, holder, expiry, acquirer bank, IP, full codes)
+  if (provider === 'kashier') {
+    const fetchImpl = params.fetchFn || fetch;
+    if (cfg.secretKey && gatewayTxnId) {
+      extraKashierTx = await fetchKashierTransactionDetails(gatewayTxnId, cfg, fetchImpl);
+    }
+    const info = extractKashierFailureInfo(kashierCallbackSource, extraKashierTx, cfg.mode, verified && !paid && !pending);
+    responseCode = info.responseCode;
+    failureReason = paid || pending ? '' : info.failureReason;
+    gatewayMessageEn = info.gatewayMessageEn;
+    diagnosticHint = info.diagnosticHint;
+    cardInfo = info.cardInfo;
+    cardHolder = info.cardHolder;
+    cardExpiry = info.cardExpiry;
+    acquirerInfo = info.acquirerInfo;
+    kashierOrderRef = info.kashierOrderRef;
+    clientIp = info.clientIp;
+  }
+
   await ensurePaymentTransactionsTable(params.sql).catch(() => {});
   const txStatus = paid ? 'paid' : pending ? 'pending' : 'failed';
+  const storedRawPayload = extraKashierTx
+    ? { callback: params.method === 'POST' ? params.body : params.query, kashierTransaction: extraKashierTx }
+    : params.method === 'POST'
+      ? params.body
+      : params.query;
   await params.sql`
     UPDATE payment_transactions
     SET status = ${txStatus}, gateway_reference = COALESCE(NULLIF(${gatewayTxnId}, ''), gateway_reference),
         failure_reason = NULLIF(${failureReason}, ''),
         response_code = NULLIF(${responseCode}, ''),
-        raw_payload = ${JSON.stringify(params.method === 'POST' ? params.body : params.query)}::jsonb,
+        raw_payload = ${JSON.stringify(storedRawPayload)}::jsonb,
         updated_at = NOW()
     WHERE order_number = ${orderNumber};
   `.catch(() => {});
 
   const dispatch = params.dispatchWhatsApp || dispatchWhatsAppViaCrm;
   const crm = resolveCrmConfig(params.settings);
+  const sharedAlertMeta = {
+    gatewayProvider: provider,
+    gatewayMode: cfg.mode,
+    acquirerInfo,
+    paymentReference: gatewayTxnId,
+    kashierOrderRef,
+    cardInfo,
+    cardHolder,
+    cardExpiry,
+    responseCode,
+    failureReason,
+    gatewayMessageEn,
+    diagnosticHint,
+    clientIp
+  };
 
   if (paid) {
     const rows = await params.sql`
@@ -752,7 +905,7 @@ export async function processPaymentGatewayCallback(params: {
         action: 'PAYMENT_VERIFIED_GATEWAY',
         entity: 'order',
         entityId: orderNumber,
-        after: { payment_status: 'paid', gatewayTxnId, provider }
+        after: { payment_status: 'paid', gatewayTxnId, provider, cardInfo, acquirerInfo }
       }).catch(() => {});
 
       const ord = mapRowToOrder(updatedOrder);
@@ -772,12 +925,7 @@ export async function processPaymentGatewayCallback(params: {
         settings: params.settings,
         type: 'admin_payment_success',
         order: ord,
-        meta: {
-          gatewayProvider: provider,
-          paymentReference: gatewayTxnId,
-          cardInfo,
-          amount: callbackAmount ?? ord.total
-        },
+        meta: { ...sharedAlertMeta, amount: callbackAmount ?? ord.total },
         dispatchWhatsApp: dispatch
       });
     }
@@ -797,7 +945,7 @@ export async function processPaymentGatewayCallback(params: {
       ? mapRowToOrder(existingOrderRow)
       : {
           order_number: orderNumber,
-          customer_name: 'عميل بوابة الدفع',
+          customer_name: cardHolder || 'عميل بوابة الدفع',
           customer_phone: '',
           total: Number(callbackAmount || 0),
           payment_method: 'card',
@@ -810,7 +958,7 @@ export async function processPaymentGatewayCallback(params: {
       entity: 'order',
       entityId: orderNumber,
       reason: failureReason || responseCode || 'Payment failed',
-      after: { payment_status: 'failed', gatewayTxnId, provider, responseCode, failureReason }
+      after: { payment_status: 'failed', gatewayTxnId, provider, responseCode, failureReason, cardInfo, acquirerInfo }
     }).catch(() => {});
 
     let alreadyAlerted = false;
@@ -834,14 +982,7 @@ export async function processPaymentGatewayCallback(params: {
         settings: params.settings,
         type: 'admin_payment_failed',
         order: ord,
-        meta: {
-          gatewayProvider: provider,
-          paymentReference: gatewayTxnId,
-          cardInfo,
-          responseCode,
-          failureReason,
-          amount: callbackAmount ?? ord.total
-        },
+        meta: { ...sharedAlertMeta, amount: callbackAmount ?? ord.total },
         dispatchWhatsApp: dispatch
       });
     }
