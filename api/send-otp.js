@@ -2,7 +2,7 @@ import { neon } from '@neondatabase/serverless';
 import { currentUser, sameOrigin } from '../lib/session.js';
 import { canAccessSection } from '../lib/access.js';
 import { enforceRateLimitOr429, verifyBotIdIfActive } from '../lib/rateLimit.js';
-import nodemailer from 'nodemailer';
+import { sendEmail } from '../lib/mailer.js';
 import { randomInt } from 'node:crypto';
 
 export default async function handler(req, res) {
@@ -43,27 +43,32 @@ export default async function handler(req, res) {
 
     await sql`INSERT INTO email_verifications (email, code, expires_at) VALUES (${cleanEmail}, ${otpCode}, NOW() + INTERVAL '10 minutes')`;
 
-    const SMTP_USER = process.env.SMTP_USER?.trim() || '';
-    const SMTP_PASS = process.env.SMTP_PASS?.replace(/\s+/g, '') || '';
-    if (SMTP_USER && SMTP_PASS) {
-      const transporter = nodemailer.createTransport({
-        service: SMTP_USER.endsWith('@gmail.com') ? 'gmail' : undefined,
-        host: process.env.SMTP_HOST || 'smtp.gmail.com',
-        port: parseInt(process.env.SMTP_PORT || '465', 10),
-        secure: process.env.SMTP_SECURE !== 'false',
-        auth: { user: SMTP_USER, pass: SMTP_PASS }
+    let storeSettings = {};
+    try {
+      const sRows = await sql`SELECT data FROM store_settings WHERE id = 'main' LIMIT 1`;
+      if (sRows?.[0]?.data && typeof sRows[0].data === 'object') storeSettings = sRows[0].data;
+    } catch {}
+
+    const mailRes = await sendEmail({
+      to: cleanEmail,
+      subject: `رمز تأكيد حسابك في قمر للعطور (${otpCode})`,
+      text: `مرحباً ${name}، رمز التحقق الخاص بك في قمر للعطور هو: ${otpCode} (صالح لمدة 10 دقائق).`,
+      html: `<div dir="rtl" style="font-family:Cairo,Tahoma,sans-serif;padding:24px;background:#fcfcfd;color:#4f4335;"><h2 style="color:#fe9931;">قمر للعطور | Qamar Fragrances</h2><p>مرحباً ${name}، رمز التحقق الخاص بك هو:</p><div style="font-size:32px;font-weight:bold;letter-spacing:6px;color:#fe9931;padding:12px 20px;border:2px dashed #fe9931;display:inline-block;border-radius:12px;">${otpCode}</div><p style="font-size:12px;color:#585757;">صالح لمدة 10 دقائق.</p></div>`,
+      settings: storeSettings
+    });
+
+    if (mailRes.success) {
+      return res.status(200).json({
+        success: true,
+        provider: String(mailRes.provider || 'SMTP').toUpperCase(),
+        message: 'تم إرسال كود التأكيد إلى بريدك الإلكتروني.'
       });
-      await transporter.sendMail({
-        from: process.env.SMTP_FROM || `"Qamar Fragrances" <${SMTP_USER}>`,
-        to: cleanEmail,
-        subject: `رمز تأكيد حسابك في قمر للعطور (${otpCode})`,
-        text: `مرحباً ${name}، رمز التحقق الخاص بك في قمر للعطور هو: ${otpCode} (صالح لمدة 10 دقائق).`,
-        html: `<div dir="rtl" style="font-family:Cairo,Tahoma,sans-serif;padding:24px;background:#fcfcfd;color:#4f4335;"><h2 style="color:#fe9931;">قمر للعطور | Qamar Fragrances</h2><p>مرحباً ${name}، رمز التحقق الخاص بك هو:</p><div style="font-size:32px;font-weight:bold;letter-spacing:6px;color:#fe9931;padding:12px 20px;border:2px dashed #fe9931;display:inline-block;border-radius:12px;">${otpCode}</div><p style="font-size:12px;color:#585757;">صالح لمدة 10 دقائق.</p></div>`
-      });
-      return res.status(200).json({ success: true, provider: 'SMTP', message: 'تم إرسال كود التأكيد إلى بريدك الإلكتروني.' });
     }
 
-    return res.status(400).json({ success: false, error: 'يرجى ضبط SMTP_USER و SMTP_PASS أو التسجيل بكلمة مرور مباشرة.' });
+    if (mailRes.skipped) {
+      return res.status(400).json({ success: false, error: 'يرجى ضبط SMTP_USER و SMTP_PASS أو RESEND_API_KEY أو التسجيل بكلمة مرور مباشرة.' });
+    }
+    throw new Error(mailRes.error || 'فشل إرسال البريد الإلكتروني');
   } catch (err) {
     console.error('[send-otp]', err);
     return res.status(500).json({ success: false, error: 'حدث خطأ أثناء إرسال كود التحقق.' });

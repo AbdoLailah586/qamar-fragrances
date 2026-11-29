@@ -6,6 +6,7 @@ import { canAccessSection, isFullAdmin, normalizePermissions, publicUser, OWNER_
 import { normalizePhone } from '../src/utils/deliveryAddress.js';
 import { saveOrder, cancelOrder as cancelStoredOrder } from '../server/orderWrites.js';
 import { buildServerOrderWhatsAppMessage, dispatchWhatsAppViaCrm, resolveCrmConfig } from '../server/whatsappCrm.js';
+import { dispatchAdminNotificationEmail, resolveEmailConfig, stripEmailSecrets } from '../server/mailer.js';
 import {
   enforceRateLimitOr429,
   getRateLimitSecurityReport,
@@ -69,6 +70,11 @@ const policies: Record<string, string[]> = {
   getWhatsAppNotifications: ['whatsapp', 'orders'],
   sendOrderWhatsApp: ['whatsapp', 'orders', 'fulfillment'],
   sendTestWhatsApp: ['whatsapp', 'settings'],
+  getEmailAdminConfig: ['emails', 'settings'],
+  saveEmailAdminConfig: ['emails', 'settings'],
+  testEmailConfig: ['emails', 'settings'],
+  getEmailNotifications: ['emails', 'orders'],
+  sendTestAdminEmail: ['emails', 'settings'],
   getPaymentGatewayAdminConfig: ['settings'],
   savePaymentGatewayConfig: ['settings'],
   testPaymentGatewayConfig: ['settings'],
@@ -79,7 +85,7 @@ const policies: Record<string, string[]> = {
 
 function safeSettings(settings: any) {
   if (!settings || typeof settings !== 'object') return settings;
-  const copy = stripPaymentSecrets(settings);
+  const copy = stripEmailSecrets(stripPaymentSecrets(settings));
   delete copy.whatsapp_automation_url;
   delete copy.whatsapp_automation_email;
   delete copy.whatsapp_automation_pass;
@@ -318,6 +324,17 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
       whatsapp_automation_url: current.whatsapp_automation_url,
       whatsapp_automation_email: current.whatsapp_automation_email,
       whatsapp_automation_pass: current.whatsapp_automation_pass,
+      email_provider: current.email_provider,
+      email_from_name: current.email_from_name,
+      email_from_address: current.email_from_address,
+      smtp_host: current.smtp_host,
+      smtp_port: current.smtp_port,
+      smtp_secure: current.smtp_secure,
+      smtp_user: current.smtp_user,
+      smtp_pass: current.smtp_pass,
+      resend_api_key: current.resend_api_key,
+      admin_alert_email: incoming.admin_alert_email ?? current.admin_alert_email,
+      email_mirror_admin_whatsapp: incoming.email_mirror_admin_whatsapp ?? current.email_mirror_admin_whatsapp,
       payment_gateway_provider: current.payment_gateway_provider,
       payment_gateway_mode: current.payment_gateway_mode,
       payment_gateway_merchant_id: current.payment_gateway_merchant_id,
@@ -715,15 +732,23 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
       payment_status: 'unpaid',
       order_status: 'pending'
     };
-    if (saved && (!deps || deps.dispatchWhatsApp)) {
+    if (saved) {
       try {
         const crm = resolveCrmConfig(orderSettings);
+        const emailCfg = resolveEmailConfig(orderSettings);
         const dispatch = deps?.dispatchWhatsApp || dispatchWhatsAppViaCrm;
         const customerRecipient = order.customer_whatsapp || phone;
-        const adminRecipients = crm.shouldAutoSend('admin_new_order') ? crm.adminAlertRecipients : [];
+        const wantAdminNewOrder = crm.shouldAutoSend('admin_new_order');
+        const adminRecipients = wantAdminNewOrder ? crm.adminAlertRecipients : [];
+        const canRunWa = !deps || Boolean(deps.dispatchWhatsApp);
+        const canRunEmail =
+          emailCfg.mirrorAdminWhatsApp &&
+          emailCfg.adminRecipients.length > 0 &&
+          (Boolean(deps?.dispatchEmail) ||
+            (emailCfg.configured && (!deps?.dispatchWhatsApp || Boolean(deps?.fetch) || Boolean(orderSettings?.resend_api_key || orderSettings?.smtp_pass))));
 
         const jobs: Promise<any>[] = [];
-        if (crm.configured && crm.shouldAutoSend('order_confirmed') && customerRecipient) {
+        if (canRunWa && crm.configured && crm.shouldAutoSend('order_confirmed') && customerRecipient) {
           jobs.push(
             dispatch(sql, {
               recipient: customerRecipient,
@@ -735,17 +760,32 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
             })
           );
         }
-        if (crm.configured && adminRecipients.length > 0) {
+        if (wantAdminNewOrder) {
           const adminText = buildServerOrderWhatsAppMessage('admin_new_order', fullOrder, orderSettings);
-          for (const adminPhone of adminRecipients) {
+          if (canRunWa && crm.configured && adminRecipients.length > 0) {
+            for (const adminPhone of adminRecipients) {
+              jobs.push(
+                dispatch(sql, {
+                  recipient: adminPhone,
+                  text: adminText,
+                  type: 'admin_new_order',
+                  orderId: safeOrderId,
+                  orderNumber: safeOrderNumber,
+                  settings: orderSettings
+                })
+              );
+            }
+          }
+          if (canRunEmail) {
             jobs.push(
-              dispatch(sql, {
-                recipient: adminPhone,
-                text: adminText,
+              dispatchAdminNotificationEmail(sql, {
                 type: 'admin_new_order',
-                orderId: safeOrderId,
-                orderNumber: safeOrderNumber,
-                settings: orderSettings
+                text: adminText,
+                order: fullOrder,
+                settings: orderSettings,
+                baseUrl: resolveRequestOrigin(req),
+                dispatchEmail: deps?.dispatchEmail,
+                fetchFn: deps?.fetch
               })
             );
           }

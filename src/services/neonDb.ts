@@ -300,6 +300,15 @@ export const neonDb = {
     return callAction('sendTestWhatsApp', [phone, text]);
   },
 
+  // Admin Email Alerts & Domain Mailer RPCs
+  async getEmailAdminConfig() { return callStore('getEmailAdminConfig', []); },
+  async saveEmailAdminConfig(config: any) { return callAction('saveEmailAdminConfig', [config]); },
+  async testEmailConfig() { return callAction('testEmailConfig', []); },
+  async getEmailNotifications(limit = 80) { return callStore('getEmailNotifications', [limit]); },
+  async sendTestAdminEmail(toEmail?: string, text?: string) {
+    return callAction('sendTestAdminEmail', [toEmail, text]);
+  },
+
   // Payment Gateway Config RPCs (Kashier / Paymob)
   async getPaymentGatewayAdminConfig() { return callStore('getPaymentGatewayAdminConfig', []); },
   async savePaymentGatewayConfig(config: any) { return callAction('savePaymentGatewayConfig', [config]); },

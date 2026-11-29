@@ -14,6 +14,11 @@ import {
   toAdminPaymentGatewayState,
   resolvePaymentGatewayConfig
 } from './paymentGateway.js';
+import {
+  dispatchAdminNotificationEmail,
+  ensureEmailNotificationsTable,
+  toAdminEmailState
+} from './mailer.js';
 import type { Product, Order, OrderStatus, PaymentMethod, PaymentStatus, StoreCollection, WhatsAppNotificationType } from '../src/types.js';
 
 const queryClient = () => neon(process.env.DATABASE_URL || '');
@@ -1461,7 +1466,7 @@ export const neonDb = {
     const settings = (await this.getStoreSettings()) || {};
     const recipient = recipientOverride || orderObj.customer_whatsapp || orderObj.customer_phone;
     const text = buildServerOrderWhatsAppMessage(type, orderObj, settings, customText);
-    return dispatchWhatsAppViaCrm(sql, {
+    const waRes = await dispatchWhatsAppViaCrm(sql, {
       recipient,
       text,
       type,
@@ -1469,6 +1474,15 @@ export const neonDb = {
       orderNumber: orderObj.order_number,
       settings
     });
+    if (String(type).startsWith('admin_')) {
+      await dispatchAdminNotificationEmail(sql, {
+        type,
+        text,
+        order: orderObj,
+        settings
+      }).catch(() => {});
+    }
+    return waRes;
   },
 
   async sendTestWhatsApp(phone: string, text: string) {
@@ -1478,6 +1492,97 @@ export const neonDb = {
       text: text?.trim() || '✨ رسالة اختبارية من لوحة تحكم قمر للعطور (Qamar Fragrances)',
       type: 'custom',
       settings
+    });
+  },
+
+  // Admin Email Alerts & Domain Mailer Config
+  async getEmailAdminConfig() {
+    const settings = (await this.getStoreSettings()) || {};
+    return toAdminEmailState(settings);
+  },
+
+  async saveEmailAdminConfig(config: any) {
+    if (!config || typeof config !== 'object') {
+      return { success: false, error: 'بيانات البريد غير صالحة.' };
+    }
+    const current = (await this.getStoreSettings()) || {};
+    const merged: any = { ...current };
+    if (typeof config.admin_alert_email === 'string') {
+      merged.admin_alert_email = config.admin_alert_email.trim();
+    }
+    if (config.email_mirror_admin_whatsapp !== undefined) {
+      merged.email_mirror_admin_whatsapp = Boolean(config.email_mirror_admin_whatsapp);
+    }
+    if (typeof config.email_provider === 'string' && ['auto', 'resend', 'smtp'].includes(config.email_provider.toLowerCase())) {
+      merged.email_provider = config.email_provider.toLowerCase();
+    }
+    if (typeof config.email_from_name === 'string') {
+      merged.email_from_name = config.email_from_name.trim();
+    }
+    if (typeof config.email_from_address === 'string') {
+      merged.email_from_address = config.email_from_address.trim().toLowerCase();
+    }
+    if (typeof config.smtp_host === 'string') {
+      merged.smtp_host = config.smtp_host.trim();
+    }
+    if (config.smtp_port !== undefined && Number.isFinite(Number(config.smtp_port))) {
+      merged.smtp_port = Math.max(1, Math.min(65535, Number(config.smtp_port)));
+    }
+    if (config.smtp_secure !== undefined) {
+      merged.smtp_secure = Boolean(config.smtp_secure);
+    }
+    if (typeof config.smtp_user === 'string') {
+      merged.smtp_user = config.smtp_user.trim();
+    }
+    if (config.clear_smtp_pass === true) {
+      delete merged.smtp_pass;
+    } else if (typeof config.smtp_pass === 'string' && config.smtp_pass.trim()) {
+      merged.smtp_pass = config.smtp_pass.replace(/\s+/g, '');
+    }
+    if (config.clear_resend_api_key === true) {
+      delete merged.resend_api_key;
+    } else if (typeof config.resend_api_key === 'string' && config.resend_api_key.trim()) {
+      merged.resend_api_key = config.resend_api_key.trim();
+    }
+    const saved = await this.updateStoreSettings(merged);
+    return {
+      ...(saved && typeof saved === 'object' ? saved : { success: true }),
+      email: toAdminEmailState(merged)
+    };
+  },
+
+  async testEmailConfig() {
+    const settings = (await this.getStoreSettings()) || {};
+    const state = toAdminEmailState(settings);
+    if (!state.configured) {
+      return { success: false, error: 'أدخل Resend API Key أو اضبط بيانات SMTP أولاً.' };
+    }
+    return {
+      success: true,
+      message: state.using_custom_domain
+        ? `خدمة البريد مفعّلة من الدومين (${state.from_email}) عبر ${state.provider.toUpperCase()}.`
+        : `خدمة البريد مفعّلة حالياً عبر (${state.from_email}) — يمكنك تفعيل الدومين @qamar-fragrances.com عبر Resend أو Hostinger SMTP.`
+    };
+  },
+
+  async getEmailNotifications(limit = 80) {
+    try {
+      await ensureEmailNotificationsTable(sql);
+      const safeLimit = Math.max(1, Math.min(200, Number(limit) || 80));
+      return await sql`SELECT * FROM email_notifications ORDER BY created_at DESC LIMIT ${safeLimit};`;
+    } catch {
+      return [];
+    }
+  },
+
+  async sendTestAdminEmail(toEmail?: string, customText?: string) {
+    const settings = (await this.getStoreSettings()) || {};
+    return dispatchAdminNotificationEmail(sql, {
+      type: 'custom',
+      text: customText?.trim() || '✨ رسالة اختبارية من نظام تنبيهات إدارة قمر للعطور (Qamar Fragrances).',
+      settings,
+      recipientOverride: typeof toEmail === 'string' && toEmail.trim() ? toEmail.trim() : undefined,
+      force: true
     });
   },
 

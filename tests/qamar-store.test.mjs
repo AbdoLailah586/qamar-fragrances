@@ -51,6 +51,7 @@ const storeApi = await import(pathToFileURL(resolve(ROOT, 'api/store.ts')).href)
 const whatsappCrm = await import(pathToFileURL(resolve(ROOT, 'server/whatsappCrm.ts')).href);
 const paymentGateway = await import(pathToFileURL(resolve(ROOT, 'server/paymentGateway.ts')).href);
 const paymentCallbackApi = await import(pathToFileURL(resolve(ROOT, 'api/payment-callback.ts')).href);
+const mailer = await import(pathToFileURL(resolve(ROOT, 'server/mailer.ts')).href);
 
 function createMockRes() {
   const headers = {};
@@ -2153,5 +2154,291 @@ describe('Online Payment Gateway Infrastructure (Kashier / Paymob) & Liquid Glas
       });
       assert.equal(captured[pm], expected);
     }
+  });
+});
+
+describe('Admin Email Mirroring & Custom Domain Mailer', () => {
+  test('resolveEmailConfig defaults to qamaraboalnaga@gmail.com and supports Resend domain sender @qamar-fragrances.com', () => {
+    const emptyCfg = mailer.resolveEmailConfig({}, {});
+    assert.deepEqual(emptyCfg.adminRecipients, ['qamaraboalnaga@gmail.com']);
+    assert.equal(emptyCfg.mirrorAdminWhatsApp, true);
+    assert.equal(emptyCfg.configured, false);
+
+    const resendCfg = mailer.resolveEmailConfig(
+      {
+        resend_api_key: 're_test_domain_key',
+        email_from_name: 'Qamar Fragrances',
+        email_from_address: 'orders@qamar-fragrances.com'
+      },
+      {}
+    );
+    assert.equal(resendCfg.configured, true);
+    assert.equal(resendCfg.provider, 'resend');
+    assert.equal(resendCfg.fromEmail, 'orders@qamar-fragrances.com');
+    assert.equal(resendCfg.usingCustomDomain, true);
+    assert.equal(resendCfg.fromHeader, '"Qamar Fragrances" <orders@qamar-fragrances.com>');
+
+    const hostingerCfg = mailer.resolveEmailConfig(
+      {
+        smtp_host: 'smtp.hostinger.com',
+        smtp_port: 465,
+        smtp_user: 'orders@qamar-fragrances.com',
+        smtp_pass: 'domain-mail-pass'
+      },
+      {}
+    );
+    assert.equal(hostingerCfg.configured, true);
+    assert.equal(hostingerCfg.provider, 'smtp');
+    assert.equal(hostingerCfg.fromEmail, 'orders@qamar-fragrances.com');
+    assert.equal(hostingerCfg.usingCustomDomain, true);
+    assert.equal(hostingerCfg.isGmailSmtp, false);
+  });
+
+  test('getStoreSettings strips email secrets and email admin RPCs enforce RBAC (403 unauthenticated)', async () => {
+    const sqlNoop = Object.assign(async () => [], { query: async () => [] });
+    const mockStore = {
+      async getStoreSettings() {
+        return {
+          store_name_ar: 'قمر للعطور',
+          email: 'info@qamar-fragrances.com',
+          admin_alert_email: 'qamaraboalnaga@gmail.com',
+          smtp_user: 'orders@qamar-fragrances.com',
+          smtp_pass: 'secret-smtp-pass',
+          resend_api_key: 're_secret_api_key'
+        };
+      }
+    };
+
+    const pubRes = createMockRes();
+    await storeApi.default(
+      { method: 'POST', headers: { host: 'localhost:3000' }, body: { method: 'getStoreSettings', args: [] } },
+      pubRes,
+      { sql: sqlNoop, store: mockStore }
+    );
+    assert.equal(pubRes.statusCode, 200);
+    assert.equal(pubRes.body.result.smtp_pass, undefined);
+    assert.equal(pubRes.body.result.resend_api_key, undefined);
+    assert.equal(pubRes.body.result.admin_alert_email, 'qamaraboalnaga@gmail.com');
+
+    for (const method of ['getEmailAdminConfig', 'saveEmailAdminConfig', 'testEmailConfig', 'getEmailNotifications', 'sendTestAdminEmail']) {
+      const denyRes = createMockRes();
+      await storeApi.default(
+        { method: 'POST', headers: { host: 'localhost:3000' }, body: { method, args: [] } },
+        denyRes,
+        { sql: sqlNoop, store: mockStore }
+      );
+      assert.equal(denyRes.statusCode, 403, `${method} must reject unauthenticated callers`);
+    }
+  });
+
+  test('createOrder (admin_new_order) mirrors single formatted email to qamaraboalnaga@gmail.com via domain Resend sender', async () => {
+    const sentEmails = [];
+    const sentWhatsApps = [];
+    const loggedEmailRows = [];
+    const sqlMock = Object.assign(
+      async (strings, ...values) => {
+        const q = strings.join('?');
+        if (q.includes('INSERT INTO email_notifications')) {
+          loggedEmailRows.push({ strings: q, values });
+        }
+        return [];
+      },
+      { query: async (_q, params) => [{ id: params?.[0] ? JSON.parse(params[0]).id : 'ord-eml-1' }] }
+    );
+    const mockStore = {
+      async getProducts() {
+        return [{ id: 'p1', name_ar: 'عطر قمر الملكي', price: 350, variants: [{ size: '50ml', price: 350 }] }];
+      },
+      async getStoreSettings() {
+        return {
+          store_name_ar: 'قمر للعطور',
+          shipping_fee: 0,
+          whatsapp_automation_url: 'https://crm.example',
+          whatsapp_automation_email: 'bot@crm.pro',
+          whatsapp_automation_pass: 'secret',
+          admin_alert_whatsapp_number: '01003732029, 01554826209',
+          resend_api_key: 're_live_qamar_domain',
+          email_from_name: 'Qamar Fragrances',
+          email_from_address: 'orders@qamar-fragrances.com',
+          admin_alert_email: 'qamaraboalnaga@gmail.com',
+          whatsapp_auto_triggers: {
+            admin_new_order: true,
+            order_confirmed: false
+          }
+        };
+      },
+      async createOrder(ord) {
+        return { success: true, id: ord.id, order_number: ord.order_number };
+      },
+      async trackActivity() {}
+    };
+
+    const res = createMockRes();
+    await storeApi.default(
+      {
+        method: 'POST',
+        headers: { host: 'qamar-fragrances.com', 'x-forwarded-proto': 'https' },
+        body: {
+          method: 'createOrder',
+          args: [
+            {
+              customer_name: 'أحمد علي',
+              customer_phone: '01098765432',
+              customer_email: 'ahmed@example.com',
+              governorate: 'الدقهلية',
+              city: 'المنصورة',
+              address_details: 'شارع الجمهورية',
+              subtotal: 700,
+              shipping_fee: 0,
+              total: 700,
+              payment_method: 'cod',
+              items: [{ product: { id: 'p1', name_ar: 'عطر قمر الملكي', price: 350 }, selectedSize: '50ml', quantity: 2, unitPrice: 350 }]
+            }
+          ]
+        }
+      },
+      res,
+      {
+        sql: sqlMock,
+        store: mockStore,
+        skipRateLimit: true,
+        dispatchWhatsApp: async (_sql, payload) => {
+          sentWhatsApps.push(payload);
+          return { success: true };
+        },
+        fetch: async (url, init) => {
+          if (String(url).includes('api.resend.com/emails')) {
+            const body = JSON.parse(String(init.body));
+            sentEmails.push(body);
+            return { ok: true, async json() { return { id: 're_msg_123' }; } };
+          }
+          return { ok: true, async json() { return {}; } };
+        }
+      }
+    );
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(sentWhatsApps.length, 2, 'Two admin WhatsApp numbers should be notified');
+    assert.equal(sentEmails.length, 1, 'Exactly one deduplicated email must be sent to admin Gmail');
+    assert.equal(sentEmails[0].from, '"Qamar Fragrances" <orders@qamar-fragrances.com>');
+    assert.deepEqual(sentEmails[0].to, ['qamaraboalnaga@gmail.com']);
+    assert.match(sentEmails[0].subject, /طلب جديد/);
+    assert.match(sentEmails[0].text, /أحمد علي/);
+    assert.match(sentEmails[0].text, /01098765432/);
+    assert.match(sentEmails[0].html, /dir="rtl"/);
+    assert.equal(loggedEmailRows.length, 1);
+  });
+
+  test('paymentCallbackApi mirrors admin_payment_success and admin_payment_failed (with failure reason) to qamaraboalnaga@gmail.com', async () => {
+    const { createHmac } = await import('node:crypto');
+    const apiKey = 'kashier-email-mirror-key';
+    const baseOrder = {
+      id: 'ord-em1',
+      order_number: 'QMR-2026-EML1',
+      customer_name: 'نورا محمد',
+      customer_phone: '01044556677',
+      governorate: 'القاهرة',
+      address_details: 'مدينة نصر',
+      items: [{ product: { name_ar: 'عنبر ليل', price: 600 }, quantity: 1, unitPrice: 600 }],
+      subtotal: 600,
+      shipping_fee: 0,
+      total: 600,
+      payment_method: 'card',
+      payment_status: 'pending'
+    };
+    const settings = {
+      payment_gateway_provider: 'kashier',
+      payment_gateway_mode: 'live',
+      payment_gateway_merchant_id: 'MID-38745-360',
+      payment_gateway_api_key: apiKey,
+      admin_alert_email: 'qamaraboalnaga@gmail.com',
+      email_from_address: 'orders@qamar-fragrances.com',
+      resend_api_key: 're_live_qamar_domain',
+      whatsapp_auto_triggers: {
+        admin_payment_success: true,
+        admin_payment_failed: true
+      }
+    };
+    const sqlMock = Object.assign(
+      async (strings) => {
+        const q = strings.join('?');
+        if (q.includes('UPDATE orders')) return [baseOrder];
+        if (q.includes('SELECT * FROM orders')) return [baseOrder];
+        return [];
+      },
+      { query: async () => [] }
+    );
+
+    const dispatchedEmails = [];
+    const failData = {
+      merchantOrderId: 'QMR-2026-EML1',
+      status: 'FAILURE',
+      transactionId: 'TXN-EML-FAIL',
+      transactionResponseCode: '05',
+      transactionResponseMessage: { en: 'Do not honor', ar: 'البطاقة مرفوضة من البنك' },
+      amount: '600.00',
+      signatureKeys: ['amount', 'merchantOrderId', 'status']
+    };
+    const failSig = createHmac('sha256', apiKey).update('amount=600.00&merchantOrderId=QMR-2026-EML1&status=FAILURE').digest('hex');
+
+    await paymentCallbackApi.default(
+      {
+        method: 'POST',
+        url: '/api/payment-callback?provider=kashier',
+        headers: { host: 'qamar-fragrances.com', 'x-kashier-signature': failSig },
+        body: { data: failData }
+      },
+      createMockRes(),
+      {
+        sql: sqlMock,
+        store: { async getStoreSettings() { return settings; } },
+        dispatchWhatsApp: async () => ({ success: true }),
+        dispatchEmail: async (payload) => {
+          dispatchedEmails.push(payload);
+          return { success: true, provider: 'resend', from: 'orders@qamar-fragrances.com' };
+        }
+      }
+    );
+
+    assert.equal(dispatchedEmails.length, 1);
+    assert.deepEqual(dispatchedEmails[0].to, ['qamaraboalnaga@gmail.com']);
+    assert.match(dispatchedEmails[0].subject, /فشل دفع/);
+    assert.match(dispatchedEmails[0].text, /البطاقة مرفوضة من البنك/);
+
+    const okData = {
+      merchantOrderId: 'QMR-2026-EML1',
+      status: 'SUCCESS',
+      transactionId: 'TXN-EML-OK',
+      amount: '600.00',
+      signatureKeys: ['amount', 'merchantOrderId', 'status']
+    };
+    const okSig = createHmac('sha256', apiKey).update('amount=600.00&merchantOrderId=QMR-2026-EML1&status=SUCCESS').digest('hex');
+
+    await paymentCallbackApi.default(
+      {
+        method: 'POST',
+        url: '/api/payment-callback?provider=kashier',
+        headers: { host: 'qamar-fragrances.com', 'x-kashier-signature': okSig },
+        body: { data: okData }
+      },
+      createMockRes(),
+      {
+        sql: sqlMock,
+        store: { async getStoreSettings() { return settings; } },
+        dispatchWhatsApp: async () => ({ success: true }),
+        dispatchEmail: async (payload) => {
+          dispatchedEmails.push(payload);
+          return { success: true, provider: 'resend', from: 'orders@qamar-fragrances.com' };
+        }
+      }
+    );
+
+    assert.equal(dispatchedEmails.length, 2);
+    assert.match(dispatchedEmails[1].subject, /تم الدفع أونلاين/);
+    assert.match(dispatchedEmails[1].text, /QMR-2026-EML1/);
+
+    const cardSrc = readFileSync(resolve(ROOT, 'src/pages/admin/AdminEmailSettingsCard.tsx'), 'utf8');
+    assert.match(cardSrc, /qamaraboalnaga@gmail\.com/);
+    assert.match(cardSrc, /orders@qamar-fragrances\.com/);
   });
 });

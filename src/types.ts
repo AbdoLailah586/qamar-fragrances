@@ -243,6 +243,17 @@ export interface StoreSettings {
   auto_send_on_status_change?: boolean;
   auto_alert_admin_on_order?: boolean;
   admin_alert_whatsapp_number?: string;
+  admin_alert_email?: string;
+  email_mirror_admin_whatsapp?: boolean;
+  email_provider?: 'auto' | 'resend' | 'smtp';
+  email_from_name?: string;
+  email_from_address?: string;
+  smtp_host?: string;
+  smtp_port?: number;
+  smtp_secure?: boolean;
+  smtp_user?: string;
+  smtp_pass?: string;
+  resend_api_key?: string;
   meta_pixel_id?: string;
   meta_pixel_enabled?: boolean;
   payment_gateway_provider?: PaymentGatewayProvider;

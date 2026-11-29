@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { logAudit, mapRowToOrder } from './store.js';
 import { buildServerOrderWhatsAppMessage, dispatchWhatsAppViaCrm, resolveCrmConfig, type GatewayTransactionMeta } from './whatsappCrm.js';
+import { dispatchAdminNotificationEmail, resolveEmailConfig } from './mailer.js';
 import { normalizePhone } from '../src/utils/deliveryAddress.js';
 
 export type PaymentGatewayProvider = 'none' | 'kashier' | 'paymob';
@@ -735,7 +736,21 @@ async function hasRecentGatewayNotification(
       )
     LIMIT 1;
   `.catch(() => []);
-  return Array.isArray(dupRows) && dupRows.length > 0;
+  if (Array.isArray(dupRows) && dupRows.length > 0) return true;
+  if (notificationType === 'admin_payment_failed') {
+    const emailDupRows = await sql`
+      SELECT id FROM email_notifications
+      WHERE order_number = ${orderNumber}
+        AND notification_type = ${notificationType}
+        AND (
+          (NULLIF(${gatewayTxnId}, '') IS NOT NULL AND message_body LIKE '%' || ${gatewayTxnId} || '%')
+          OR created_at > NOW() - INTERVAL '90 seconds'
+        )
+      LIMIT 1;
+    `.catch(() => []);
+    if (Array.isArray(emailDupRows) && emailDupRows.length > 0) return true;
+  }
+  return false;
 }
 
 export async function retryGatewayPaymentForOrder(
@@ -820,19 +835,44 @@ async function dispatchAdminGatewayAlerts(params: {
   type: 'admin_payment_success' | 'admin_payment_failed';
   order: any;
   meta: GatewayTransactionMeta;
+  baseUrl?: string;
   dispatchWhatsApp: typeof dispatchWhatsAppViaCrm;
+  dispatchEmail?: (params: any) => Promise<any>;
+  fetchFn?: typeof fetch;
 }) {
   const crm = resolveCrmConfig(params.settings);
-  if (!crm.configured || !crm.shouldAutoSend(params.type) || !crm.adminAlertRecipients.length) return;
+  if (!crm.shouldAutoSend(params.type)) return;
+  const emailCfg = resolveEmailConfig(params.settings);
+  const shouldWa = crm.configured && crm.adminAlertRecipients.length > 0;
+  const shouldEmail =
+    emailCfg.mirrorAdminWhatsApp &&
+    emailCfg.adminRecipients.length > 0 &&
+    (Boolean(params.dispatchEmail) || emailCfg.configured);
+  if (!shouldWa && !shouldEmail) return;
+
   const text = buildServerOrderWhatsAppMessage(params.type, params.order, params.settings, undefined, params.meta);
-  for (const recipient of crm.adminAlertRecipients) {
-    await params.dispatchWhatsApp(params.sql, {
-      recipient,
-      text,
+  if (shouldWa) {
+    for (const recipient of crm.adminAlertRecipients) {
+      await params.dispatchWhatsApp(params.sql, {
+        recipient,
+        text,
+        type: params.type,
+        orderId: params.order?.id,
+        orderNumber: params.order?.order_number,
+        settings: params.settings
+      }).catch(() => {});
+    }
+  }
+  if (shouldEmail) {
+    await dispatchAdminNotificationEmail(params.sql, {
       type: params.type,
-      orderId: params.order?.id,
-      orderNumber: params.order?.order_number,
-      settings: params.settings
+      text,
+      order: params.order,
+      meta: params.meta,
+      settings: params.settings,
+      baseUrl: params.baseUrl,
+      dispatchEmail: params.dispatchEmail,
+      fetchFn: params.fetchFn
     }).catch(() => {});
   }
 }
@@ -847,6 +887,7 @@ export async function processPaymentGatewayCallback(params: {
   settings: any;
   baseUrl?: string;
   dispatchWhatsApp?: typeof dispatchWhatsAppViaCrm;
+  dispatchEmail?: (params: any) => Promise<any>;
   fetchFn?: typeof fetch;
 }): Promise<{
   verified: boolean;
@@ -1081,7 +1122,10 @@ export async function processPaymentGatewayCallback(params: {
         type: 'admin_payment_success',
         order: ord,
         meta: { ...sharedAlertMeta, amount: callbackAmount ?? ord.total },
-        dispatchWhatsApp: dispatch
+        baseUrl: publicBase,
+        dispatchWhatsApp: dispatch,
+        dispatchEmail: params.dispatchEmail,
+        fetchFn: params.fetchFn
       });
     }
   } else if (!pending) {
@@ -1120,7 +1164,13 @@ export async function processPaymentGatewayCallback(params: {
       after: { payment_status: 'failed', gatewayTxnId, provider, responseCode, failureReason, cardInfo, acquirerInfo }
     }).catch(() => {});
 
-    if (crm.configured && crm.shouldAutoSend('admin_payment_failed')) {
+    const emailCfg = resolveEmailConfig(params.settings);
+    const canAlertAdminWa = crm.configured && crm.adminAlertRecipients.length > 0;
+    const canAlertAdminEmail =
+      emailCfg.mirrorAdminWhatsApp &&
+      emailCfg.adminRecipients.length > 0 &&
+      (Boolean(params.dispatchEmail) || emailCfg.configured);
+    if (crm.shouldAutoSend('admin_payment_failed') && (canAlertAdminWa || canAlertAdminEmail)) {
       const alreadyAdminAlerted = await hasRecentGatewayNotification(params.sql, orderNumber, 'admin_payment_failed', gatewayTxnId);
       if (!alreadyAdminAlerted) {
         await dispatchAdminGatewayAlerts({
@@ -1129,7 +1179,10 @@ export async function processPaymentGatewayCallback(params: {
           type: 'admin_payment_failed',
           order: ord,
           meta: failMeta,
-          dispatchWhatsApp: dispatch
+          baseUrl: publicBase,
+          dispatchWhatsApp: dispatch,
+          dispatchEmail: params.dispatchEmail,
+          fetchFn: params.fetchFn
         });
       }
     }

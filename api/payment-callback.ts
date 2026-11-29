@@ -59,6 +59,7 @@ export default async function handler(req: any, res: any, deps?: any) {
     settings,
     baseUrl,
     dispatchWhatsApp: deps?.dispatchWhatsApp,
+    dispatchEmail: deps?.dispatchEmail,
     fetchFn: deps?.fetchFn
   });
 

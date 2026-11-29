@@ -10,6 +10,7 @@ import { whatsappUrl } from '../../utils/whatsappService';
 import { UsersCrmPanel } from './UsersCrmPanel';
 import { MarketingAdToolsCard } from './MarketingAdToolsCard';
 import { PaymentGatewaySettingsCard } from './PaymentGatewaySettingsCard';
+import { AdminEmailSettingsCard } from './AdminEmailSettingsCard';
 import { PolicyPagesEditorCard } from './PolicyPagesEditorCard';
 import type { PolicyPagesConfig, WhatsAppAutoTriggers, WhatsAppNotificationLog, WhatsAppTemplates } from '../../types';
 
@@ -621,18 +622,7 @@ export const SystemAdminPanel: React.FC<{ section: 'users' | 'security' | 'setti
   }
 
   if (section === 'emails') {
-    return (
-      <div className="space-y-5">
-        <h1 className="text-xl font-extrabold text-[#252a31] flex items-center gap-2">
-          <Mail className="w-5 h-5 text-[#fe9931]" />
-          <span>إعدادات وقوالب البريد الإلكتروني</span>
-        </h1>
-        <div className="bg-white border rounded-2xl p-6 text-sm text-gray-600 space-y-3">
-          <p>إرسال أكواد التحقق OTP مفعّل عبر إعدادات `SMTP_USER` / `SMTP_PASS` على الخادم.</p>
-          <p>البريد الرسمي الظاهر بالمتجر: <strong>{settings.email}</strong></p>
-        </div>
-      </div>
-    );
+    return <AdminEmailSettingsCard storeEmail={settings?.email} />;
   }
 
   // settings
