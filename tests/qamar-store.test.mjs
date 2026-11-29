@@ -2122,4 +2122,34 @@ describe('Online Payment Gateway Infrastructure (Kashier / Paymob) & Liquid Glas
     assert.match(trackingSrc, /retryOrderPayment/);
     assert.match(profileSrc, /retryOrderPayment/);
   });
+
+  test('Kashier maps payment methods 1-to-1 (instapay -> instapay, vodafone_cash -> wallet, card -> card)', async () => {
+    const sqlNoop = Object.assign(async () => [], { query: async () => [] });
+    const captured = {};
+    for (const [pm, expected] of [
+      ['instapay', 'instapay'],
+      ['vodafone_cash', 'wallet'],
+      ['card', 'card']
+    ]) {
+      await paymentGateway.createGatewayCheckoutSession(sqlNoop, {
+        order: { id: `o-${pm}`, order_number: `QMR-PM-${pm}`, total: 250, payment_method: pm, customer_phone: '01012345678' },
+        baseUrl: 'https://qamar-fragrances.vercel.app',
+        settings: {
+          payment_gateway_provider: 'kashier',
+          payment_gateway_mode: 'test',
+          payment_gateway_merchant_id: 'MID-38745-360',
+          payment_gateway_api_key: 'test-key',
+          payment_gateway_secret_key: 'test-sec',
+          payment_gateway_enable_card: true,
+          payment_gateway_enable_wallet: true,
+          payment_gateway_enable_instapay: true
+        },
+        fetchFn: async (_u, init) => {
+          captured[pm] = JSON.parse(String(init.body)).allowedMethods;
+          return { ok: true, async json() { return { _id: `s-${pm}`, sessionUrl: `https://payments.kashier.io/session/s-${pm}` }; } };
+        }
+      });
+      assert.equal(captured[pm], expected);
+    }
+  });
 });

@@ -364,7 +364,17 @@ function extractKashierFailureInfo(
   }
 
   const brand = cleanText(sof.cardBrand || source?.cardBrand || tx.method || source?.method);
-  const masked = cleanText(sof.maskedCard || sof.extendedMaskedCard || source?.maskedCard);
+  const masked = cleanText(
+    sof.maskedCard ||
+      sof.extendedMaskedCard ||
+      source?.maskedCard ||
+      sof.payerAddress ||
+      sof.ipa ||
+      sof.walletNumber ||
+      sof.mobileNumber ||
+      source?.payerAddress ||
+      source?.walletNumber
+  );
   const cardInfo = [brand, masked ? `(${masked})` : ''].filter(Boolean).join(' ') || undefined;
   const cardHolder = cleanText(sof.cardHolderName || source?.cardHolderName) || undefined;
   const expMonth = cleanText(sof.expiryMonth);
@@ -557,12 +567,13 @@ export async function createGatewayCheckoutSession(
   await ensurePaymentTransactionsTable(sql).catch(() => {});
 
   if (cfg.provider === 'kashier') {
-    const allowedMethods =
-      normalizedMethod === 'wallet'
-        ? 'wallet'
-        : normalizedMethod === 'instapay'
-          ? 'bank_installments,wallet,card'
-          : 'card,wallet';
+    const kashierMethodMap: Record<'card' | 'wallet' | 'instapay' | 'cod', string> = {
+      card: 'card',
+      wallet: 'wallet',
+      instapay: 'instapay',
+      cod: 'card'
+    };
+    const allowedMethods = kashierMethodMap[normalizedMethod] || 'card';
     const merchantRedirect = `${callbackBase}?provider=kashier`;
     const failureRedirect = `${callbackBase}?provider=kashier&payment_hint=failed`;
     const serverWebhook = `${callbackBase}?provider=kashier`;
