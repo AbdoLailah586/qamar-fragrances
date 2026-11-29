@@ -1,7 +1,10 @@
 import { neon } from '@neondatabase/serverless';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, createHash } from 'node:crypto';
 import { cancelOrder as cancelStoredOrder } from './orderWrites.js';
 import { decodeDeliveryNotes } from '../src/utils/deliveryAddress.js';
+import { encryptSecret, safePublicErrorMessage, sanitizeText } from '../lib/security.js';
+import { ensureSystemErrorsTable, recordSystemError } from '../lib/monitoring.js';
+import { ensureBackgroundJobsTable, enqueueBackgroundJob, processDueBackgroundJobs } from './jobs.js';
 import {
   buildServerOrderWhatsAppMessage,
   dispatchWhatsAppViaCrm,
@@ -161,7 +164,7 @@ function summarizeInsightMetrics(recentViews: any[], orderRows: any[]) {
     handle: v.handle,
     category: v.category,
     price: Number(v.price || 0),
-    image: Array.isArray(v.images) && v.images[0] ? v.images[0] : '/qamar-images/placeholder.svg',
+    image: Array.isArray(v.images) && v.images[0] ? v.images[0] : '/qamar-images/626c06f2fe557fd9.webp',
     viewed_at: v.viewed_at,
     view_count: Number(v.view_count || 1)
   }));
@@ -190,7 +193,7 @@ function mapRowToProduct(row: any): Product {
   const variants = Array.isArray(row.variants) ? row.variants : [];
   const sizeOptions = Array.isArray(row.size_options) ? row.size_options : variants.map((v: any) => v.label).filter(Boolean);
   const categories = Array.isArray(row.categories) && row.categories.length ? row.categories : [row.category].filter(Boolean);
-  const images = Array.isArray(row.images) && row.images.length ? row.images : ['/qamar-images/placeholder.svg'];
+  const images = Array.isArray(row.images) && row.images.length ? row.images : ['/qamar-images/626c06f2fe557fd9.webp'];
 
   return {
     id: row.id,
@@ -251,6 +254,11 @@ export function mapRowToOrder(r: any): Order {
     subtotal: Number(r.subtotal || 0),
     shipping_fee: Number(r.shipping_fee || 0),
     discount: 0,
+    vat_rate: Number(r.vat_rate || 0),
+    vat_amount: Number(r.vat_amount || 0),
+    invoice_number: r.invoice_number || undefined,
+    invoice_issued_at: r.invoice_issued_at ? new Date(r.invoice_issued_at).toISOString() : undefined,
+    idempotency_key: r.idempotency_key || undefined,
     total: Number(r.total || 0),
     payment_method: (r.payment_method || 'cod') as PaymentMethod,
     payment_status: (r.payment_status || 'unpaid') as PaymentStatus,
@@ -752,6 +760,66 @@ export const neonDb = {
     } catch { return []; }
   },
 
+  async getOrdersPaginated(params?: {
+    page?: number;
+    limit?: number;
+    search?: string;
+    status?: string;
+    paymentStatus?: string;
+    governorate?: string;
+  }) {
+    try {
+      const page = Math.max(1, Math.min(10000, Math.round(Number(params?.page) || 1)));
+      const limit = Math.max(1, Math.min(100, Math.round(Number(params?.limit) || 50)));
+      const offset = (page - 1) * limit;
+      const search = sanitizeText(String(params?.search || ''), 120);
+      const status = sanitizeText(String(params?.status || ''), 40);
+      const paymentStatus = sanitizeText(String(params?.paymentStatus || ''), 40);
+      const governorate = sanitizeText(String(params?.governorate || ''), 100);
+
+      const conditions: string[] = [];
+      const args: any[] = [];
+      if (search) {
+        args.push(`%${search}%`);
+        const idx = args.length;
+        conditions.push(
+          `(order_number ILIKE $${idx} OR customer_name ILIKE $${idx} OR customer_phone ILIKE $${idx} OR COALESCE(customer_email, '') ILIKE $${idx})`
+        );
+      }
+      if (status && status !== 'all') {
+        args.push(status);
+        conditions.push(`status = $${args.length}`);
+      }
+      if (paymentStatus && paymentStatus !== 'all') {
+        args.push(paymentStatus);
+        conditions.push(`payment_status = $${args.length}`);
+      }
+      if (governorate && governorate !== 'all') {
+        args.push(governorate);
+        conditions.push(`governorate = $${args.length}`);
+      }
+
+      const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+      const countRows = await sql.query(`SELECT COUNT(*)::int AS total FROM orders ${whereSql};`, args);
+      const total = Number(countRows?.[0]?.total || 0);
+
+      const queryArgs = [...args, limit, offset];
+      const rows = await sql.query(
+        `SELECT * FROM orders ${whereSql} ORDER BY created_at DESC LIMIT $${queryArgs.length - 1} OFFSET $${queryArgs.length};`,
+        queryArgs
+      );
+      return {
+        items: (rows as any[]).map(mapRowToOrder),
+        total,
+        page,
+        limit,
+        totalPages: Math.max(1, Math.ceil(total / limit))
+      };
+    } catch {
+      return { items: [], total: 0, page: 1, limit: 50, totalPages: 1 };
+    }
+  },
+
   async getPersonalizedRecommendations(sessionId: string) {
     try {
       const activities = await sql`SELECT action_type, target_id, metadata FROM customer_activity WHERE session_id = ${sessionId} ORDER BY created_at DESC LIMIT 20;`;
@@ -768,67 +836,117 @@ export const neonDb = {
 
   async getAllUsers() {
     try {
+      const res = await this.getUsersPaginated({ page: 1, limit: 250 });
+      return res.items;
+    } catch {
+      try {
+        return await sql`SELECT id, name, email, phone, avatar, role, provider, email_verified, addresses, created_at, updated_at, admin_permissions FROM users ORDER BY created_at DESC LIMIT 250;`;
+      } catch {
+        return [];
+      }
+    }
+  },
+
+  async getUsersPaginated(params?: { page?: number; limit?: number; search?: string; role?: string }) {
+    try {
       await ensureUserCrmColumns();
-      return await sql`
+      const page = Math.max(1, Math.min(10000, Math.round(Number(params?.page) || 1)));
+      const limit = Math.max(1, Math.min(250, Math.round(Number(params?.limit) || 50)));
+      const offset = (page - 1) * limit;
+      const search = sanitizeText(String(params?.search || ''), 120);
+      const role = sanitizeText(String(params?.role || ''), 40);
+
+      const conditions: string[] = [];
+      const args: any[] = [];
+      if (search) {
+        args.push(`%${search}%`);
+        const idx = args.length;
+        conditions.push(
+          `(u.name ILIKE $${idx} OR u.email ILIKE $${idx} OR COALESCE(u.phone, '') ILIKE $${idx})`
+        );
+      }
+      if (role && role !== 'all') {
+        args.push(role);
+        conditions.push(`u.role = $${args.length}`);
+      }
+      const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+      const countRows = await sql.query(`SELECT COUNT(*)::int AS total FROM users u ${whereSql};`, args);
+      const total = Number(countRows?.[0]?.total || 0);
+
+      const queryArgs = [...args, limit, offset];
+      const rows = await sql.query(
+        `
         SELECT
           u.id, u.name, u.email, u.phone, u.avatar, u.role, u.provider,
           u.email_verified, u.addresses, u.created_at, u.updated_at, u.last_seen_at, u.admin_permissions,
-          COALESCE((
-            SELECT COUNT(*)::int FROM orders o
-            WHERE (o.customer_email IS NOT NULL AND lower(o.customer_email) = lower(u.email))
-               OR o.customer_id = u.id
-               OR (NULLIF(u.phone, '') IS NOT NULL AND o.customer_phone = u.phone)
-          ), 0) AS orders_count,
-          COALESCE((
-            SELECT COUNT(*)::int FROM orders o
-            WHERE o.status <> 'cancelled'
-              AND ((o.customer_email IS NOT NULL AND lower(o.customer_email) = lower(u.email))
-                OR o.customer_id = u.id
-                OR (NULLIF(u.phone, '') IS NOT NULL AND o.customer_phone = u.phone))
-          ), 0) AS completed_orders_count,
-          COALESCE((
-            SELECT SUM(o.total)::numeric FROM orders o
-            WHERE o.status <> 'cancelled'
-              AND ((o.customer_email IS NOT NULL AND lower(o.customer_email) = lower(u.email))
-                OR o.customer_id = u.id
-                OR (NULLIF(u.phone, '') IS NOT NULL AND o.customer_phone = u.phone))
-          ), 0) AS total_spent,
-          COALESCE((
-            SELECT SUM(CASE WHEN jsonb_typeof(ac.items) = 'array' THEN jsonb_array_length(ac.items) ELSE 0 END)::int
-            FROM active_carts ac
-            WHERE ac.customer_id = u.id
-               OR (ac.customer_email IS NOT NULL AND lower(ac.customer_email) = lower(u.email))
-               OR (NULLIF(u.phone, '') IS NOT NULL AND ac.customer_phone = u.phone)
-          ), 0) AS cart_items_count,
-          COALESCE((
-            SELECT SUM(ac.subtotal)::numeric FROM active_carts ac
-            WHERE ac.customer_id = u.id
-               OR (ac.customer_email IS NOT NULL AND lower(ac.customer_email) = lower(u.email))
-               OR (NULLIF(u.phone, '') IS NOT NULL AND ac.customer_phone = u.phone)
-          ), 0) AS cart_subtotal,
-          COALESCE((
-            SELECT COUNT(DISTINCT ca.target_id)::int FROM customer_activity ca
-            WHERE ca.customer_id = u.id AND ca.action_type = 'view_product'
-          ), 0) AS views_count,
-          GREATEST(
-            u.last_seen_at,
-            u.updated_at,
-            (SELECT MAX(ca.created_at) FROM customer_activity ca WHERE ca.customer_id = u.id),
-            (SELECT MAX(s.created_at) FROM app_sessions s WHERE s.user_id = u.id),
-            (SELECT MAX(o.created_at) FROM orders o WHERE (o.customer_email IS NOT NULL AND lower(o.customer_email) = lower(u.email)) OR o.customer_id = u.id)
-          ) AS last_activity_at,
-          (SELECT vs.source_channel FROM visitor_sessions vs WHERE vs.customer_id = u.id ORDER BY vs.last_seen_at DESC LIMIT 1) AS source_channel,
-          (SELECT vs.source_label FROM visitor_sessions vs WHERE vs.customer_id = u.id ORDER BY vs.last_seen_at DESC LIMIT 1) AS source_label,
-          (SELECT vs.utm_campaign FROM visitor_sessions vs WHERE vs.customer_id = u.id ORDER BY vs.last_seen_at DESC LIMIT 1) AS utm_campaign,
-          (SELECT vs.device_type FROM visitor_sessions vs WHERE vs.customer_id = u.id ORDER BY vs.last_seen_at DESC LIMIT 1) AS device_type
+          COALESCE(u.marketing_opt_in, false) AS marketing_opt_in,
+          COALESCE(u.ai_training_opt_out, true) AS ai_training_opt_out,
+          COALESCE(u.age_confirmed, true) AS age_confirmed,
+          COALESCE(ord.orders_count, 0)::int AS orders_count,
+          COALESCE(ord.completed_orders_count, 0)::int AS completed_orders_count,
+          COALESCE(ord.total_spent, 0)::numeric AS total_spent,
+          COALESCE(cart.cart_items_count, 0)::int AS cart_items_count,
+          COALESCE(cart.cart_subtotal, 0)::numeric AS cart_subtotal,
+          COALESCE(act.views_count, 0)::int AS views_count,
+          GREATEST(u.last_seen_at, u.updated_at, act.last_activity_at, ord.last_order_at) AS last_activity_at,
+          vs.source_channel,
+          vs.source_label,
+          vs.utm_campaign,
+          vs.device_type
         FROM users u
-        ORDER BY u.created_at DESC;
-      `;
+        LEFT JOIN LATERAL (
+          SELECT
+            COUNT(*)::int AS orders_count,
+            COUNT(*) FILTER (WHERE o.status <> 'cancelled')::int AS completed_orders_count,
+            COALESCE(SUM(o.total) FILTER (WHERE o.status <> 'cancelled'), 0)::numeric AS total_spent,
+            MAX(o.created_at) AS last_order_at
+          FROM orders o
+          WHERE o.customer_id = u.id
+             OR (o.customer_email IS NOT NULL AND lower(o.customer_email) = lower(u.email))
+             OR (NULLIF(u.phone, '') IS NOT NULL AND o.customer_phone = u.phone)
+        ) ord ON true
+        LEFT JOIN LATERAL (
+          SELECT
+            SUM(CASE WHEN jsonb_typeof(ac.items) = 'array' THEN jsonb_array_length(ac.items) ELSE 0 END)::int AS cart_items_count,
+            SUM(ac.subtotal)::numeric AS cart_subtotal
+          FROM active_carts ac
+          WHERE ac.customer_id = u.id
+             OR (ac.customer_email IS NOT NULL AND lower(ac.customer_email) = lower(u.email))
+             OR (NULLIF(u.phone, '') IS NOT NULL AND ac.customer_phone = u.phone)
+        ) cart ON true
+        LEFT JOIN LATERAL (
+          SELECT
+            COUNT(DISTINCT ca.target_id) FILTER (WHERE ca.action_type = 'view_product')::int AS views_count,
+            MAX(ca.created_at) AS last_activity_at
+          FROM customer_activity ca
+          WHERE ca.customer_id = u.id
+        ) act ON true
+        LEFT JOIN LATERAL (
+          SELECT source_channel, source_label, utm_campaign, device_type
+          FROM visitor_sessions vs
+          WHERE vs.customer_id = u.id
+          ORDER BY vs.last_seen_at DESC
+          LIMIT 1
+        ) vs ON true
+        ${whereSql}
+        ORDER BY u.created_at DESC
+        LIMIT $${queryArgs.length - 1} OFFSET $${queryArgs.length};
+        `,
+        queryArgs
+      );
+      return {
+        items: rows || [],
+        total,
+        page,
+        limit,
+        totalPages: Math.max(1, Math.ceil(total / limit))
+      };
     } catch {
       try {
-        return await sql`SELECT id, name, email, phone, avatar, role, provider, email_verified, addresses, created_at, updated_at, admin_permissions FROM users ORDER BY created_at DESC;`;
+        const rows = await sql`SELECT id, name, email, phone, avatar, role, provider, email_verified, addresses, created_at, updated_at, admin_permissions FROM users ORDER BY created_at DESC LIMIT 50;`;
+        return { items: rows || [], total: (rows || []).length, page: 1, limit: 50, totalPages: 1 };
       } catch {
-        return [];
+        return { items: [], total: 0, page: 1, limit: 50, totalPages: 1 };
       }
     }
   },
@@ -1110,7 +1228,7 @@ export const neonDb = {
       `;
       return rows[0] ? { success: true, user: rows[0] } : { success: false, error: 'لم يتم العثور على المستخدم.' };
     } catch (err: any) {
-      return { success: false, error: err.message };
+      return { success: false, error: safePublicErrorMessage(err) };
     }
   },
 
@@ -1149,7 +1267,7 @@ export const neonDb = {
         const crm = resolveCrmConfig(settings);
         if (crm.configured && crm.shouldAutoSend('shipped') && (orderObj.customer_whatsapp || orderObj.customer_phone)) {
           const text = buildServerOrderWhatsAppMessage('shipped', orderObj, settings);
-          await dispatchWhatsAppViaCrm(sql, {
+          await enqueueBackgroundJob(sql, 'whatsapp', {
             recipient: orderObj.customer_whatsapp || orderObj.customer_phone,
             text,
             type: 'shipped',
@@ -1160,7 +1278,7 @@ export const neonDb = {
         }
       }
       return { success: true };
-    } catch (err: any) { return { success: false, error: err.message }; }
+    } catch (err: any) { return { success: false, error: safePublicErrorMessage(err) }; }
   },
 
   async updateOrderStatus(orderId: string, status: string, options?: { courierName?: string; override?: boolean; overrideReason?: string; actor?: { id: string; name: string } }) {
@@ -1186,7 +1304,7 @@ export const neonDb = {
           const crm = resolveCrmConfig(settings);
           if (crm.configured && crm.shouldAutoSend(waType as any) && (orderObj.customer_whatsapp || orderObj.customer_phone)) {
             const text = buildServerOrderWhatsAppMessage(waType, orderObj, settings);
-            await dispatchWhatsAppViaCrm(sql, {
+            await enqueueBackgroundJob(sql, 'whatsapp', {
               recipient: orderObj.customer_whatsapp || orderObj.customer_phone,
               text,
               type: waType,
@@ -1198,7 +1316,7 @@ export const neonDb = {
         }
       }
       return { success: true };
-    } catch (err: any) { return { success: false, error: err.message }; }
+    } catch (err: any) { return { success: false, error: safePublicErrorMessage(err) }; }
   },
 
   async getDeliveryBoard() {
@@ -1219,7 +1337,7 @@ export const neonDb = {
       await cancelStoredOrder(sql, orderId, `رفض استلام: ${reason}`, 'admin');
       await logAudit({ actorId: actor?.id, actorName: actor?.name, action: 'DELIVERY_REFUSED', entity: 'order', entityId: orderId, reason });
       return { success: true };
-    } catch (err: any) { return { success: false, error: err.message }; }
+    } catch (err: any) { return { success: false, error: safePublicErrorMessage(err) }; }
   },
 
   async getRefusalHistory(phone: string) {
@@ -1260,7 +1378,7 @@ export const neonDb = {
         await sql`UPDATE support_tickets SET status = CASE WHEN status = 'escalated' THEN status ELSE 'pending' END, updated_at = NOW() WHERE id = ${ticket.id};`;
       }
       return { success: true, ticket };
-    } catch (err: any) { return { success: false, error: err.message }; }
+    } catch (err: any) { return { success: false, error: safePublicErrorMessage(err) }; }
   },
 
   async listSupportTickets(status?: string) {
@@ -1290,7 +1408,7 @@ export const neonDb = {
         await sql`UPDATE support_tickets SET status = 'pending', updated_at = NOW() WHERE id = ${ticketId};`;
       }
       return { success: true };
-    } catch (err: any) { return { success: false, error: err.message }; }
+    } catch (err: any) { return { success: false, error: safePublicErrorMessage(err) }; }
   },
 
   async escalateSupportTicket(ticketId: string, reason: string, actor?: { id: string; name: string }) {
@@ -1299,7 +1417,7 @@ export const neonDb = {
       await sql`UPDATE support_tickets SET status = 'escalated', escalation_reason = ${reason}, updated_at = NOW() WHERE id = ${ticketId};`;
       await logAudit({ actorId: actor?.id, actorName: actor?.name, action: 'TICKET_ESCALATED', entity: 'support_ticket', entityId: ticketId, reason });
       return { success: true };
-    } catch (err: any) { return { success: false, error: err.message }; }
+    } catch (err: any) { return { success: false, error: safePublicErrorMessage(err) }; }
   },
 
   async closeSupportTicket(ticketId: string, actor?: { id: string; name: string }) {
@@ -1307,7 +1425,7 @@ export const neonDb = {
       await sql`UPDATE support_tickets SET status = 'closed', closed_at = NOW(), updated_at = NOW() WHERE id = ${ticketId};`;
       await logAudit({ actorId: actor?.id, actorName: actor?.name, action: 'TICKET_CLOSED', entity: 'support_ticket', entityId: ticketId });
       return { success: true };
-    } catch (err: any) { return { success: false, error: err.message }; }
+    } catch (err: any) { return { success: false, error: safePublicErrorMessage(err) }; }
   },
 
   async rateSupportTicket(ticketId: string, rating: number, comment?: string) {
@@ -1315,7 +1433,7 @@ export const neonDb = {
     try {
       const rows = await sql`UPDATE support_tickets SET csat_rating = ${rating}, csat_comment = ${comment || null} WHERE id = ${ticketId} AND status = 'closed' AND csat_rating IS NULL RETURNING id;`;
       return rows.length ? { success: true } : { success: false, error: 'لا يمكن تقييم هذه المحادثة الآن.' };
-    } catch (err: any) { return { success: false, error: err.message }; }
+    } catch (err: any) { return { success: false, error: safePublicErrorMessage(err) }; }
   },
 
   async logWishlistEvent(customerId: string, productId: string) {
@@ -1349,23 +1467,23 @@ export const neonDb = {
         ON CONFLICT (id) DO UPDATE SET settings = EXCLUDED.settings, updated_at = NOW();
       `;
       return { success: true };
-    } catch (error: any) { return { success: false, error: error.message }; }
+    } catch (error: any) { return { success: false, error: safePublicErrorMessage(error) }; }
   },
 
   async submitProductReview(review: any) {
     try {
-      const author = String(review.author_name || '').trim();
-      const comment = String(review.comment || '').trim();
+      const author = sanitizeText(String(review.author_name || ''), 100);
+      const comment = sanitizeText(String(review.comment || ''), 600);
       if (!review.product_id || !author || !comment) return { success: false, error: 'الاسم والتعليق والمنتج مطلوبين.' };
       const rating = Math.max(1, Math.min(5, Math.round(Number(review.rating) || 5)));
       const id = `rev-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       const rows = await sql`
         INSERT INTO product_reviews (id, product_id, product_name_ar, author_name, author_phone, user_id, session_id, rating, comment, images, status)
-        VALUES (${id}, ${review.product_id}, ${review.product_name_ar || null}, ${author.slice(0, 100)}, ${review.author_phone || null}, ${review.user_id || null}, ${review.session_id || null}, ${rating}, ${comment.slice(0, 600)}, '[]'::jsonb, 'pending')
+        VALUES (${id}, ${review.product_id}, ${review.product_name_ar || null}, ${author}, ${review.author_phone || null}, ${review.user_id || null}, ${review.session_id || null}, ${rating}, ${comment}, '[]'::jsonb, 'pending')
         RETURNING *;
       `;
       return { success: true, review: rows[0] };
-    } catch (error: any) { return { success: false, error: error.message }; }
+    } catch (error: any) { return { success: false, error: safePublicErrorMessage(error) }; }
   },
 
   async getProductReviews(productId: string, sessionId?: string, userId?: string) {
@@ -1405,7 +1523,7 @@ export const neonDb = {
       await sql`UPDATE product_reviews SET status = ${status}, updated_at = NOW() WHERE id = ${reviewId};`;
       if (actor) await logAudit({ actorId: actor.id, actorName: actor.name, action: `REVIEW_${status.toUpperCase()}`, entity: 'product_review', entityId: reviewId });
       return { success: true };
-    } catch (error: any) { return { success: false, error: error.message }; }
+    } catch (error: any) { return { success: false, error: safePublicErrorMessage(error) }; }
   },
 
   async deleteProductReview(reviewId: string, actor?: { id: string; name: string }) {
@@ -1413,7 +1531,7 @@ export const neonDb = {
       await sql`DELETE FROM product_reviews WHERE id = ${reviewId};`;
       if (actor) await logAudit({ actorId: actor.id, actorName: actor.name, action: 'REVIEW_DELETED', entity: 'product_review', entityId: reviewId });
       return { success: true };
-    } catch (error: any) { return { success: false, error: error.message }; }
+    } catch (error: any) { return { success: false, error: safePublicErrorMessage(error) }; }
   },
 
   // Perfume-specific ERP methods
@@ -1443,11 +1561,11 @@ export const neonDb = {
         RETURNING *;
       `;
       return { success: true, entry: rows[0] };
-    } catch (error: any) { return { success: false, error: error.message }; }
+    } catch (error: any) { return { success: false, error: safePublicErrorMessage(error) }; }
   },
 
   async deleteOilReserve(id: string) {
-    try { await sql`DELETE FROM oil_reserves WHERE id = ${id};`; return { success: true }; } catch (e: any) { return { success: false, error: e.message }; }
+    try { await sql`DELETE FROM oil_reserves WHERE id = ${id};`; return { success: true }; } catch (e: any) { return { success: false, error: safePublicErrorMessage(e) }; }
   },
 
   async getBottleSupplies() {
@@ -1458,7 +1576,7 @@ export const neonDb = {
     try {
       await sql`UPDATE bottle_supplies SET stock_qty = ${Math.max(0, Math.round(stockQty))}, cost_per_unit = COALESCE(${costPerUnit ?? null}, cost_per_unit), updated_at = NOW() WHERE id = ${id};`;
       return { success: true };
-    } catch (e: any) { return { success: false, error: e.message }; }
+    } catch (e: any) { return { success: false, error: safePublicErrorMessage(e) }; }
   },
 
   async getFragranceNotes() {
@@ -1487,7 +1605,7 @@ export const neonDb = {
         RETURNING *;
       `;
       return { success: true, entry: rows[0] };
-    } catch (error: any) { return { success: false, error: error.message }; }
+    } catch (error: any) { return { success: false, error: safePublicErrorMessage(error) }; }
   },
 
   // WhatsApp CRM Automation & Notification Logs
@@ -1552,7 +1670,7 @@ export const neonDb = {
     if (typeof config.whatsapp_automation_url === 'string') merged.whatsapp_automation_url = config.whatsapp_automation_url.trim();
     if (typeof config.whatsapp_automation_email === 'string') merged.whatsapp_automation_email = config.whatsapp_automation_email.trim();
     if (typeof config.whatsapp_automation_pass === 'string' && config.whatsapp_automation_pass.trim()) {
-      merged.whatsapp_automation_pass = config.whatsapp_automation_pass.trim();
+      merged.whatsapp_automation_pass = encryptSecret(config.whatsapp_automation_pass.trim());
     }
     if (config.whatsapp_templates && typeof config.whatsapp_templates === 'object') {
       merged.whatsapp_templates = { ...(current.whatsapp_templates || {}), ...config.whatsapp_templates };
@@ -1653,12 +1771,12 @@ export const neonDb = {
     if (config.clear_smtp_pass === true) {
       delete merged.smtp_pass;
     } else if (typeof config.smtp_pass === 'string' && config.smtp_pass.trim()) {
-      merged.smtp_pass = config.smtp_pass.replace(/\s+/g, '');
+      merged.smtp_pass = encryptSecret(config.smtp_pass.replace(/\s+/g, ''));
     }
     if (config.clear_resend_api_key === true) {
       delete merged.resend_api_key;
     } else if (typeof config.resend_api_key === 'string' && config.resend_api_key.trim()) {
-      merged.resend_api_key = config.resend_api_key.trim();
+      merged.resend_api_key = encryptSecret(config.resend_api_key.trim());
     }
     const saved = await this.updateStoreSettings(merged);
     return {
@@ -1748,13 +1866,13 @@ export const neonDb = {
     };
 
     if (typeof config.payment_gateway_api_key === 'string' && config.payment_gateway_api_key.trim()) {
-      merged.payment_gateway_api_key = config.payment_gateway_api_key.trim();
+      merged.payment_gateway_api_key = encryptSecret(config.payment_gateway_api_key.trim());
     }
     if (typeof config.payment_gateway_secret_key === 'string' && config.payment_gateway_secret_key.trim()) {
-      merged.payment_gateway_secret_key = config.payment_gateway_secret_key.trim();
+      merged.payment_gateway_secret_key = encryptSecret(config.payment_gateway_secret_key.trim());
     }
     if (typeof config.payment_gateway_hmac_secret === 'string' && config.payment_gateway_hmac_secret.trim()) {
-      merged.payment_gateway_hmac_secret = config.payment_gateway_hmac_secret.trim();
+      merged.payment_gateway_hmac_secret = encryptSecret(config.payment_gateway_hmac_secret.trim());
     }
 
     const saved = await this.updateStoreSettings(merged);
@@ -1783,5 +1901,348 @@ export const neonDb = {
       success: true,
       message: `بوابة ${cfg.provider === 'kashier' ? 'Kashier' : 'Paymob'} (${cfg.mode === 'live' ? 'تشغيل فعلي' : 'وضع اختبار'}) مهيأة وجاهزة لاستقبال المدفوعات!`
     };
+  },
+
+  // System Errors, Background Jobs, Breach Reports, Privacy & RUM
+  async getSystemErrors(params?: { limit?: number; unresolvedOnly?: boolean; severity?: string }) {
+    try {
+      await ensureSystemErrorsTable(sql);
+      const limit = Math.max(1, Math.min(200, Number(params?.limit) || 60));
+      const unresolvedOnly = Boolean(params?.unresolvedOnly);
+      const severity = sanitizeText(String(params?.severity || ''), 24);
+      const conditions: string[] = [];
+      const args: any[] = [];
+      if (unresolvedOnly) conditions.push('resolved = false');
+      if (severity && severity !== 'all') {
+        args.push(severity);
+        conditions.push(`severity = $${args.length}`);
+      }
+      const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+      args.push(limit);
+      const rows = await sql.query(
+        `SELECT * FROM system_errors ${whereSql} ORDER BY created_at DESC LIMIT $${args.length};`,
+        args
+      );
+      const stats = await sql`
+        SELECT
+          COUNT(*) FILTER (WHERE resolved = false)::int AS open_total,
+          COUNT(*) FILTER (WHERE resolved = false AND severity IN ('critical', 'security'))::int AS open_critical
+        FROM system_errors;
+      `.catch(() => [{ open_total: 0, open_critical: 0 }]);
+      return { items: rows || [], stats: stats[0] || { open_total: 0, open_critical: 0 } };
+    } catch {
+      return { items: [], stats: { open_total: 0, open_critical: 0 } };
+    }
+  },
+
+  async resolveSystemError(errorId: string, actor?: { id: string; name: string }) {
+    try {
+      await ensureSystemErrorsTable(sql);
+      await sql`
+        UPDATE system_errors
+        SET resolved = true, resolved_by = ${actor?.name || actor?.id || 'admin'}, resolved_at = NOW()
+        WHERE id = ${errorId};
+      `;
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: safePublicErrorMessage(err) };
+    }
+  },
+
+  async getBackgroundJobsSummary(limit = 40) {
+    try {
+      await ensureBackgroundJobsTable(sql);
+      const safeLimit = Math.max(1, Math.min(150, Number(limit) || 40));
+      const items = await sql`SELECT * FROM background_jobs ORDER BY created_at DESC LIMIT ${safeLimit};`;
+      const counts = await sql`
+        SELECT
+          COUNT(*) FILTER (WHERE status = 'pending')::int AS pending,
+          COUNT(*) FILTER (WHERE status = 'processing')::int AS processing,
+          COUNT(*) FILTER (WHERE status = 'completed')::int AS completed,
+          COUNT(*) FILTER (WHERE status = 'failed')::int AS failed
+        FROM background_jobs;
+      `.catch(() => [{ pending: 0, processing: 0, completed: 0, failed: 0 }]);
+      return { items: items || [], counts: counts[0] || { pending: 0, processing: 0, completed: 0, failed: 0 } };
+    } catch {
+      return { items: [], counts: { pending: 0, processing: 0, completed: 0, failed: 0 } };
+    }
+  },
+
+  async retryBackgroundJobs() {
+    try {
+      await sql`UPDATE background_jobs SET status = 'pending', run_after = NOW(), attempts = 0 WHERE status = 'failed';`.catch(() => {});
+      const result = await processDueBackgroundJobs(sql, 25);
+      return { success: true, ...result };
+    } catch (err: any) {
+      return { success: false, error: safePublicErrorMessage(err) };
+    }
+  },
+
+  async submitBreachReport(data: {
+    reporterName?: string;
+    reporterEmail?: string;
+    reporterPhone?: string;
+    userId?: string;
+    summary: string;
+    severity?: string;
+  }) {
+    try {
+      const cleanSummary = sanitizeText(String(data?.summary || ''), 2000);
+      if (cleanSummary.length < 10) {
+        return { success: false, error: 'يرجى كتابة وصف واضح للمشكلة أو الحادث الأمني (10 أحرف على الأقل).' };
+      }
+      const cleanName = sanitizeText(String(data?.reporterName || ''), 160);
+      const cleanEmail = sanitizeText(String(data?.reporterEmail || ''), 200).toLowerCase();
+      const cleanPhone = sanitizeText(String(data?.reporterPhone || ''), 40);
+      const severity = ['low', 'medium', 'high', 'critical'].includes(String(data?.severity || '').toLowerCase())
+        ? String(data.severity).toLowerCase()
+        : 'high';
+      const id = `br-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`;
+      const rows = await sql`
+        INSERT INTO breach_reports (id, reporter_name, reporter_email, reporter_phone, user_id, summary, severity, status, deadline_at)
+        VALUES (${id}, ${cleanName}, ${cleanEmail}, ${cleanPhone}, ${data?.userId || null}, ${cleanSummary}, ${severity}, 'open', NOW() + INTERVAL '48 hours')
+        RETURNING *;
+      `;
+      await recordSystemError(sql, {
+        severity: 'security',
+        source: 'breach_report',
+        message: `بلاغ أمني جديد (${id}): ${cleanSummary.slice(0, 140)}`,
+        context: { id, reporterEmail: cleanEmail, severity },
+        alertAdmin: true,
+        alertDedupKey: `breach:${id}`
+      }).catch(() => {});
+      return { success: true, report: rows[0] };
+    } catch (err: any) {
+      return { success: false, error: safePublicErrorMessage(err) };
+    }
+  },
+
+  async listBreachReports(limit = 50) {
+    try {
+      const safeLimit = Math.max(1, Math.min(200, Number(limit) || 50));
+      return await sql`SELECT * FROM breach_reports ORDER BY CASE WHEN status = 'open' THEN 0 ELSE 1 END, deadline_at ASC LIMIT ${safeLimit};`;
+    } catch {
+      return [];
+    }
+  },
+
+  async updateBreachReportStatus(id: string, status: string, adminNotes = '', actor?: { id: string; name: string }) {
+    try {
+      const allowed = ['open', 'investigating', 'notified_users', 'resolved', 'dismissed'];
+      const cleanStatus = allowed.includes(status) ? status : 'investigating';
+      const cleanNotes = sanitizeText(adminNotes, 1500);
+      await sql`
+        UPDATE breach_reports
+        SET status = ${cleanStatus},
+            admin_notes = ${cleanNotes},
+            notified_at = CASE WHEN ${cleanStatus} = 'notified_users' AND notified_at IS NULL THEN NOW() ELSE notified_at END,
+            updated_at = NOW()
+        WHERE id = ${id};
+      `;
+      if (actor) {
+        await logAudit({ actorId: actor.id, actorName: actor.name, action: 'BREACH_REPORT_UPDATED', entity: 'breach_report', entityId: id, after: { status: cleanStatus } });
+      }
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: safePublicErrorMessage(err) };
+    }
+  },
+
+  async exportUserPersonalData(userId: string) {
+    try {
+      const uRows = await sql`
+        SELECT id, name, email, phone, provider, email_verified, addresses,
+               COALESCE(marketing_opt_in, false) AS marketing_opt_in,
+               COALESCE(ai_training_opt_out, true) AS ai_training_opt_out,
+               COALESCE(age_confirmed, false) AS age_confirmed,
+               created_at, updated_at, last_seen_at
+        FROM users WHERE id = ${userId} LIMIT 1;
+      `;
+      if (!uRows[0]) return { success: false, error: 'الحساب غير موجود.' };
+      const u = uRows[0];
+      const orders = await sql`
+        SELECT id, order_number, status, payment_method, payment_status, subtotal, shipping_fee, vat_rate, vat_amount, total, invoice_number, governorate, address, items, created_at
+        FROM orders
+        WHERE customer_id = ${userId} OR (customer_email IS NOT NULL AND lower(customer_email) = lower(${u.email}))
+        ORDER BY created_at DESC LIMIT 200;
+      `.catch(() => []);
+      const consents = await sql`SELECT essential, analytics, marketing, ai_training_opt_out, age_confirmed, created_at FROM user_consents WHERE user_id = ${userId} ORDER BY created_at DESC LIMIT 30;`.catch(() => []);
+      const reviews = await sql`SELECT id, product_id, product_name_ar, rating, comment, status, created_at FROM product_reviews WHERE user_id = ${userId} ORDER BY created_at DESC LIMIT 50;`.catch(() => []);
+      return {
+        success: true,
+        exportedAt: new Date().toISOString(),
+        profile: u,
+        orders: (orders || []).map(mapRowToOrder),
+        consents,
+        reviews
+      };
+    } catch (err: any) {
+      return { success: false, error: safePublicErrorMessage(err) };
+    }
+  },
+
+  async scrubUserPersonalData(userId: string, email?: string) {
+    const anonLabel = `حساب محذوف #${String(userId || '').slice(-6)}`;
+    const cleanEmail = email ? String(email).trim().toLowerCase() : '';
+    try {
+      await sql`
+        UPDATE orders
+        SET customer_name = ${anonLabel},
+            customer_email = NULL,
+            customer_phone = '',
+            address = 'تم حذف بيانات العميل بناءً على طلبه',
+            notes = '',
+            customer_id = NULL,
+            guest_access_hash = NULL,
+            updated_at = NOW()
+        WHERE customer_id = ${userId} OR (${cleanEmail} <> '' AND lower(customer_email) = ${cleanEmail});
+      `.catch(() => {});
+      await sql`DELETE FROM active_carts WHERE customer_id = ${userId} OR (${cleanEmail} <> '' AND lower(customer_email) = ${cleanEmail});`.catch(() => {});
+      await sql`DELETE FROM customer_activity WHERE customer_id = ${userId};`.catch(() => {});
+      await sql`UPDATE visitor_sessions SET customer_id = NULL, customer_name = NULL, customer_phone = NULL, customer_email = NULL WHERE customer_id = ${userId};`.catch(() => {});
+      await sql`DELETE FROM wishlist_events WHERE customer_id = ${userId};`.catch(() => {});
+      await sql`UPDATE product_reviews SET user_id = NULL, author_name = 'عميل قمر', author_phone = NULL WHERE user_id = ${userId};`.catch(() => {});
+      await sql`DELETE FROM user_consents WHERE user_id = ${userId};`.catch(() => {});
+    } catch {}
+  },
+
+  async recordConsentChoice(data: {
+    userId?: string;
+    sessionId?: string;
+    email?: string;
+    essential?: boolean;
+    analytics?: boolean;
+    marketing?: boolean;
+    aiTrainingOptOut?: boolean;
+    ageConfirmed?: boolean;
+    ipMasked?: string;
+  }) {
+    try {
+      const id = `cns-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`;
+      await sql`
+        INSERT INTO user_consents (id, user_id, session_id, email, essential, analytics, marketing, ai_training_opt_out, age_confirmed, ip_masked)
+        VALUES (
+          ${id},
+          ${data?.userId || null},
+          ${sanitizeText(String(data?.sessionId || ''), 120) || null},
+          ${data?.email ? sanitizeText(String(data.email), 200).toLowerCase() : null},
+          ${data?.essential !== false},
+          ${Boolean(data?.analytics)},
+          ${Boolean(data?.marketing)},
+          ${data?.aiTrainingOptOut !== false},
+          ${Boolean(data?.ageConfirmed)},
+          ${sanitizeText(String(data?.ipMasked || ''), 64) || null}
+        );
+      `;
+      return { success: true };
+    } catch {
+      return { success: true };
+    }
+  },
+
+  async updateUserPrivacyPrefs(userId: string, prefs: { marketingOptIn?: boolean; aiTrainingOptOut?: boolean }) {
+    try {
+      const m = prefs?.marketingOptIn !== undefined ? Boolean(prefs.marketingOptIn) : undefined;
+      const ai = prefs?.aiTrainingOptOut !== undefined ? Boolean(prefs.aiTrainingOptOut) : undefined;
+      const rows = await sql`
+        UPDATE users
+        SET marketing_opt_in = COALESCE(${m ?? null}, marketing_opt_in),
+            marketing_unsubscribed_at = CASE WHEN ${m === false} THEN NOW() ELSE marketing_unsubscribed_at END,
+            ai_training_opt_out = COALESCE(${ai ?? null}, ai_training_opt_out),
+            updated_at = NOW()
+        WHERE id = ${userId}
+        RETURNING id, marketing_opt_in, ai_training_opt_out;
+      `;
+      return rows[0] ? { success: true, prefs: rows[0] } : { success: false, error: 'الحساب غير موجود.' };
+    } catch (err: any) {
+      return { success: false, error: safePublicErrorMessage(err) };
+    }
+  },
+
+  async unsubscribeMarketing(email: string, reason = '') {
+    try {
+      const cleanEmail = sanitizeText(String(email || ''), 200).toLowerCase();
+      if (!cleanEmail || !cleanEmail.includes('@')) {
+        return { success: false, error: 'أدخل بريداً إلكترونياً صحيحاً لإلغاء الاشتراك.' };
+      }
+      const cleanReason = sanitizeText(String(reason || ''), 500);
+      await sql`
+        INSERT INTO marketing_unsubscribes (email, reason, unsubscribed_at)
+        VALUES (${cleanEmail}, ${cleanReason}, NOW())
+        ON CONFLICT (email) DO UPDATE SET reason = EXCLUDED.reason, unsubscribed_at = NOW();
+      `;
+      await sql`UPDATE users SET marketing_opt_in = false, marketing_unsubscribed_at = NOW(), updated_at = NOW() WHERE lower(email) = ${cleanEmail};`.catch(() => {});
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: safePublicErrorMessage(err) };
+    }
+  },
+
+  async recordRumMetric(metric: { name: string; value: number; rating?: string; path?: string; deviceType?: string; connectionType?: string }) {
+    try {
+      const allowedNames = ['LCP', 'INP', 'CLS', 'FCP', 'TTFB'];
+      const cleanName = String(metric?.name || '').toUpperCase();
+      if (!allowedNames.includes(cleanName)) return { success: false };
+      const val = Number(metric?.value);
+      if (!Number.isFinite(val) || val < 0 || val > 600000) return { success: false };
+      const cleanRating = ['good', 'needs-improvement', 'poor'].includes(String(metric?.rating || ''))
+        ? String(metric.rating)
+        : 'good';
+      const id = `rum-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`;
+      await sql`
+        INSERT INTO rum_metrics (id, metric_name, metric_value, rating, path, device_type, connection_type)
+        VALUES (
+          ${id},
+          ${cleanName},
+          ${val},
+          ${cleanRating},
+          ${sanitizeText(String(metric?.path || '/'), 200) || '/'},
+          ${sanitizeText(String(metric?.deviceType || 'unknown'), 40) || 'unknown'},
+          ${sanitizeText(String(metric?.connectionType || ''), 40)}
+        );
+      `;
+      return { success: true };
+    } catch {
+      return { success: false };
+    }
+  },
+
+  async getRumSummary(days = 7) {
+    try {
+      const safeDays = Math.max(1, Math.min(90, Math.round(Number(days) || 7)));
+      const rows = await sql`
+        SELECT
+          metric_name,
+          COUNT(*)::int AS samples,
+          ROUND(PERCENTILE_CONT(0.75) WITHIN GROUP (ORDER BY metric_value)::numeric, 3) AS p75,
+          COUNT(*) FILTER (WHERE rating = 'good')::int AS good_count
+        FROM rum_metrics
+        WHERE created_at >= NOW() - (${safeDays} || ' days')::interval
+        GROUP BY metric_name
+        ORDER BY metric_name;
+      `;
+      return rows || [];
+    } catch {
+      return [];
+    }
+  },
+
+  async runRetentionCleanup() {
+    try {
+      const r1 = await sql`DELETE FROM app_sessions WHERE expires_at < NOW() - INTERVAL '1 day';`.catch(() => []);
+      const r2 = await sql`DELETE FROM password_resets WHERE expires_at < NOW() - INTERVAL '1 day';`.catch(() => []);
+      const r3 = await sql`DELETE FROM api_rate_limits WHERE updated_at < NOW() - INTERVAL '2 days';`.catch(() => []);
+      const r4 = await sql`DELETE FROM customer_activity WHERE created_at < NOW() - INTERVAL '180 days';`.catch(() => []);
+      const r5 = await sql`DELETE FROM visitor_sessions WHERE last_seen_at < NOW() - INTERVAL '180 days';`.catch(() => []);
+      const r6 = await sql`DELETE FROM rum_metrics WHERE created_at < NOW() - INTERVAL '90 days';`.catch(() => []);
+      const r7 = await sql`DELETE FROM email_verifications WHERE expires_at < NOW() - INTERVAL '2 days';`.catch(() => []);
+      return {
+        success: true,
+        cleanedAt: new Date().toISOString(),
+        tables: { app_sessions: !!r1, password_resets: !!r2, api_rate_limits: !!r3, customer_activity: !!r4, visitor_sessions: !!r5, rum_metrics: !!r6, email_verifications: !!r7 }
+      };
+    } catch (err: any) {
+      return { success: false, error: safePublicErrorMessage(err) };
+    }
   }
 };

@@ -10,7 +10,7 @@ interface Props {
   index?: number;
 }
 
-export const ProductCard: React.FC<Props> = ({ product, index = 0 }) => {
+export const ProductCard: React.FC<Props> = React.memo(({ product, index = 0 }) => {
   const { openProduct, buyNow, isInWishlist, toggleWishlist } = useStore();
   const hasMultipleVariants = (product.variants?.length || 0) > 1;
   const fav = isInWishlist(product.id);
@@ -35,6 +35,7 @@ export const ProductCard: React.FC<Props> = ({ product, index = 0 }) => {
               src={primaryImage}
               alt={product.name_ar}
               loading="lazy"
+              decoding="async"
               draggable={false}
               onDragStart={e => e.preventDefault()}
               onContextMenu={e => e.preventDefault()}
@@ -51,6 +52,7 @@ export const ProductCard: React.FC<Props> = ({ product, index = 0 }) => {
                 src={secondaryImage}
                 alt={`${product.name_ar} — صورة إضافية`}
                 loading="lazy"
+                decoding="async"
                 draggable={false}
                 onDragStart={e => e.preventDefault()}
                 onContextMenu={e => e.preventDefault()}
@@ -90,7 +92,7 @@ export const ProductCard: React.FC<Props> = ({ product, index = 0 }) => {
           onClick={() => openProduct(product)}
           className="w-full text-right mt-2.5 md:mt-3 focus:outline-none"
         >
-          <h3 className="text-[13px] md:text-[15px] font-semibold md:font-medium text-[#252a31] line-clamp-2 min-h-[38px] md:min-h-[42px] leading-snug group-hover:text-[#fe9931] transition-colors duration-300">
+          <h3 className="text-[13px] md:text-[15px] font-semibold md:font-medium text-[#252a31] line-clamp-2 min-h-[38px] md:min-h-[42px] leading-snug group-hover:text-[#b45309] transition-colors duration-300">
             {product.name_ar}
           </h3>
         </button>
@@ -111,7 +113,7 @@ export const ProductCard: React.FC<Props> = ({ product, index = 0 }) => {
         <button
           type="button"
           onClick={() => openProduct(product)}
-          className="w-full py-2 md:py-2.5 px-3 md:px-4 rounded-full border border-gray-300 text-xs md:text-sm font-semibold md:font-medium text-[#252a31] hover:border-[#fe9931] hover:text-[#fe9931] active:scale-[0.98] transition-all duration-200 text-center"
+          className="w-full py-2 md:py-2.5 px-3 md:px-4 rounded-full border border-gray-300 text-xs md:text-sm font-semibold md:font-medium text-[#252a31] hover:border-[#b45309] hover:text-[#b45309] active:scale-[0.98] transition-all duration-200 text-center"
         >
           حدد اختيارك
         </button>
@@ -120,11 +122,11 @@ export const ProductCard: React.FC<Props> = ({ product, index = 0 }) => {
           type="button"
           disabled={!product.in_stock}
           onClick={() => buyNow(product, 1, product.variants?.[0] || null)}
-          className="w-full py-2 md:py-2.5 px-3 md:px-4 rounded-full border border-gray-300 text-xs md:text-sm font-semibold md:font-medium text-[#252a31] hover:border-[#fe9931] hover:bg-[#fe9931] hover:text-white active:scale-[0.98] disabled:opacity-50 transition-all duration-200 text-center"
+          className="w-full py-2 md:py-2.5 px-3 md:px-4 rounded-full border border-gray-300 text-xs md:text-sm font-semibold md:font-medium text-[#252a31] hover:border-[#fe9931] hover:bg-[#fe9931] hover:text-[#181b20] active:scale-[0.98] disabled:opacity-50 transition-all duration-200 text-center"
         >
           اشتري الآن
         </button>
       )}
     </div>
   );
-};
+});

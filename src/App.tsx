@@ -1,4 +1,5 @@
 import React, { Suspense, lazy } from 'react';
+import { SpeedInsights } from '@vercel/speed-insights/react';
 import { AuthProvider } from './context/AuthContext';
 import { StoreProvider, useStore } from './context/StoreContext';
 import { Navbar } from './components/Navbar';
@@ -8,20 +9,23 @@ import { AuthModal } from './components/AuthModal';
 import { PwaStatus } from './components/PwaControls';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { Home } from './pages/Home';
-import { Shop } from './pages/Shop';
-import { ProductDetails } from './pages/ProductDetails';
-import { ContactUs } from './pages/ContactUs';
-import { CartPage } from './pages/CartPage';
-import { Checkout } from './pages/Checkout';
-import { OrderSuccess } from './pages/OrderSuccess';
-import { OrderDetails } from './pages/OrderDetails';
-import { OrderTracking } from './pages/OrderTracking';
-import { Profile } from './pages/Profile';
-import { PolicyPage } from './pages/PolicyPage';
 import { CookieBanner } from './components/CookieBanner';
 import { ContentProtection } from './components/ContentProtection';
+import { AdminTableSkeleton, PageRouteSkeleton, ProductDetailSkeleton } from './components/Skeletons';
 
-// Lazy-load the Admin ERP so customer storefront bundles remain lightweight and fast
+const Shop = lazy(() => import('./pages/Shop').then(m => ({ default: m.Shop })));
+const ProductDetails = lazy(() => import('./pages/ProductDetails').then(m => ({ default: m.ProductDetails })));
+const ContactUs = lazy(() => import('./pages/ContactUs').then(m => ({ default: m.ContactUs })));
+const CartPage = lazy(() => import('./pages/CartPage').then(m => ({ default: m.CartPage })));
+const Checkout = lazy(() => import('./pages/Checkout').then(m => ({ default: m.Checkout })));
+const OrderSuccess = lazy(() => import('./pages/OrderSuccess').then(m => ({ default: m.OrderSuccess })));
+const OrderDetails = lazy(() => import('./pages/OrderDetails').then(m => ({ default: m.OrderDetails })));
+const OrderTracking = lazy(() => import('./pages/OrderTracking').then(m => ({ default: m.OrderTracking })));
+const Profile = lazy(() => import('./pages/Profile').then(m => ({ default: m.Profile })));
+const PolicyPage = lazy(() => import('./pages/PolicyPage').then(m => ({ default: m.PolicyPage })));
+const ResetPasswordPage = lazy(() => import('./pages/ResetPasswordPage').then(m => ({ default: m.ResetPasswordPage })));
+const UnsubscribePage = lazy(() => import('./pages/UnsubscribePage').then(m => ({ default: m.UnsubscribePage })));
+const BreachReportPage = lazy(() => import('./pages/BreachReportPage').then(m => ({ default: m.BreachReportPage })));
 const AdminDashboard = lazy(() => import('./pages/admin/AdminDashboard').then(m => ({ default: m.AdminDashboard })));
 
 const StorefrontRouter: React.FC = () => {
@@ -36,7 +40,7 @@ const StorefrontRouter: React.FC = () => {
   if (currentTab === 'admin') {
     return (
       <>
-        <Suspense fallback={<div className="p-16 text-center text-sm text-gray-500">جاري تحميل لوحة الإدارة...</div>}>
+        <Suspense fallback={<div className="max-w-7xl mx-auto p-6"><AdminTableSkeleton rows={8} /></div>}>
           <AdminDashboard />
         </Suspense>
         <AuthModal />
@@ -49,26 +53,32 @@ const StorefrontRouter: React.FC = () => {
       <PwaStatus />
       <Navbar />
       <ContentProtection />
-      <div key={routeKey} className="flex-1 qamar-page-enter">
+      <main id="main-content" tabIndex={-1} key={routeKey} className="flex-1 qamar-page-enter focus:outline-none">
         {currentTab === 'home' && <Home />}
-        {currentTab === 'shop' && <Shop />}
-        {currentTab === 'product' && <ProductDetails />}
-        {currentTab === 'contact' && <ContactUs />}
-        {currentTab === 'cart' && <CartPage />}
-        {currentTab === 'checkout' && <Checkout />}
-        {currentTab === 'order-success' && <OrderSuccess />}
-        {currentTab === 'order-details' && <OrderDetails />}
-        {currentTab === 'track-order' && <OrderTracking />}
-        {currentTab === 'profile' && <Profile />}
-        {(currentTab === 'terms' || currentTab === 'privacy' || currentTab === 'refund' || currentTab === 'shipping') && (
-          <PolicyPage activePolicy={currentTab} />
-        )}
-      </div>
+        <Suspense fallback={currentTab === 'product' ? <ProductDetailSkeleton /> : <PageRouteSkeleton />}>
+          {currentTab === 'shop' && <Shop />}
+          {currentTab === 'product' && <ProductDetails />}
+          {currentTab === 'contact' && <ContactUs />}
+          {currentTab === 'cart' && <CartPage />}
+          {currentTab === 'checkout' && <Checkout />}
+          {currentTab === 'order-success' && <OrderSuccess />}
+          {currentTab === 'order-details' && <OrderDetails />}
+          {currentTab === 'track-order' && <OrderTracking />}
+          {currentTab === 'profile' && <Profile />}
+          {currentTab === 'reset-password' && <ResetPasswordPage />}
+          {currentTab === 'unsubscribe' && <UnsubscribePage />}
+          {currentTab === 'report-breach' && <BreachReportPage />}
+          {(currentTab === 'terms' || currentTab === 'privacy' || currentTab === 'refund' || currentTab === 'shipping') && (
+            <PolicyPage activePolicy={currentTab} />
+          )}
+        </Suspense>
+      </main>
       <Footer />
       <MobileBottomNav />
       <CookieBanner />
       <CartDrawer />
       <AuthModal />
+      <SpeedInsights />
     </div>
   );
 };

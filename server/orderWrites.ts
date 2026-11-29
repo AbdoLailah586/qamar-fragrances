@@ -1,13 +1,28 @@
 import { formatDeliveryAddress, encodeDeliveryNotes } from '../src/utils/deliveryAddress.js';
 
 export async function saveOrder(sql: any, order: any) {
+  const idempotencyKey =
+    typeof order?.idempotency_key === 'string' && /^[a-zA-Z0-9_-]{8,120}$/.test(order.idempotency_key.trim())
+      ? order.idempotency_key.trim()
+      : null;
+  const guestAccessHash =
+    typeof order?.guest_access_hash === 'string' && /^[a-f0-9]{64}$/.test(order.guest_access_hash)
+      ? order.guest_access_hash
+      : null;
+  const vatRate = Number.isFinite(Number(order?.vat_rate)) ? Math.max(0, Number(order.vat_rate)) : 0;
+  const vatAmount = Number.isFinite(Number(order?.vat_amount)) ? Math.max(0, Number(order.vat_amount)) : 0;
+  const invoiceNumber =
+    typeof order?.invoice_number === 'string' && order.invoice_number.trim()
+      ? order.invoice_number.trim().slice(0, 100)
+      : `INV-${String(order?.order_number || order?.id || Date.now()).replace(/^#/, '')}`;
+
   const rows = await sql.query(`
     WITH payload AS (SELECT $1::jsonb AS o),
       request AS (
         SELECT
           i->'product'->>'id' AS id,
-          i->>'variantId' AS variant_id,
-          i->>'selectedSize' AS selected_size,
+          NULLIF(TRIM(COALESCE(i->>'variantId', '')), '') AS variant_id,
+          NULLIF(TRIM(COALESCE(i->>'selectedSize', '')), '') AS selected_size,
           (i->>'quantity')::int AS quantity,
           COALESCE((i->>'unitPrice')::numeric, (i->'product'->>'price')::numeric) AS quoted_price
         FROM payload, jsonb_array_elements(o->'items') i
@@ -39,7 +54,7 @@ export async function saveOrder(sql: any, order: any) {
                   WHERE (
                     (r.variant_id IS NOT NULL AND v->>'id' = r.variant_id)
                     OR (r.selected_size IS NOT NULL AND v->>'label' = r.selected_size)
-                    OR (r.variant_id IS NULL AND r.selected_size IS NULL)
+                    OR (jsonb_array_length(l.variants) = 1 AND r.variant_id IS NULL AND r.selected_size IS NULL)
                   )
                   AND (v->>'price')::numeric = r.quoted_price
                 )
@@ -48,9 +63,19 @@ export async function saveOrder(sql: any, order: any) {
           )
       ),
       inserted AS (
-        INSERT INTO orders (id,order_number,customer_id,customer_name,customer_phone,customer_email,governorate,address,notes,items,subtotal,shipping_fee,total,payment_method,payment_status,status)
-        SELECT o->>'id',o->>'order_number',o->>'customer_email',o->>'customer_name',o->>'customer_phone',o->>'customer_email',o->>'governorate',$2,$3,o->'items',
-          (o->>'subtotal')::numeric,(o->>'shipping_fee')::numeric,(o->>'total')::numeric,o->>'payment_method','unpaid','pending'
+        INSERT INTO orders (
+          id, order_number, customer_id, customer_name, customer_phone, customer_email,
+          governorate, address, notes, items, subtotal, shipping_fee, total,
+          payment_method, payment_status, status,
+          idempotency_key, guest_access_hash, vat_rate, vat_amount, invoice_number, invoice_issued_at
+        )
+        SELECT
+          o->>'id', o->>'order_number', COALESCE(NULLIF(o->>'customer_id', ''), NULLIF(o->>'customer_email', '')),
+          o->>'customer_name', o->>'customer_phone', NULLIF(o->>'customer_email', ''),
+          o->>'governorate', $2, $3, o->'items',
+          (o->>'subtotal')::numeric, (o->>'shipping_fee')::numeric, (o->>'total')::numeric,
+          o->>'payment_method', 'unpaid', 'pending',
+          $4, $5, $6, $7, $8, NOW()
         FROM payload
         WHERE NOT EXISTS (SELECT 1 FROM invalid)
         ON CONFLICT(id) DO NOTHING RETURNING id
@@ -62,7 +87,16 @@ export async function saveOrder(sql: any, order: any) {
         RETURNING p.id
       )
     SELECT id FROM inserted
-  `, [JSON.stringify(order), formatDeliveryAddress(order), encodeDeliveryNotes(order)]);
+  `, [
+    JSON.stringify(order),
+    formatDeliveryAddress(order),
+    encodeDeliveryNotes(order),
+    idempotencyKey,
+    guestAccessHash,
+    vatRate,
+    vatAmount,
+    invoiceNumber
+  ]);
   return rows.length === 1;
 }
 

@@ -1136,6 +1136,19 @@ describe('Meta Ads Tools: Social Crawler OG, Catalog Feed CSV/XML, Pixel & Encod
     assert.ok(botRewrites.length >= 2);
     assert.match(botRewrites[0].has[0].value, /facebookexternalhit/);
     assert.match(botRewrites[0].has[0].value, /WhatsApp/);
+    const botRewriteRe = new RegExp(botRewrites[0].has[0].value);
+    assert.equal(botRewriteRe.test('facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)'), true);
+    assert.equal(botRewriteRe.test('WhatsApp/2.24.6.79 A'), true);
+    assert.equal(
+      botRewriteRe.test('Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/21F90 Instagram 334.0.0.21.92'),
+      false,
+      'Instagram in-app browser must NOT be rewritten to static OG preview'
+    );
+    assert.equal(
+      botRewriteRe.test('Mozilla/5.0 (Linux; Android 13; SM-S918B; wv) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36 [FB_IAB/FB4A;FBAV/445.0.0.34.118;]'),
+      false,
+      'Facebook in-app browser must NOT be rewritten to static OG preview'
+    );
     assert.ok(vercelCfg.rewrites.some(r => r.source === '/meta-feed.csv'));
     assert.ok(vercelCfg.rewrites.some(r => r.source === '/meta-feed.xml'));
 
@@ -1414,7 +1427,7 @@ describe('Online Payment Gateway Infrastructure (Kashier / Paymob) & Liquid Glas
     assert.match(checkoutSrc, /navigate\('privacy'\)/);
   });
 
-  test('CookieBanner shows only on first visit per device and persists consent across subsequent visits', async () => {
+  test('CookieBanner auto-accepts consent on link open without displaying a popup banner', async () => {
     const ts = (await import('typescript')).default;
     const { createRequire } = await import('node:module');
     const req = createRequire(import.meta.url);
@@ -1422,9 +1435,9 @@ describe('Online Payment Gateway Infrastructure (Kashier / Paymob) & Liquid Glas
     const iconsMod = new Proxy({}, { get: (_, name) => name === '__esModule' ? true : () => React.createElement('svg') });
     const storeMap = new Map();
     const mocks = {
-      react: React,
+      react: { ...React, useEffect: fn => fn() },
       'lucide-react': iconsMod,
-      '../context/StoreContext': { useStore: () => ({ navigate: () => {} }) },
+      '../context/StoreContext': { useStore: () => ({ navigate: () => {}, sessionId: 'sess-auto-1' }) },
       '../utils/browserStorage': {
         readStorage: (k) => storeMap.get(k) ?? null,
         writeStorage: (k, v) => { storeMap.set(k, v); return true; }
@@ -1439,8 +1452,11 @@ describe('Online Payment Gateway Infrastructure (Kashier / Paymob) & Liquid Glas
     const cookieMod = mod.exports;
 
     assert.equal(cookieMod.hasCookieConsent(), false);
-    assert.equal(cookieMod.saveCookieConsent('essential'), true);
+    assert.equal(cookieMod.hasAnalyticsConsent(), true);
+    assert.equal(cookieMod.hasMarketingConsent(), true);
+    assert.equal(cookieMod.CookieBanner({}), null);
     assert.equal(cookieMod.hasCookieConsent(), true);
+    assert.equal(cookieMod.ensureAutoCookieConsent(), false);
 
     const appSrc = readFileSync(resolve(ROOT, 'src/App.tsx'), 'utf8');
     assert.match(appSrc, /CookieBanner/);
@@ -1477,17 +1493,27 @@ describe('Online Payment Gateway Infrastructure (Kashier / Paymob) & Liquid Glas
     const apiBody = await unverifiedApi.json();
     assert.equal(apiBody.code, 'SHIELD_CHALLENGE_REQUIRED');
 
-    // 4. First-visit spoofed Chrome on /ar receives tiny PoW HTML interstitial, then real browser solves PoW and unlocks API
-    const pageChallengeRes = await middleware(new Request('https://qamar-fragrances.com/ar', {
-      headers: { 'user-agent': chromeUa, accept: 'text/html', 'x-forwarded-for': '198.51.100.12' }
+    // 4. First-visit real browser loads /ar immediately (0ms LCP conversion preservation),
+    //    while suspicious burst traffic triggers conditional PoW HTML challenge, which solves & unlocks API
+    const firstVisitRes = await middleware(new Request('https://qamar-fragrances.com/ar', {
+      headers: {
+        'user-agent': chromeUa,
+        accept: 'text/html',
+        'accept-language': 'ar-EG,ar;q=0.9',
+        'sec-fetch-site': 'none',
+        'x-forwarded-for': '198.51.100.12'
+      }
     }));
-    assert.equal(pageChallengeRes.status, 200);
-    const challengeHtml = await pageChallengeRes.text();
-    assert.match(challengeHtml, /\/__qamar_shield/);
+    assert.notEqual(firstVisitRes.status, 403);
 
-    const m = challengeHtml.match(/var ch=(\{.*?\});/);
-    assert.ok(m, 'Challenge JSON payload must be embedded');
-    const ch = JSON.parse(m[1]);
+    // Fetch challenge JSON from /__qamar_shield, solve SHA-256 PoW, and unlock protected API calls
+    const chalRes = await middleware(new Request('https://qamar-fragrances.com/__qamar_shield', {
+      method: 'GET',
+      headers: { 'user-agent': chromeUa, 'x-forwarded-for': '198.51.100.12' }
+    }));
+    assert.equal(chalRes.status, 200);
+    const ch = await chalRes.json();
+    assert.ok(ch.seed && ch.sig && ch.difficulty, 'Challenge JSON payload must include seed, sig, difficulty');
     const enc = new TextEncoder();
     let solvedNonce = '';
     for (let n = 0; n < 200000; n += 1) {
@@ -1509,11 +1535,19 @@ describe('Online Payment Gateway Infrastructure (Kashier / Paymob) & Liquid Glas
     const cookiePair = setCookie.split(';')[0];
     assert.ok(cookiePair.startsWith('__qamar_shield='));
 
-    // With valid signed cookie, real browser passes cleanly
+    // With valid signed cookie, API passes cleanly
     const authedApiRes = await middleware(new Request('https://qamar-fragrances.com/api/store?method=getProducts', {
       headers: { 'user-agent': chromeUa, cookie: cookiePair, 'x-forwarded-for': '198.51.100.12' }
     }));
     assert.notEqual(authedApiRes.status, 403);
+
+    // Sensitive dotfile & migration paths return 404 directly at the Edge
+    for (const sensitivePath of ['/.env', '/migrations/001_initial_schema.sql', '/assets/app.js.map']) {
+      const probeRes = await middleware(new Request(`https://qamar-fragrances.com${sensitivePath}`, {
+        headers: { 'user-agent': chromeUa, 'accept-language': 'ar-EG', 'sec-fetch-site': 'none', 'x-forwarded-for': '198.51.100.14' }
+      }));
+      assert.equal(probeRes.status, 404, `Expected ${sensitivePath} to be blocked with 404`);
+    }
 
     // 5. Verified crawlers allowed on storefront/OG preview ONLY, blocked from /api/store
     const fbOgRes = await middleware(new Request('https://qamar-fragrances.com/ar/product/all/test', {
@@ -1524,6 +1558,57 @@ describe('Online Payment Gateway Infrastructure (Kashier / Paymob) & Liquid Glas
       headers: { 'user-agent': 'facebookexternalhit/1.1', 'x-forwarded-for': '198.51.100.13' }
     }));
     assert.equal(fbApiRes.status, 403);
+
+    const waBotOgRes = await middleware(new Request('https://qamar-fragrances.com/ar/product/all/test', {
+      headers: { 'user-agent': 'WhatsApp/2.24.6.79 A', 'x-forwarded-for': '198.51.100.13' }
+    }));
+    assert.equal(waBotOgRes.status, 307);
+
+    // 5b. Facebook & Instagram In-App Browsers (Android WebView + iOS WKWebView without Sec-Fetch-*) MUST open store & load products
+    const inAppUas = [
+      'Mozilla/5.0 (Linux; Android 14; SM-S918B Build/UP1A.231005.007; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/124.0.6367.179 Mobile Safari/537.36 Instagram 334.0.0.34.100 Android (34/14; 420dpi; 1080x2340; samsung; SM-S918B; dm3q; qcom; ar_EG; 595123456)',
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 16_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/20C65 Instagram 334.0.0.21.92 (iPhone14,2; iOS 16_2; ar_EG; ar; scale=3.00; 1170x2532; 594999999)',
+      'Mozilla/5.0 (Linux; Android 13; SM-S918B Build/TP1A.220624.014; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/120.0.6099.230 Mobile Safari/537.36 [FB_IAB/FB4A;FBAV/445.0.0.34.118;]',
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 16_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/20B82 [FBAN/FBIOS;FBAV/445.0.0.35.114;FBBV/548374921;FBDV/iPhone14,5;FBMD/iPhone;FBSN/iOS;FBSV/16.1;FBSS/3;FBID/phone;FBLC/ar_EG;FBOP/5;FBRV/0]'
+    ];
+    for (let idx = 0; idx < inAppUas.length; idx += 1) {
+      const iabUa = inAppUas[idx];
+      const iabIp = `198.51.100.${120 + idx}`;
+      assert.equal(edgeShield.isInAppBrowserUa(iabUa), true);
+      assert.equal(edgeShield.isVerifiedGoodCrawlerUa(iabUa), false);
+      assert.equal(edgeShield.isBotOrLoadToolUa(iabUa), false);
+
+      // Direct product link must NOT be redirected to /api/og-product or blocked
+      const iabProductRes = await middleware(new Request('https://qamar-fragrances.com/ar/product/all/test-perfume', {
+        headers: { 'user-agent': iabUa, accept: 'text/html', 'accept-language': 'ar-EG,ar;q=0.9', 'x-forwarded-for': iabIp }
+      }));
+      assert.notEqual(iabProductRes.status, 403);
+      assert.notEqual(iabProductRes.status, 307);
+
+      // Catalog API call without Sec-Fetch-* (classic iOS WKWebView behavior) must NOT be blocked
+      const iabApiRes = await middleware(new Request('https://qamar-fragrances.com/api/store?method=getProducts', {
+        headers: {
+          'user-agent': iabUa,
+          'accept-language': 'ar-EG,ar;q=0.9',
+          referer: 'https://qamar-fragrances.com/ar/product/all/test-perfume',
+          'x-forwarded-for': iabIp
+        }
+      }));
+      assert.notEqual(iabApiRes.status, 403, `Expected in-app browser API call to succeed for ${iabUa.slice(0, 50)}`);
+    }
+
+    // 5c. Cookie-less restricted WebView can unlock PoW via x-qamar-shield header + deterministic runtime secret
+    const verifyJson = await verifyRes.json();
+    assert.ok(verifyJson.ok && verifyJson.token, 'Expected /__qamar_shield POST to return JSON token alongside cookie');
+    const headerAuthedApiRes = await middleware(new Request('https://qamar-fragrances.com/api/store?method=getProducts', {
+      headers: { 'user-agent': chromeUa, 'x-qamar-shield': verifyJson.token, 'x-forwarded-for': '198.51.100.12' }
+    }));
+    assert.notEqual(headerAuthedApiRes.status, 403);
+
+    const det1 = await edgeShield.resolveRuntimeEdgeSecret({ DATABASE_URL: 'postgres://user:pass@ep-1.neon.tech/db', VERCEL_PROJECT_ID: 'prj_1' });
+    const det2 = await edgeShield.resolveRuntimeEdgeSecret({ DATABASE_URL: 'postgres://user:pass@ep-1.neon.tech/db', VERCEL_PROJECT_ID: 'prj_1' });
+    assert.equal(det1, det2);
+    assert.equal(det1.length, 64);
 
     // 6. Edge burst limiter throttles flood to 429 Too Many Requests
     let saw429 = false;
@@ -1642,6 +1727,8 @@ describe('Online Payment Gateway Infrastructure (Kashier / Paymob) & Liquid Glas
     assert.match(detailsSrc, /WatermarkOverlay/);
     assert.match(appSrc, /ContentProtection/);
     assert.match(mainSrc, /initBotId/);
+    assert.doesNotMatch(mainSrc, /path:\s*'\/api\/store',\s*method:\s*'\*'/);
+    assert.match(mainSrc, /path:\s*'\/api\/store',\s*method:\s*'POST'/);
     assert.match(viteSrc, /sourcemap:\s*false/);
   });
 

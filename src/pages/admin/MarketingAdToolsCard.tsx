@@ -4,6 +4,7 @@ import { useStore } from '../../context/StoreContext';
 import { neonDb } from '../../services/neonDb';
 import { buildProductAdUrl, buildStoreAdUrl, type AdPlatformSource } from '../../utils/adLinks';
 import { normalizeMetaPixelId } from '../../utils/metaPixel';
+import { normalizeGa4Id } from '../../utils/analytics';
 import type { StoreSettings } from '../../types';
 
 interface Props {
@@ -74,8 +75,12 @@ export const MarketingAdToolsCard: React.FC<Props> = ({ formSettings, setFormSet
   const tokenQuery = feedToken ? `?token=${encodeURIComponent(feedToken)}` : '';
   const csvFeedUrl = `${origin}/meta-feed.csv${tokenQuery}`;
   const xmlFeedUrl = `${origin}/meta-feed.xml${tokenQuery}`;
+  const googleFeedUrl = `${origin}/google-merchant-feed.xml${tokenQuery}`;
+  const sitemapUrl = `${origin}/sitemap.xml`;
   const pixelRaw = String(formSettings.meta_pixel_id || '');
   const pixelValid = !pixelRaw.trim() || Boolean(normalizeMetaPixelId(pixelRaw));
+  const ga4Raw = String(formSettings.ga4_measurement_id || '');
+  const ga4Valid = !ga4Raw.trim() || Boolean(normalizeGa4Id(ga4Raw));
 
   return (
     <div className="space-y-5">
@@ -116,6 +121,42 @@ export const MarketingAdToolsCard: React.FC<Props> = ({ formSettings, setFormSet
               className="accent-[#fe9931] w-4 h-4"
             />
             <span>تفعيل أحداث Pixel التلقائية (PageView · ViewContent · AddToCart · InitiateCheckout · Purchase)</span>
+          </label>
+        </div>
+
+        {/* Google Analytics 4 & Search Console */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 border-t pt-4">
+          <label className="space-y-1 font-bold">
+            <span>معرّف Google Analytics 4 (GA4)</span>
+            <input
+              type="text"
+              dir="ltr"
+              value={formSettings.ga4_measurement_id || ''}
+              onChange={e => setFormSettings({ ...formSettings, ga4_measurement_id: e.target.value.toUpperCase() })}
+              placeholder="G-XXXXXXXXXX"
+              className={`w-full px-3 py-2 border rounded-xl font-mono ${!ga4Valid ? 'border-red-400' : ''}`}
+            />
+            {!ga4Valid && <span className="text-[11px] text-red-600 font-normal block">الصيغة الصحيحة تبدأ بـ G- متبوعة بأحرف وأرقام.</span>}
+          </label>
+          <label className="flex items-center gap-2.5 p-3 rounded-xl bg-gray-50 border cursor-pointer font-bold">
+            <input
+              type="checkbox"
+              checked={formSettings.ga4_enabled !== false}
+              onChange={e => setFormSettings({ ...formSettings, ga4_enabled: e.target.checked })}
+              className="accent-[#fe9931] w-4 h-4"
+            />
+            <span>تفعيل Google Analytics 4 (يعمل فقط بعد موافقة العميل)</span>
+          </label>
+          <label className="space-y-1 font-bold">
+            <span>رمز تحقق Google Search Console</span>
+            <input
+              type="text"
+              dir="ltr"
+              value={formSettings.gsc_verification_token || ''}
+              onChange={e => setFormSettings({ ...formSettings, gsc_verification_token: e.target.value })}
+              placeholder="google-site-verification content"
+              className="w-full px-3 py-2 border rounded-xl font-mono"
+            />
           </label>
         </div>
 
@@ -168,6 +209,36 @@ export const MarketingAdToolsCard: React.FC<Props> = ({ formSettings, setFormSet
               >
                 {copiedKey === 'xml' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                 <span>{copiedKey === 'xml' ? 'تم النسخ' : 'نسخ'}</span>
+              </button>
+            </div>
+
+            <div className="bg-white border rounded-xl p-2.5 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-[10px] font-bold text-gray-500">رابط Google Merchant Center XML</p>
+                <p dir="ltr" className="font-mono text-[11px] text-[#252a31] truncate">{googleFeedUrl}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void copyText('google', googleFeedUrl)}
+                className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white font-bold shrink-0 flex items-center gap-1"
+              >
+                {copiedKey === 'google' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedKey === 'google' ? 'تم النسخ' : 'نسخ'}</span>
+              </button>
+            </div>
+
+            <div className="bg-white border rounded-xl p-2.5 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-[10px] font-bold text-gray-500">خريطة الموقع لمحركات البحث (Sitemap XML)</p>
+                <p dir="ltr" className="font-mono text-[11px] text-[#252a31] truncate">{sitemapUrl}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void copyText('sitemap', sitemapUrl)}
+                className="px-3 py-1.5 rounded-lg border border-gray-300 bg-white text-[#252a31] font-bold shrink-0 flex items-center gap-1"
+              >
+                {copiedKey === 'sitemap' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedKey === 'sitemap' ? 'تم النسخ' : 'نسخ'}</span>
               </button>
             </div>
           </div>

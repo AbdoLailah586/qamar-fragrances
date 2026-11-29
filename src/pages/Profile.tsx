@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   LogOut, Package, ShieldCheck, User as UserIcon, MapPin, Pencil,
-  Trash2, Plus, X, AlertTriangle, CheckCircle2, RotateCcw
+  Trash2, Plus, X, AlertTriangle, CheckCircle2, RotateCcw, Monitor, Download, ShieldAlert
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useStore } from '../context/StoreContext';
@@ -27,6 +27,7 @@ export const Profile: React.FC = () => {
     user,
     canAccessAdmin,
     logout,
+    logoutAllDevices,
     openAuthModal,
     updateProfile,
     updateEmail,
@@ -52,6 +53,14 @@ export const Profile: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [statusBanner, setStatusBanner] = useState<{ ok: boolean; msg: string } | null>(null);
 
+  // Active sessions, privacy rights & paginated orders
+  const [sessions, setSessions] = useState<any[]>([]);
+  const [loggingOutAll, setLoggingOutAll] = useState(false);
+  const [exportedDataJson, setExportedDataJson] = useState('');
+  const [marketingPref, setMarketingPref] = useState(false);
+  const [aiOptOutPref, setAiOptOutPref] = useState(true);
+  const [ordersPage, setOrdersPage] = useState(1);
+
   // Add address modal state
   const [showAddrForm, setShowAddrForm] = useState(false);
   const [addrTitle, setAddrTitle] = useState('المنزل');
@@ -76,6 +85,13 @@ export const Profile: React.FC = () => {
     window.addEventListener('qamar-profile-tab', onTabEvent);
     return () => window.removeEventListener('qamar-profile-tab', onTabEvent);
   }, []);
+
+  useEffect(() => {
+    if (!user?.id) return;
+    neonDb.getActiveSessions().then(r => {
+      if (r?.success && Array.isArray(r.sessions)) setSessions(r.sessions);
+    }).catch(() => {});
+  }, [user?.id]);
 
   if (!user) {
     return (
@@ -119,8 +135,8 @@ export const Profile: React.FC = () => {
         if (!res.success) setStatusBanner({ ok: false, msg: res.error || 'تعذر تحديث البريد الإلكتروني.' });
         else { setEditField(null); setStatusBanner({ ok: true, msg: 'تم تحديث البريد الإلكتروني بنجاح.' }); }
       } else if (editField === 'password') {
-        if (newPass.length < 6) {
-          setStatusBanner({ ok: false, msg: 'كلمة السر يجب أن لا تقل عن 6 أحرف.' });
+        if (newPass.length < 8 || !/[\p{L}]/u.test(newPass) || !/[0-9\u0660-\u0669]/.test(newPass)) {
+          setStatusBanner({ ok: false, msg: 'كلمة المرور يجب أن تكون 8 أحرف على الأقل وتتضمن حروفاً وأرقاماً.' });
           return;
         }
         if (newPass !== confirmPass) {
@@ -129,7 +145,7 @@ export const Profile: React.FC = () => {
         }
         const res = await changePassword(oldPass, newPass);
         if (!res.success) setStatusBanner({ ok: false, msg: res.error || 'تعذر تغيير كلمة السر.' });
-        else { setEditField(null); setStatusBanner({ ok: true, msg: 'تم تحديث كلمة السر بنجاح.' }); }
+        else { setEditField(null); setStatusBanner({ ok: true, msg: 'تم تحديث كلمة السر وإغلاق جميع الجلسات على الأجهزة الأخرى.' }); }
       }
     } finally {
       setSaving(false);
@@ -312,6 +328,131 @@ export const Profile: React.FC = () => {
                 </div>
               </div>
 
+              {/* Active Devices & Sessions + Logout From All Devices */}
+              <div className="bg-white border border-gray-100 rounded-2xl shadow-sm p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Monitor className="w-4 h-4 text-[#b45309]" />
+                    <h2 className="text-sm font-extrabold text-[#252a31]">الأجهزة والجلسات النشطة ({sessions.length || 1})</h2>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="btn-logout-all-devices"
+                    disabled={loggingOutAll}
+                    onClick={async () => {
+                      setLoggingOutAll(true);
+                      await logoutAllDevices().catch(() => {});
+                      setLoggingOutAll(false);
+                    }}
+                    className="px-4 py-1.5 rounded-full bg-amber-50 hover:bg-amber-100 border border-amber-300 text-[#92400e] font-bold text-xs disabled:opacity-50 transition"
+                  >
+                    {loggingOutAll ? 'جاري تسجيل الخروج...' : 'تسجيل الخروج من كل الأجهزة'}
+                  </button>
+                </div>
+                {sessions.length > 0 && (
+                  <div className="divide-y divide-gray-100 text-xs">
+                    {sessions.map(s => (
+                      <div key={s.id} className="py-2 flex items-center justify-between gap-2">
+                        <div>
+                          <p className="font-bold text-[#252a31]">
+                            {s.device_label} {s.is_current && <span className="text-emerald-700 font-extrabold">(الجهاز الحالي)</span>}
+                          </p>
+                          <p className="text-[11px] text-gray-500">
+                            آخر نشاط: {new Date(s.last_active_at || s.created_at).toLocaleString('ar-EG')} {s.ip_masked ? `• ${s.ip_masked}` : ''}
+                          </p>
+                        </div>
+                        {!s.is_current && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await neonDb.revokeSession(s.id);
+                              setSessions(prev => prev.filter(x => x.id !== s.id));
+                            }}
+                            className="px-2.5 py-1 rounded-lg border text-red-700 hover:bg-red-50 font-bold"
+                          >
+                            إنهاء الجلسة
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Customer Privacy Rights: Data Export, Marketing/AI Opt-Out & Breach Report */}
+              <div className="bg-white border border-gray-100 rounded-2xl shadow-sm p-5 space-y-3 text-xs">
+                <h2 className="text-sm font-extrabold text-[#252a31] flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-emerald-700" />
+                  <span>حقوق الخصوصية والتحكم في بياناتك</span>
+                </h2>
+                <div className="flex flex-wrap gap-3">
+                  <label className="flex items-center gap-2 bg-gray-50 border rounded-xl px-3 py-2 cursor-pointer font-semibold">
+                    <input
+                      type="checkbox"
+                      checked={marketingPref}
+                      onChange={async e => {
+                        const next = e.target.checked;
+                        setMarketingPref(next);
+                        await neonDb.updatePrivacyPreferences({ marketingOptIn: next }).catch(() => {});
+                      }}
+                      className="accent-[#fe9931]"
+                    />
+                    <span>استقبال عروض وتنبيهات العطور التسويقية عبر البريد</span>
+                  </label>
+                  <label className="flex items-center gap-2 bg-gray-50 border rounded-xl px-3 py-2 cursor-pointer font-semibold">
+                    <input
+                      type="checkbox"
+                      checked={aiOptOutPref}
+                      onChange={async e => {
+                        const next = e.target.checked;
+                        setAiOptOutPref(next);
+                        await neonDb.updatePrivacyPreferences({ aiTrainingOptOut: next }).catch(() => {});
+                      }}
+                      className="accent-[#fe9931]"
+                    />
+                    <span>عدم استخدام بياناتي في تدريب أي نماذج ذكاء اصطناعي خارجية</span>
+                  </label>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const data = await neonDb.exportMyData();
+                      if (data?.success) {
+                        const formatted = JSON.stringify(data, null, 2);
+                        setExportedDataJson(formatted);
+                        try {
+                          const blob = new Blob([formatted], { type: 'application/json' });
+                          const url = URL.createObjectURL(blob);
+                          const a = document.createElement('a');
+                          a.href = url;
+                          a.download = `qamar-my-data-${new Date().toISOString().slice(0, 10)}.json`;
+                          a.click();
+                          URL.revokeObjectURL(url);
+                        } catch {}
+                      }
+                    }}
+                    className="px-4 py-2 rounded-full border border-gray-300 bg-white hover:border-[#fe9931] font-bold text-[#252a31] inline-flex items-center gap-1.5"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>تنزيل نسخة من بياناتي (JSON)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate('report-breach')}
+                    className="px-4 py-2 rounded-full border border-red-200 bg-red-50 hover:bg-red-100 font-bold text-red-700 inline-flex items-center gap-1.5"
+                  >
+                    <ShieldAlert className="w-3.5 h-3.5" />
+                    <span>الإبلاغ عن حادث أمني أو اختراق</span>
+                  </button>
+                </div>
+                {exportedDataJson && (
+                  <pre dir="ltr" className="max-h-40 overflow-auto p-3 rounded-xl bg-gray-50 border text-[11px] font-mono select-text">
+                    {exportedDataJson}
+                  </pre>
+                )}
+              </div>
+
               {/* Delete Account Button (exact Qamar placement & red pill style) */}
               <div className="pt-1 flex items-center justify-end">
                 <button
@@ -345,7 +486,7 @@ export const Profile: React.FC = () => {
                   </div>
                 ) : (
                   <div className="space-y-3">
-                    {orders.map(o => {
+                    {orders.slice((ordersPage - 1) * 15, ordersPage * 15).map(o => {
                       const canRetry =
                         o.payment_method !== 'cod' &&
                         o.payment_status !== 'paid' &&
@@ -409,6 +550,17 @@ export const Profile: React.FC = () => {
                         </div>
                       );
                     })}
+                    {orders.length > 15 && (
+                      <div className="pt-3 border-t flex items-center justify-between text-xs">
+                        <span className="text-gray-600 font-semibold">
+                          صفحة {ordersPage} من {Math.ceil(orders.length / 15)}
+                        </span>
+                        <div className="flex gap-2">
+                          <button type="button" disabled={ordersPage <= 1} onClick={() => setOrdersPage(p => Math.max(1, p - 1))} className="px-3 py-1 rounded-lg border font-bold disabled:opacity-40">السابق</button>
+                          <button type="button" disabled={ordersPage >= Math.ceil(orders.length / 15)} onClick={() => setOrdersPage(p => p + 1)} className="px-3 py-1 rounded-lg border font-bold disabled:opacity-40">التالي</button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -503,12 +655,12 @@ export const Profile: React.FC = () => {
                   </div>
                 )}
                 <div>
-                  <label className="block font-bold text-gray-700 mb-1">كلمة السر الجديدة (6 أحرف فأكثر)</label>
-                  <input type="password" required minLength={6} value={newPass} onChange={e => setNewPass(e.target.value)} className="w-full px-3.5 py-2.5 border rounded-xl" />
+                  <label className="block font-bold text-gray-700 mb-1">كلمة السر الجديدة (8 أحرف تشمل حروفاً وأرقاماً)</label>
+                  <input type="password" required minLength={8} value={newPass} onChange={e => setNewPass(e.target.value)} className="w-full px-3.5 py-2.5 border rounded-xl" />
                 </div>
                 <div>
                   <label className="block font-bold text-gray-700 mb-1">تأكيد كلمة السر الجديدة</label>
-                  <input type="password" required minLength={6} value={confirmPass} onChange={e => setConfirmPass(e.target.value)} className="w-full px-3.5 py-2.5 border rounded-xl" />
+                  <input type="password" required minLength={8} value={confirmPass} onChange={e => setConfirmPass(e.target.value)} className="w-full px-3.5 py-2.5 border rounded-xl" />
                 </div>
               </div>
             ) : (

@@ -5,21 +5,29 @@ import { enforceRateLimitOr429, verifyBotIdIfActive } from '../lib/rateLimit.js'
 import { sendEmail, buildEnterpriseOtpEmail } from '../lib/mailer.js';
 import { randomInt } from 'node:crypto';
 
+import { handleStrictCors, sanitizeText } from '../lib/security.js';
+
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
+  if (!handleStrictCors(req, res)) {
+    return res.status(403).json({ success: false, error: 'مصدر الطلب غير مسموح.' });
+  }
   if (req.method === 'OPTIONS') return res.status(200).end();
   if (req.method !== 'POST') return res.status(405).json({ success: false, error: 'Method Not Allowed' });
 
   try {
     const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body;
     const { email, name = 'عميلنا العزيز', customTemplate } = body || {};
+    const safeName = sanitizeText(String(name || 'عميلنا العزيز'), 120) || 'عميلنا العزيز';
     if (!sameOrigin(req)) return res.status(403).json({ success: false, error: 'الطلب يجب أن يأتي من المتجر نفسه.' });
     const botCheck = await verifyBotIdIfActive(req, 'basic');
     if (botCheck.blocked) return res.status(403).json({ success: false, error: 'تم حظر الطلب الآلي بواسطة نظام الحماية.' });
     if (customTemplate && !canAccessSection(await currentUser(req), 'emails')) {
       return res.status(403).json({ success: false, error: 'تجربة القوالب تحتاج صلاحية البريد.' });
     }
-    if (!email || !email.includes('@')) return res.status(400).json({ success: false, error: 'يرجى إدخال بريد إلكتروني صالح.' });
+    if (!email || typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      return res.status(400).json({ success: false, error: 'يرجى إدخال بريد إلكتروني صالح.' });
+    }
 
     const DB_URL = process.env.DATABASE_URL || '';
     if (!DB_URL) return res.status(500).json({ success: false, error: 'إعدادات DATABASE_URL غير متوفرة.' });
@@ -38,15 +46,15 @@ export default async function handler(req, res) {
     });
     if (rl.limited) return res.status(429).json({ success: false, error: rl.error });
 
-    const recent = await sql`SELECT COUNT(*)::int AS count FROM email_verifications WHERE email=${cleanEmail} AND created_at>NOW()-INTERVAL '1 hour'`;
+    const recent = await sql`SELECT COUNT(*)::int AS count FROM email_verifications WHERE lower(email)=${cleanEmail} AND created_at>NOW()-INTERVAL '1 hour'`;
     if (recent[0]?.count >= 5) return res.status(429).json({ success: false, error: 'تم طلب أكواد كثيرة. انتظر قليلاً.' });
 
     await sql`INSERT INTO email_verifications (email, code, expires_at) VALUES (${cleanEmail}, ${otpCode}, NOW() + INTERVAL '10 minutes')`;
 
     let storeSettings = {};
     try {
-      const sRows = await sql`SELECT data FROM store_settings WHERE id = 'main' LIMIT 1`;
-      if (sRows?.[0]?.data && typeof sRows[0].data === 'object') storeSettings = sRows[0].data;
+      const sRows = await sql`SELECT settings FROM store_settings WHERE id = 'main' LIMIT 1`;
+      if (sRows?.[0]?.settings && typeof sRows[0].settings === 'object') storeSettings = sRows[0].settings;
     } catch {}
 
     const proto = String(req.headers?.['x-forwarded-proto'] || 'https').split(',')[0].trim();
@@ -55,7 +63,7 @@ export default async function handler(req, res) {
     const otpMail = buildEnterpriseOtpEmail({
       code: otpCode,
       recipientEmail: cleanEmail,
-      recipientName: name,
+      recipientName: safeName,
       purpose: 'verification',
       supportUrl: `${originUrl}/ar/contact-us`
     });

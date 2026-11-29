@@ -3,9 +3,13 @@ import { verifyGoogleCredential, DEFAULT_GOOGLE_CLIENT_ID } from '../lib/googleC
 import { issueSession, sameOrigin } from '../lib/session.js';
 import { publicUser, OWNER_EMAIL } from '../lib/access.js';
 import { enforceRateLimitOr429, verifyBotIdIfActive } from '../lib/rateLimit.js';
+import { handleStrictCors } from '../lib/security.js';
 
 export default async function handler(req, res, deps) {
   res.setHeader('Cache-Control', 'no-store');
+  if (!handleStrictCors(req, res)) {
+    return res.status(403).json({ success: false, error: 'مصدر الطلب غير مسموح.' });
+  }
   if (req.method === 'OPTIONS') return res.status(200).end();
   if (req.method !== 'POST') return res.status(405).json({ success: false, error: 'Method Not Allowed' });
 

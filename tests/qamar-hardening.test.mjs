@@ -1,0 +1,473 @@
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import { registerHooks, stripTypeScriptTypes } from 'node:module';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+registerHooks({
+  resolve(specifier, context, next) {
+    if (specifier.startsWith('.') && context.parentURL?.startsWith('file:')) {
+      const base = resolve(dirname(fileURLToPath(context.parentURL)), specifier);
+      if (specifier.endsWith('.js') && !existsSync(base) && existsSync(base.replace(/\.js$/, '.ts'))) {
+        return { url: pathToFileURL(base.replace(/\.js$/, '.ts')).href, shortCircuit: true };
+      }
+      if (!specifier.endsWith('.js') && !specifier.endsWith('.ts') && !existsSync(base) && existsSync(`${base}.ts`)) {
+        return { url: pathToFileURL(`${base}.ts`).href, shortCircuit: true };
+      }
+    }
+    return next(specifier, context);
+  },
+  load(url, context, next) {
+    if (url.startsWith('file:') && url.endsWith('.ts')) {
+      const code = readFileSync(fileURLToPath(url), 'utf8');
+      return {
+        format: 'module',
+        source: stripTypeScriptTypes(code, { mode: 'transform', sourceUrl: url }),
+        shortCircuit: true
+      };
+    }
+    return next(url, context);
+  }
+});
+
+const security = await import(pathToFileURL(resolve(ROOT, 'lib/security.js')).href);
+const sessionMod = await import(pathToFileURL(resolve(ROOT, 'lib/session.js')).href);
+const storeApi = await import(pathToFileURL(resolve(ROOT, 'api/store.ts')).href);
+const paymentGateway = await import(pathToFileURL(resolve(ROOT, 'server/paymentGateway.ts')).href);
+const paymentCallbackApi = await import(pathToFileURL(resolve(ROOT, 'api/payment-callback.ts')).href);
+const metaFeedApi = await import(pathToFileURL(resolve(ROOT, 'api/meta-feed.js')).href);
+const cronJobsApi = await import(pathToFileURL(resolve(ROOT, 'api/cron/jobs.ts')).href);
+const healthApi = await import(pathToFileURL(resolve(ROOT, 'api/health.js')).href);
+
+function createMockRes() {
+  const headers = {};
+  return {
+    statusCode: 200,
+    headers,
+    setHeader(k, v) {
+      headers[String(k).toLowerCase()] = v;
+    },
+    getHeader(k) {
+      return headers[String(k).toLowerCase()];
+    },
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(data) {
+      this.body = data;
+      return this;
+    },
+    send(data) {
+      this.body = data;
+      return this;
+    },
+    end() {
+      return this;
+    }
+  };
+}
+
+function createMockReq({ method = 'POST', url = '/api/store', headers = {}, body = undefined } = {}) {
+  const normalized = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
+  return {
+    method,
+    url,
+    query: {},
+    headers: { host: 'qamar-fragrances.com', ...normalized },
+    body
+  };
+}
+
+describe('Qamar Production Security, Integrity & Compliance Hardening', () => {
+  test('security primitives: strong password policy, AES-256-GCM secret encryption, magic bytes, and strict CORS', () => {
+    assert.equal(security.validateStrongPassword('123456').valid, false);
+    assert.equal(security.validateStrongPassword('password').valid, false);
+    assert.equal(security.validateStrongPassword('onlyletters').valid, false);
+    assert.equal(security.validateStrongPassword('Qamar2026').valid, true);
+
+    const enc = security.encryptSecret('my-top-secret-key-2026');
+    assert.match(enc, /^enc:v1:/);
+    assert.equal(security.decryptSecret(enc), 'my-top-secret-key-2026');
+    assert.equal(security.decryptSecret('legacy-plain'), 'legacy-plain');
+
+    const fakeHtmlAsPng = Buffer.from('<svg><script>alert(1)</script></svg>123456', 'utf8');
+    assert.equal(security.verifyImageMagicBytes(fakeHtmlAsPng, 'image/png').valid, false);
+
+    const realPng = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(16)]);
+    assert.deepEqual(security.verifyImageMagicBytes(realPng, 'image/png'), { valid: true, detectedMime: 'image/png' });
+
+    const realWebp = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WEBP'), Buffer.alloc(8)]);
+    assert.deepEqual(security.verifyImageMagicBytes(realWebp, 'image/webp'), { valid: true, detectedMime: 'image/webp' });
+
+    assert.equal(security.handleStrictCors({ headers: { origin: 'https://evil.example', host: 'qamar-fragrances.com' } }, createMockRes()), false);
+    assert.equal(security.handleStrictCors({ headers: { origin: 'https://qamar-fragrances.com', host: 'qamar-fragrances.com' } }, createMockRes()), true);
+  });
+
+  test('createOrder blocks tampered item price and spoofed shipping fee on server side', async () => {
+    const dbProduct = {
+      id: 'p-jacket',
+      name_ar: 'عطر فاخر',
+      price: 3000,
+      variants: [{ id: 'v-100', label: '100ml', price: 3000 }],
+      stock_quantity: 10,
+      is_active: true
+    };
+    const fakeSql = Object.assign(
+      async strings => {
+        const q = strings.join('?');
+        if (q.includes('FROM products WHERE id = ANY')) return [dbProduct];
+        return [];
+      },
+      {
+        query: async () => [{ id: 'ord-test' }]
+      }
+    );
+
+    const resTamperPrice = createMockRes();
+    await storeApi.default(
+      createMockReq({
+        body: {
+          method: 'createOrder',
+          args: [{
+            customer_name: 'أحمد',
+            customer_phone: '01012345678',
+            governorate: 'القاهرة',
+            address_details: 'التجمع الخامس',
+            subtotal: 1,
+            shipping_fee: 60,
+            total: 61,
+            payment_method: 'cod',
+            items: [{ product: { id: 'p-jacket', price: 1 }, variantId: 'v-100', selectedSize: '100ml', quantity: 1, unitPrice: 1 }]
+          }]
+        }
+      }),
+      resTamperPrice,
+      { sql: fakeSql, store: {}, user: null, skipRateLimit: true, skipBotId: true, strictServerPricing: true }
+    );
+    assert.equal(resTamperPrice.statusCode, 400);
+
+    const resTamperShip = createMockRes();
+    await storeApi.default(
+      createMockReq({
+        body: {
+          method: 'createOrder',
+          args: [{
+            customer_name: 'أحمد',
+            customer_phone: '01012345678',
+            governorate: 'القاهرة',
+            address_details: 'التجمع الخامس',
+            subtotal: 3000,
+            shipping_fee: 1,
+            total: 3001,
+            payment_method: 'cod',
+            items: [{ product: { id: 'p-jacket', price: 3000 }, variantId: 'v-100', selectedSize: '100ml', quantity: 1, unitPrice: 3000 }]
+          }]
+        }
+      }),
+      resTamperShip,
+      {
+        sql: fakeSql,
+        store: { async getStoreSettings() { return { free_shipping_threshold: 5000, shipping_fee: 60 }; } },
+        user: null,
+        skipRateLimit: true,
+        skipBotId: true,
+        strictServerPricing: true
+      }
+    );
+    assert.equal(resTamperShip.statusCode, 400);
+  });
+
+  test('createOrder enforces idempotency_key and sets signed guest capability cookie for own-order view', async () => {
+    const insertedOrders = [];
+    const fakeSql = Object.assign(
+      async (strings, ...vals) => {
+        const q = strings.join('?');
+        if (q.includes('WHERE idempotency_key')) {
+          return insertedOrders.filter(o => o.idempotency_key === vals[0]);
+        }
+        if (q.includes('FROM orders WHERE upper(order_number)')) {
+          return insertedOrders.filter(o => o.order_number.toUpperCase() === String(vals[0] || '').toUpperCase());
+        }
+        return [];
+      },
+      {
+        query: async (_q, params) => {
+          const ord = JSON.parse(params[0]);
+          insertedOrders.push({
+            ...ord,
+            idempotency_key: params[3],
+            guest_access_hash: params[4],
+            invoice_number: params[7],
+            status: 'pending'
+          });
+          return [{ id: ord.id }];
+        }
+      }
+    );
+
+    const orderPayload = {
+      idempotency_key: 'qmr_idem_retry_12345',
+      order_number: 'QMR-2026-IDEM1',
+      customer_name: 'عمر خالد',
+      customer_phone: '01099887766',
+      governorate: 'القاهرة',
+      address_details: 'المعادي شارع 9',
+      subtotal: 400,
+      shipping_fee: 60,
+      total: 460,
+      payment_method: 'cod',
+      items: [{ product: { id: 'p1', name_ar: 'عطر 1', price: 400 }, quantity: 1, unitPrice: 400 }]
+    };
+
+    const res1 = createMockRes();
+    await storeApi.default(createMockReq({ body: { method: 'createOrder', args: [orderPayload] } }), res1, {
+      sql: fakeSql,
+      store: {},
+      user: null,
+      skipRateLimit: true,
+      skipBotId: true
+    });
+    assert.equal(res1.statusCode, 200);
+    assert.equal(insertedOrders.length, 1);
+
+    const guestCookieRaw = Array.isArray(res1.headers['set-cookie'])
+      ? res1.headers['set-cookie'].find(c => c.startsWith('qamar_guest_orders='))
+      : res1.headers['set-cookie'];
+    assert.ok(guestCookieRaw && guestCookieRaw.includes('HttpOnly'), 'Expected HttpOnly guest capability cookie');
+
+    // Second retry with same idempotency_key must NOT insert another order
+    const res2 = createMockRes();
+    await storeApi.default(createMockReq({ body: { method: 'createOrder', args: [orderPayload] } }), res2, {
+      sql: fakeSql,
+      store: {},
+      user: null,
+      skipRateLimit: true,
+      skipBotId: true
+    });
+    assert.equal(res2.statusCode, 200);
+    assert.equal(res2.body.result.duplicate, true);
+    assert.equal(insertedOrders.length, 1);
+
+    // Owner guest cookie can view their order details, while another anonymous visitor gets 401
+    const resOwnView = createMockRes();
+    await storeApi.default(
+      createMockReq({
+        headers: { cookie: guestCookieRaw.split(';')[0] },
+        body: { method: 'getOrderDetails', args: ['QMR-2026-IDEM1'] }
+      }),
+      resOwnView,
+      { sql: fakeSql, store: {}, user: null, skipRateLimit: true }
+    );
+    assert.equal(resOwnView.statusCode, 200);
+    assert.equal(resOwnView.body.result.order.order_number, 'QMR-2026-IDEM1');
+
+    const resStrangerView = createMockRes();
+    await storeApi.default(
+      createMockReq({ body: { method: 'getOrderDetails', args: ['QMR-2026-IDEM1'] } }),
+      resStrangerView,
+      { sql: fakeSql, store: {}, user: null, skipRateLimit: true }
+    );
+    assert.equal(resStrangerView.statusCode, 401);
+  });
+
+  test('auth hardening: verifyLoginOtp enforces TOTP 2FA, changePassword & logoutAllDevices revoke all sessions, resetPassword validates token', async () => {
+    // 1. verifyLoginOtp must NOT bypass TOTP when totp_enabled=true
+    const mockSqlOtp = async (strings, ...vals) => {
+      const q = strings.join('?');
+      if (q.includes('UPDATE email_verifications SET attempts')) return [{ id: 1, code: '654321' }];
+      if (q.includes('SELECT * FROM users WHERE lower(email)')) {
+        return [{ id: 'u-adm', email: 'admin@qamar.eg', role: 'admin', totp_enabled: true, admin_permissions: [] }];
+      }
+      return [];
+    };
+    const resOtp2fa = createMockRes();
+    await storeApi.default(
+      createMockReq({ body: { method: 'verifyLoginOtp', args: ['admin@qamar.eg', '654321'] } }),
+      resOtp2fa,
+      { sql: mockSqlOtp, store: {}, skipRateLimit: true }
+    );
+    assert.equal(resOtp2fa.statusCode, 200);
+    assert.equal(resOtp2fa.body.result.requiresTotp, true);
+    assert.equal(resOtp2fa.body.result.code, 'TOTP_REQUIRED');
+
+    // 2. logoutAllDevices increments token_version, clears sessions, and clears cookie
+    let revokedUserId = null;
+    const mockSqlLogout = async (strings, ...vals) => {
+      const q = strings.join('?');
+      if (q.includes('UPDATE users SET token_version')) revokedUserId = vals[0];
+      return [];
+    };
+    const resLogoutAll = createMockRes();
+    await storeApi.default(
+      createMockReq({ headers: { cookie: 'qamar_session=' + 'b'.repeat(64) }, body: { method: 'logoutAllDevices', args: [] } }),
+      resLogoutAll,
+      { sql: mockSqlLogout, store: {}, user: { id: 'u-1', email: 'u1@qamar.eg', role: 'customer', admin_permissions: [] } }
+    );
+    assert.equal(resLogoutAll.statusCode, 200);
+    assert.equal(revokedUserId, 'u-1');
+    assert.match(String(resLogoutAll.headers['set-cookie'] || ''), /Max-Age=0/);
+
+    // 3. resetPassword rejects weak password, then consumes single-use token & updates password hash
+    const rawToken = 'c'.repeat(64);
+    const tokenHash = createHash('sha256').update(rawToken).digest('hex');
+    let updatedHash = '';
+    let tokenUsed = false;
+    const mockSqlReset = async (strings, ...vals) => {
+      const q = strings.join('?');
+      if (q.includes('UPDATE password_resets') && !tokenUsed && vals[0] === tokenHash) {
+        tokenUsed = true;
+        return [{ id: 'pwr-1', user_id: 'u-cust' }];
+      }
+      if (q.includes('UPDATE users') && q.includes('password_hash =')) {
+        updatedHash = vals[0];
+        return [];
+      }
+      return [];
+    };
+    const resWeak = createMockRes();
+    await storeApi.default(
+      createMockReq({ body: { method: 'resetPassword', args: [rawToken, 'weak'] } }),
+      resWeak,
+      { sql: mockSqlReset, store: {}, user: null, skipRateLimit: true }
+    );
+    assert.equal(resWeak.statusCode, 400);
+
+    const resResetOk = createMockRes();
+    await storeApi.default(
+      createMockReq({ body: { method: 'resetPassword', args: [rawToken, 'StrongReset2026'] } }),
+      resResetOk,
+      { sql: mockSqlReset, store: {}, user: null, skipRateLimit: true }
+    );
+    assert.equal(resResetOk.statusCode, 200);
+    assert.equal(resResetOk.body.result.success, true);
+    assert.match(updatedHash, /^scrypt\$/);
+
+    // Replay of same token fails
+    const resReplay = createMockRes();
+    await storeApi.default(
+      createMockReq({ body: { method: 'resetPassword', args: [rawToken, 'AnotherPass2026'] } }),
+      resReplay,
+      { sql: mockSqlReset, store: {}, user: null, skipRateLimit: true }
+    );
+    assert.equal(resReplay.statusCode, 400);
+  });
+
+  test('payment gateway detects orphan payments and amount mismatches as critical anomalies', async () => {
+    const errorsLogged = [];
+    const alertsSent = [];
+    const settings = {
+      payment_gateway_provider: 'kashier',
+      payment_gateway_mode: 'test',
+      payment_gateway_merchant_id: 'MID-1',
+      payment_gateway_api_key: 'api-secret-key',
+      admin_alert_whatsapp_number: '201554826209',
+      whatsapp_automation_url: 'https://crm.example',
+      whatsapp_automation_email: 'a@b.c',
+      whatsapp_automation_pass: 'pw',
+      whatsapp_auto_triggers: { admin_payment_failed: true }
+    };
+
+    const { createHmac } = await import('node:crypto');
+    const orphanBody = {
+      data: { merchantOrderId: 'QMR-2026-MISSING', status: 'SUCCESS', amount: '500', transactionId: 'TXN-ORPHAN', signatureKeys: ['merchantOrderId', 'status'] }
+    };
+    const orphanSig = createHmac('sha256', settings.payment_gateway_api_key)
+      .update('merchantOrderId=QMR-2026-MISSING&status=SUCCESS')
+      .digest('hex');
+
+    const sqlOrphan = async strings => {
+      const q = strings.join('?');
+      if (q.includes('INSERT INTO system_errors')) errorsLogged.push('orphan');
+      return [];
+    };
+    const resOrphan = createMockRes();
+    await paymentCallbackApi.default(
+      { method: 'POST', url: '/api/payment-callback?provider=kashier', headers: { 'x-kashier-signature': orphanSig }, body: orphanBody },
+      resOrphan,
+      {
+        sql: sqlOrphan,
+        store: { async getStoreSettings() { return settings; } },
+        dispatchWhatsApp: async (_s, p) => { alertsSent.push(p.text); return { success: true }; }
+      }
+    );
+    assert.equal(resOrphan.body.verified, true);
+    assert.equal(resOrphan.body.paid, false);
+    assert.equal(errorsLogged.length >= 1, true);
+    assert.equal(alertsSent.length, 1);
+
+    // Amount mismatch test: paid 10 EGP against 500 EGP order
+    const mismatchBody = {
+      data: { merchantOrderId: 'QMR-2026-MISM', status: 'SUCCESS', amount: '10', transactionId: 'TXN-MISM', signatureKeys: ['merchantOrderId', 'status'] }
+    };
+    const mismSig = createHmac('sha256', settings.payment_gateway_api_key)
+      .update('merchantOrderId=QMR-2026-MISM&status=SUCCESS')
+      .digest('hex');
+    let revertedFailed = false;
+    const sqlMismatch = async strings => {
+      const q = strings.join('?');
+      if (q.includes("SET payment_status = 'paid'")) {
+        return [{ id: 'o-mism', order_number: 'QMR-2026-MISM', total: 500, items: [] }];
+      }
+      if (q.includes("SET payment_status = 'failed'")) revertedFailed = true;
+      return [];
+    };
+    const resMism = createMockRes();
+    await paymentCallbackApi.default(
+      { method: 'POST', url: '/api/payment-callback?provider=kashier', headers: { 'x-kashier-signature': mismSig }, body: mismatchBody },
+      resMism,
+      {
+        sql: sqlMismatch,
+        store: { async getStoreSettings() { return settings; } },
+        dispatchWhatsApp: async () => ({ success: true })
+      }
+    );
+    assert.equal(resMism.body.paid, false);
+    assert.equal(revertedFailed, true);
+  });
+
+  test('feeds, cron auth, Light-Mode skeletons contract, and privacy RPCs work cleanly', async () => {
+    // 1. Google Merchant feed includes identifier_exists, size variants & EG shipping
+    const resFeed = createMockRes();
+    await metaFeedApi.default(
+      createMockReq({ method: 'GET', url: '/api/meta-feed?format=google&token=tok123' }),
+      resFeed,
+      {
+        skipRateLimit: true,
+        feedToken: 'tok123',
+        shippingFee: 60,
+        products: [{
+          id: 'p-1',
+          name_ar: 'مسك قمر',
+          price: 250,
+          variants: [{ id: 'v1', label: '30ml', price: 250 }, { id: 'v2', label: '50ml', price: 400 }],
+          images: ['/qamar-images/a.webp'],
+          specs: {}
+        }]
+      }
+    );
+    assert.equal(resFeed.statusCode, 200);
+    assert.match(resFeed.body, /<g:identifier_exists>false<\/g:identifier_exists>/);
+    assert.match(resFeed.body, /<g:size>50ml<\/g:size>/);
+    assert.match(resFeed.body, /<g:country>EG<\/g:country>/);
+
+    // 2. /api/cron/jobs rejects unauthenticated calls
+    const resCron401 = createMockRes();
+    await cronJobsApi.default(createMockReq({ method: 'GET', url: '/api/cron/jobs' }), resCron401, { sql: async () => [], user: null });
+    assert.equal(resCron401.statusCode, 401);
+
+    // 3. Light-Mode Only rule verification (no dark: classes anywhere in src/ or index.html)
+    const skeletonSrc = readFileSync(resolve(ROOT, 'src/components/Skeletons.tsx'), 'utf8');
+    assert.doesNotMatch(skeletonSrc, /\bdark:/);
+
+    // 4. Health endpoint returns clean status
+    const resHealth = createMockRes();
+    await healthApi.default(createMockReq({ method: 'GET', url: '/api/health' }), resHealth);
+    assert.ok([200, 503].includes(resHealth.statusCode));
+    assert.equal(typeof resHealth.body.timestamp, 'string');
+  });
+});

@@ -3,6 +3,8 @@ import { logAudit, mapRowToOrder } from './store.js';
 import { buildServerOrderWhatsAppMessage, dispatchWhatsAppViaCrm, resolveCrmConfig, type GatewayTransactionMeta } from './whatsappCrm.js';
 import { dispatchAdminNotificationEmail, resolveEmailConfig } from './mailer.js';
 import { normalizePhone } from '../src/utils/deliveryAddress.js';
+import { decryptSecret, resolveRuntimeSecret } from '../lib/security.js';
+import { recordSystemError } from '../lib/monitoring.js';
 
 export type PaymentGatewayProvider = 'none' | 'kashier' | 'paymob';
 export type PaymentGatewayMode = 'test' | 'live';
@@ -53,18 +55,18 @@ export function resolvePaymentGatewayConfig(settings?: any): ResolvedGatewayConf
   const mode: PaymentGatewayMode = rawMode === 'live' ? 'live' : 'test';
 
   const merchantId = String(s.payment_gateway_merchant_id || process.env.KASHIER_MERCHANT_ID || '').trim();
-  const apiKey = String(
+  const apiKey = decryptSecret(String(
     s.payment_gateway_api_key ||
       (provider === 'kashier' ? process.env.KASHIER_API_KEY : process.env.PAYMOB_API_KEY) ||
       ''
-  ).trim();
-  const secretKey = String(
+  ).trim()).trim();
+  const secretKey = decryptSecret(String(
     s.payment_gateway_secret_key ||
       (provider === 'kashier' ? process.env.KASHIER_SECRET_KEY : process.env.PAYMOB_SECRET_KEY) ||
       ''
-  ).trim();
+  ).trim()).trim();
   const publicKey = String(s.payment_gateway_public_key || process.env.PAYMOB_PUBLIC_KEY || '').trim();
-  const hmacSecret = String(s.payment_gateway_hmac_secret || process.env.PAYMOB_HMAC_SECRET || '').trim();
+  const hmacSecret = decryptSecret(String(s.payment_gateway_hmac_secret || process.env.PAYMOB_HMAC_SECRET || '').trim()).trim();
 
   const cardIntegrationId = String(s.payment_gateway_card_integration_id || process.env.PAYMOB_CARD_INTEGRATION_ID || '').trim();
   const walletIntegrationId = String(s.payment_gateway_wallet_integration_id || process.env.PAYMOB_WALLET_INTEGRATION_ID || '').trim();
@@ -482,13 +484,9 @@ export function normalizeBaseOrderNumber(rawOrderNumber: string): string {
 
 function getRetryTokenSecret(settings?: any): string {
   const cfg = resolvePaymentGatewayConfig(settings);
-  return String(
-    process.env.SESSION_SECRET ||
-      process.env.SHIELD_SECRET ||
-      cfg.apiKey ||
-      cfg.secretKey ||
-      'qamar-retry-hmac-secret-2026'
-  );
+  if (cfg.apiKey) return cfg.apiKey;
+  if (cfg.secretKey) return cfg.secretKey;
+  return resolveRuntimeSecret(['SESSION_SECRET', 'SHIELD_SECRET']);
 }
 
 export function buildRetryPaymentToken(orderNumber: string, customerPhone: string, settings?: any): string {
@@ -704,7 +702,8 @@ export async function createGatewayCheckoutSession(
       special_reference: gatewayOrderNumber,
       notification_url: `${callbackBase}?provider=paymob`,
       redirection_url: `${callbackBase}?provider=paymob`
-    })
+    }),
+    signal: AbortSignal.timeout(8000)
   });
   const data: any = await res.json().catch(() => ({}));
   if (!res.ok || !data?.client_secret) {
@@ -1003,6 +1002,7 @@ export async function processPaymentGatewayCallback(params: {
       verified = verifyPaymobHmac(normalizedObj, hmacVal, cfg.hmacSecret);
       orderNumber = String(params.query.merchant_order_id || params.query.special_reference || '');
       gatewayTxnId = String(params.query.id || '');
+      if (params.query.amount_cents !== undefined) callbackAmount = Number(params.query.amount_cents) / 100;
       paid = verified && String(params.query.success) === 'true' && String(params.query.pending) !== 'true';
       pending = verified && String(params.query.pending) === 'true';
       responseCode = cleanText(params.query.txn_response_code);
@@ -1012,6 +1012,7 @@ export async function processPaymentGatewayCallback(params: {
       verified = verifyPaymobHmac(obj, hmacVal, cfg.hmacSecret);
       orderNumber = String(obj?.order?.merchant_order_id || obj?.special_reference || '');
       gatewayTxnId = String(obj?.id || '');
+      if (obj?.amount_cents !== undefined) callbackAmount = Number(obj.amount_cents) / 100;
       paid = verified && Boolean(obj?.success) && !obj?.pending;
       pending = verified && Boolean(obj?.pending);
       responseCode = cleanText(obj?.txn_response_code || obj?.data?.txn_response_code);
@@ -1094,9 +1095,111 @@ export async function processPaymentGatewayCallback(params: {
           updated_at = NOW()
       WHERE upper(order_number) = ${orderNumber.toUpperCase()} AND payment_status NOT IN ('paid', 'verified')
       RETURNING *;
-    `;
-    const updatedOrder = rows[0];
+    `.catch(() => []);
+    const updatedOrder = rows?.[0];
+
+    if (!updatedOrder) {
+      // Check whether the order was already marked paid earlier (idempotent webhook replay) vs missing completely (orphan payment!)
+      const alreadyRows = await params.sql`
+        SELECT id, payment_status FROM orders WHERE upper(order_number) = ${orderNumber.toUpperCase()} LIMIT 1;
+      `.catch(() => []);
+      if (!alreadyRows?.[0]) {
+        const anomalyMsg = `تحذير حرج: تم تحصيل دفعة إلكترونية ناجحة عبر ${provider.toUpperCase()} (مرجع: ${gatewayTxnId || 'N/A'}، مبلغ: ${callbackAmount ?? 'غير معروف'} ج.م) لكن الطلب #${orderNumber} غير موجود في قاعدة البيانات!`;
+        await recordSystemError(params.sql, {
+          severity: 'critical',
+          source: 'payment_callback:orphan_payment',
+          message: anomalyMsg,
+          context: { orderNumber, gatewayTxnId, provider, callbackAmount, cardInfo },
+          alertAdmin: true,
+          alertDedupKey: `orphan_pay:${orderNumber}:${gatewayTxnId}`,
+          settings: params.settings,
+          fetchFn: params.fetchFn
+        }).catch(() => {});
+        await logAudit({
+          actorName: `Gateway (${provider})`,
+          action: 'PAYMENT_ORPHAN_ANOMALY',
+          entity: 'order',
+          entityId: orderNumber,
+          reason: anomalyMsg,
+          after: { gatewayTxnId, provider, callbackAmount, cardInfo }
+        }).catch(() => {});
+        if (crm.configured && crm.adminAlertRecipients.length > 0) {
+          for (const recipient of crm.adminAlertRecipients) {
+            await dispatch(params.sql, {
+              recipient,
+              text: `🚨 ${anomalyMsg}`,
+              type: 'admin_payment_failed',
+              orderNumber,
+              settings: params.settings
+            }).catch(() => {});
+          }
+        }
+        return {
+          verified: true,
+          paid: false,
+          pending: false,
+          orderNumber,
+          gatewayTxnId,
+          failureReason: 'تم استلام رد الدفع لكن لم يُعثر على الطلب المرتبط — تم إشعار الإدارة فوراً.'
+        };
+      }
+    }
+
     if (updatedOrder) {
+      const paidAmountNum = Number(callbackAmount);
+      const expectedTotalNum = Number(updatedOrder.total || 0);
+      if (
+        callbackAmount !== undefined &&
+        callbackAmount !== null &&
+        callbackAmount !== '' &&
+        Number.isFinite(paidAmountNum) &&
+        expectedTotalNum > 0 &&
+        Math.abs(paidAmountNum - expectedTotalNum) > 1.0
+      ) {
+        await params.sql`
+          UPDATE orders SET payment_status = 'failed', updated_at = NOW() WHERE id = ${updatedOrder.id};
+        `.catch(() => {});
+        const mismatchMsg = `تنبيه مالي حرج: تباين في مبلغ الدفع للطلب #${orderNumber} — المدفوع (${paidAmountNum} ج.م) لا يطابق قيمة الطلب (${expectedTotalNum} ج.م)!`;
+        await recordSystemError(params.sql, {
+          severity: 'critical',
+          source: 'payment_callback:amount_mismatch',
+          message: mismatchMsg,
+          context: { orderNumber, gatewayTxnId, provider, paidAmountNum, expectedTotalNum },
+          alertAdmin: true,
+          alertDedupKey: `amt_mismatch:${orderNumber}:${gatewayTxnId}`,
+          settings: params.settings,
+          fetchFn: params.fetchFn
+        }).catch(() => {});
+        await logAudit({
+          actorName: `Gateway (${provider})`,
+          action: 'PAYMENT_AMOUNT_MISMATCH',
+          entity: 'order',
+          entityId: orderNumber,
+          reason: mismatchMsg,
+          after: { gatewayTxnId, provider, paidAmountNum, expectedTotalNum }
+        }).catch(() => {});
+        if (crm.configured && crm.adminAlertRecipients.length > 0) {
+          for (const recipient of crm.adminAlertRecipients) {
+            await dispatch(params.sql, {
+              recipient,
+              text: `🚨 ${mismatchMsg}`,
+              type: 'admin_payment_failed',
+              orderId: updatedOrder.id,
+              orderNumber,
+              settings: params.settings
+            }).catch(() => {});
+          }
+        }
+        return {
+          verified: true,
+          paid: false,
+          pending: false,
+          orderNumber,
+          gatewayTxnId,
+          failureReason: 'قيمة الدفع المستلمة غير مطابقة لإجمالي الطلب — تم تنبيه الإدارة للمراجعة.'
+        };
+      }
+
       await logAudit({
         actorName: `Gateway (${provider})`,
         action: 'PAYMENT_VERIFIED_GATEWAY',

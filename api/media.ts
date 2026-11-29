@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { database, currentUser, sameOrigin } from '../lib/session.js';
 import { canAccessSection } from '../lib/access.js';
 import { enforceRateLimitOr429, verifyBotIdIfActive } from '../lib/rateLimit.js';
+import { handleStrictCors, verifyImageMagicBytes } from '../lib/security.js';
 
 const ALLOWED_IMAGE_MIMES = new Set([
   'image/jpeg',
@@ -31,6 +32,11 @@ export async function ensureMediaAssetsTable(sql: any) {
 export default async function handler(req: any, res: any, deps?: any) {
   const sql = deps?.sql || database();
   const method = String(req.method || 'GET').toUpperCase();
+
+  if (!handleStrictCors(req, res)) {
+    res.setHeader('Cache-Control', 'no-store');
+    return res.status(403).json({ success: false, error: 'مصدر الطلب غير مسموح.' });
+  }
 
   if (method === 'OPTIONS') {
     res.setHeader('Cache-Control', 'no-store');
@@ -120,6 +126,10 @@ export default async function handler(req: any, res: any, deps?: any) {
     const buf = Buffer.from(cleanB64, 'base64');
     if (!buf.length || buf.length > MAX_UPLOAD_BYTES) {
       return res.status(400).json({ success: false, error: 'حجم الصورة يتجاوز الحد المسموح (3.5 ميجابايت بعد الضغط).' });
+    }
+    const magic = verifyImageMagicBytes(buf, mimeType);
+    if (!magic.valid) {
+      return res.status(400).json({ success: false, error: 'محتوى الملف الفعلي لا يطابق صيغة صورة صالحة وآمنة.' });
     }
 
     const hashId = `med-${createHash('sha256').update(buf).digest('hex').slice(0, 16)}`;

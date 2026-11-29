@@ -142,7 +142,17 @@ export const Checkout: React.FC = () => {
     [governorate, cartSubtotal, settings, selectedZoneId]
   );
   const shippingFee = shippingDetails.shippingFee;
-  const total = cartSubtotal + shippingFee;
+  const vatRate = Math.max(0, Number(settings.vat_rate || 0) || 0);
+  const vatAmount = vatRate > 0 ? Math.round(cartSubtotal * (vatRate / 100) * 100) / 100 : 0;
+  const total = Math.round((cartSubtotal + shippingFee + vatAmount) * 100) / 100;
+  const cartFingerprint = `${cart.map(c => `${c.product.id}:${c.selectedSize}:${c.quantity}`).join('|')}|${governorate}|${selectedZoneId}|${paymentMethod}`;
+  const idemRef = React.useRef<{ fp: string; key: string }>({ fp: '', key: '' });
+  if (idemRef.current.fp !== cartFingerprint) {
+    idemRef.current = {
+      fp: cartFingerprint,
+      key: `qmr_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`
+    };
+  }
 
   if (cart.length === 0) {
     return (
@@ -192,11 +202,13 @@ export const Checkout: React.FC = () => {
     setSubmitting(true);
     try {
       const created = await createOrder({
+        idempotency_key: idemRef.current.key,
         customer_name: customerName.trim(),
         customer_phone: phone,
         customer_whatsapp: normalizePhone(customerWhatsapp) || phone,
         customer_email: user?.email,
         governorate,
+        selected_zone_id: selectedZoneId || undefined,
         city: finalCity,
         address_details: addressDetails.trim(),
         notes: notes.trim(),
@@ -206,6 +218,8 @@ export const Checkout: React.FC = () => {
         items: cart,
         subtotal: cartSubtotal,
         shipping_fee: shippingFee,
+        vat_rate: vatRate,
+        vat_amount: vatAmount,
         discount: 0,
         total,
         payment_method: paymentMethod,
@@ -648,6 +662,12 @@ export const Checkout: React.FC = () => {
               </span>
               <span className="font-bold">{shippingFee === 0 ? 'شحن مجاني' : formatEGP(shippingFee)}</span>
             </div>
+            {vatRate > 0 && (
+              <div className="flex justify-between">
+                <span className="text-gray-500">ضريبة القيمة المضافة ({vatRate}%)</span>
+                <span className="font-bold">{formatEGP(vatAmount)}</span>
+              </div>
+            )}
             <div className="flex justify-between text-base font-extrabold text-[#252a31] pt-2 border-t border-gray-100">
               <span>الإجمالي</span>
               <span className="text-[#fe9931]">{formatEGP(total)}</span>

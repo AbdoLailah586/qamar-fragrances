@@ -8,6 +8,9 @@ import { useAuth } from '../../context/AuthContext';
 import { neonDb } from '../../services/neonDb';
 import { formatEGP } from '../../utils/arabicNumbers';
 import { buildQamarCustomerMessage, whatsappUrl } from '../../utils/whatsappService';
+import { AdminTableSkeleton } from '../../components/Skeletons';
+import { useDebounce } from '../../hooks/useDebounce';
+import { EInvoiceModal } from '../../components/EInvoiceModal';
 import type { Order, WhatsAppNotificationType } from '../../types';
 
 const WA_PRESETS: { type: WhatsAppNotificationType; label: string }[] = [
@@ -34,6 +37,15 @@ export const OrdersCrmSupportPanel: React.FC<{
   const [inspectOrder, setInspectOrder] = useState<Order | null>(null);
   const [inspectTxn, setInspectTxn] = useState<any>(null);
   const [inspectLoading, setInspectLoading] = useState(false);
+  const [invoiceOrder, setInvoiceOrder] = useState<Order | null>(null);
+
+  // Server-side Paginated Orders State (50 per page + search + status filter)
+  const [ordSearch, setOrdSearch] = useState('');
+  const debouncedOrdSearch = useDebounce(ordSearch, 250);
+  const [ordStatusFilter, setOrdStatusFilter] = useState('all');
+  const [ordPage, setOrdPage] = useState(1);
+  const [pagedOrders, setPagedOrders] = useState<{ items: Order[]; total: number; totalPages: number } | null>(null);
+  const [ordLoading, setOrdLoading] = useState(false);
 
   // WhatsApp Quick Send Modal
   const [waOrder, setWaOrder] = useState<Order | null>(null);
@@ -80,6 +92,28 @@ export const OrdersCrmSupportPanel: React.FC<{
     if (section === 'fulfillment') neonDb.getAllRefusals().then(setRefusals).catch(() => {});
     if (section === 'crm') void refreshActiveCarts();
   }, [section]);
+
+  useEffect(() => {
+    setOrdPage(1);
+  }, [debouncedOrdSearch, ordStatusFilter]);
+
+  useEffect(() => {
+    if (section !== 'orders' && section !== 'fulfillment') return;
+    let active = true;
+    setOrdLoading(true);
+    neonDb
+      .getOrdersPaginated({ page: ordPage, limit: 50, search: debouncedOrdSearch, status: ordStatusFilter })
+      .then(res => {
+        if (active && res && Array.isArray(res.items)) {
+          setPagedOrders({ items: res.items, total: Number(res.total || 0), totalPages: Number(res.totalPages || 1) });
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setOrdLoading(false);
+      });
+    return () => { active = false; };
+  }, [section, ordPage, debouncedOrdSearch, ordStatusFilter, orders]);
 
   const metrics = useMemo(() => {
     const delivered = orders.filter(o => o.order_status === 'delivered');
@@ -175,7 +209,7 @@ export const OrdersCrmSupportPanel: React.FC<{
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h1 className="text-xl font-extrabold text-[#252a31] flex items-center gap-2">
             {section === 'fulfillment' ? <Truck className="w-5 h-5 text-[#fe9931]" /> : <ShoppingBag className="w-5 h-5 text-[#fe9931]" />}
-            <span>{section === 'fulfillment' ? 'التجهيز والتغليف والشحن' : `إدارة الطلبات (${orders.length})`}</span>
+            <span>{section === 'fulfillment' ? 'التجهيز والتغليف والشحن' : `إدارة الطلبات (${pagedOrders?.total ?? orders.length})`}</span>
           </h1>
           {onGo && (
             <div className="flex flex-wrap items-center gap-2">
@@ -186,16 +220,38 @@ export const OrdersCrmSupportPanel: React.FC<{
                     onGo('settings');
                     setTimeout(() => document.getElementById('governorate-shipping-rates')?.scrollIntoView({ behavior: 'smooth' }), 100);
                   }}
-                  className="px-4 py-1.5 rounded-full bg-amber-50 text-[#d97706] border border-amber-200 text-xs font-bold flex items-center gap-1.5 hover:border-[#fe9931]"
+                  className="px-4 py-1.5 rounded-full bg-amber-50 text-[#b45309] border border-amber-200 text-xs font-bold flex items-center gap-1.5 hover:border-[#fe9931]"
                 >
                   <Truck className="w-3.5 h-3.5" /> تعديل أسعار توصيل المحافظات
                 </button>
               )}
-              <button type="button" onClick={() => onGo('whatsapp')} className="px-4 py-1.5 rounded-full bg-[#25D366]/10 text-[#1ebd5a] border border-[#25D366]/30 text-xs font-bold flex items-center gap-1.5">
+              <button type="button" onClick={() => onGo('whatsapp')} className="px-4 py-1.5 rounded-full bg-[#25D366]/10 text-[#15803d] border border-[#25D366]/30 text-xs font-bold flex items-center gap-1.5">
                 <MessageCircle className="w-3.5 h-3.5" /> إعدادات وقوالب واتساب
               </button>
             </div>
           )}
+        </div>
+
+        <div className="bg-white border rounded-2xl p-3 flex flex-wrap items-center gap-2.5">
+          <input
+            type="search"
+            value={ordSearch}
+            onChange={e => setOrdSearch(e.target.value)}
+            placeholder="بحث برقم الطلب أو اسم العميل أو رقم الموبايل..."
+            aria-label="بحث في الطلبات"
+            className="flex-1 min-w-[220px] px-3.5 py-2 rounded-xl border border-gray-200 text-xs focus:outline-none focus:border-[#fe9931]"
+          />
+          <select
+            value={ordStatusFilter}
+            onChange={e => setOrdStatusFilter(e.target.value)}
+            aria-label="تصفية بحالة الطلب"
+            className="px-3 py-2 rounded-xl border border-gray-200 bg-white text-xs font-semibold"
+          >
+            <option value="all">كل الحالات</option>
+            {['pending', 'confirmed', 'processing', 'shipped', 'out_for_delivery', 'delivered', 'cancelled'].map(st => (
+              <option key={st} value={st}>{st}</option>
+            ))}
+          </select>
         </div>
 
         {waAlert && !waOrder && (
@@ -204,15 +260,18 @@ export const OrdersCrmSupportPanel: React.FC<{
           </div>
         )}
 
+        {ordLoading && !pagedOrders ? (
+          <AdminTableSkeleton rows={6} />
+        ) : (
         <div className="bg-white border rounded-2xl overflow-x-auto">
           <table className="w-full text-xs text-right">
             <thead className="bg-gray-50 font-bold text-gray-500">
               <tr><th className="p-3">رقم الطلب</th><th className="p-3">العميل</th><th className="p-3">المحافظة</th><th className="p-3">الإجمالي</th><th className="p-3">الدفع</th><th className="p-3">الحالة</th><th className="p-3">تحديث وإشعارات</th></tr>
             </thead>
             <tbody className="divide-y">
-              {orders.length === 0 ? (
-                <tr><td colSpan={7} className="p-8 text-center text-gray-400">لا توجد طلبات حتى الآن.</td></tr>
-              ) : orders.map(o => (
+              {(pagedOrders?.items ?? orders).length === 0 ? (
+                <tr><td colSpan={7} className="p-8 text-center text-gray-400">لا توجد طلبات مطابقة للبحث الحالي.</td></tr>
+              ) : (pagedOrders?.items ?? orders).map(o => (
                 <tr key={o.id}>
                   <td className="p-3 font-bold whitespace-nowrap" dir="ltr">
                     <button
@@ -287,7 +346,33 @@ export const OrdersCrmSupportPanel: React.FC<{
               ))}
             </tbody>
           </table>
+          {(pagedOrders?.totalPages || 1) > 1 && (
+            <div className="p-3 border-t bg-gray-50 flex items-center justify-between text-xs">
+              <span className="text-gray-600 font-semibold">
+                صفحة {ordPage} من {pagedOrders?.totalPages} (الإجمالي: {pagedOrders?.total} طلب)
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={ordPage <= 1}
+                  onClick={() => setOrdPage(p => Math.max(1, p - 1))}
+                  className="px-3 py-1.5 rounded-lg border bg-white font-bold disabled:opacity-40"
+                >
+                  السابق
+                </button>
+                <button
+                  type="button"
+                  disabled={ordPage >= (pagedOrders?.totalPages || 1)}
+                  onClick={() => setOrdPage(p => p + 1)}
+                  className="px-3 py-1.5 rounded-lg border bg-white font-bold disabled:opacity-40"
+                >
+                  التالي
+                </button>
+              </div>
+            </div>
+          )}
         </div>
+        )}
 
         {inspectOrder && (
           <div
@@ -310,6 +395,13 @@ export const OrdersCrmSupportPanel: React.FC<{
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setInvoiceOrder(inspectOrder)}
+                    className="px-3 py-1.5 rounded-full bg-[#252a31] text-white text-xs font-bold hover:bg-black"
+                  >
+                    الفاتورة الإلكترونية QR
+                  </button>
                   <button
                     type="button"
                     onClick={() => navigate('order-details', { orderNumber: inspectOrder.order_number })}
@@ -448,6 +540,10 @@ export const OrdersCrmSupportPanel: React.FC<{
               </div>
             </div>
           </div>
+        )}
+
+        {invoiceOrder && (
+          <EInvoiceModal order={invoiceOrder} settings={settings} onClose={() => setInvoiceOrder(null)} />
         )}
 
         {section === 'fulfillment' && refusals.length > 0 && (

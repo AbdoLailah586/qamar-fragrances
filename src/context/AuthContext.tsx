@@ -42,7 +42,13 @@ interface AuthContextType {
   closeAuthModal: () => void;
   loginWithGoogle: (data: { credential: string }) => Promise<void>;
   loginWithEmail: (email: string, pass: string) => Promise<boolean>;
-  registerWithEmail: (name: string, email: string, pass: string, phone: string) => Promise<boolean>;
+  registerWithEmail: (
+    name: string,
+    email: string,
+    pass: string,
+    phone: string,
+    prefs?: { ageConfirmed?: boolean; marketingOptIn?: boolean }
+  ) => Promise<boolean>;
   pendingSecondFactor: boolean;
   secondFactorInfo: { emailOtpSent?: boolean; totpEnabled?: boolean; maskedEmail?: string; notice?: string } | null;
   completeSecondFactor: (code: string) => Promise<void>;
@@ -50,8 +56,17 @@ interface AuthContextType {
   requestLoginOtp: (email: string) => Promise<any>;
   verifyLoginOtp: (email: string, code: string) => Promise<boolean>;
   sendOtp: (email: string, name?: string) => Promise<any>;
-  verifyOtpAndRegister: (data: { email: string; code: string; name: string; phone: string; password?: string }) => Promise<any>;
+  verifyOtpAndRegister: (data: {
+    email: string;
+    code: string;
+    name: string;
+    phone: string;
+    password?: string;
+    ageConfirmed?: boolean;
+    marketingOptIn?: boolean;
+  }) => Promise<any>;
   logout: () => void;
+  logoutAllDevices: () => Promise<{ success: boolean; error?: string }>;
   updateProfile: (data: Partial<User>) => Promise<{ success: boolean; error?: string }>;
   updateEmail: (newEmail: string) => Promise<{ success: boolean; error?: string }>;
   changePassword: (oldPass: string, newPass: string) => Promise<{ success: boolean; error?: string }>;
@@ -126,6 +141,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useEffect(() => {
     if (!user?.id || typeof window === 'undefined') return;
+    const isPrivileged = user.role === 'admin' || (Array.isArray(user.admin_permissions) && user.admin_permissions.length > 0);
+    if (!isPrivileged) return;
     void refreshAccess();
     const onFocus = () => { void refreshAccess(); };
     window.addEventListener('focus', onFocus);
@@ -133,7 +150,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (document.visibilityState !== 'hidden') void refreshAccess();
     }, 60_000);
     return () => { window.removeEventListener('focus', onFocus); window.clearInterval(timer); };
-  }, [user?.id, refreshAccess]);
+  }, [user?.id, user?.role, refreshAccess]);
 
   useEffect(() => {
     if (user) {
@@ -155,8 +172,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return acceptSignIn(res);
   };
 
-  const registerWithEmail = async (name: string, email: string, pass: string, phone: string) => {
-    const res = await neonDb.registerCustomer(name, email, phone, pass);
+  const registerWithEmail = async (
+    name: string,
+    email: string,
+    pass: string,
+    phone: string,
+    prefs?: { ageConfirmed?: boolean; marketingOptIn?: boolean }
+  ) => {
+    const res = await neonDb.registerCustomer(name, email, phone, pass, prefs);
     return acceptSignIn(res);
   };
 
@@ -188,6 +211,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(null);
     setPendingSecondFactor(false);
     neonDb.logoutSession().catch(() => {});
+  };
+
+  const logoutAllDevices = async () => {
+    const res = await neonDb.logoutAllDevices();
+    if (res?.success) {
+      activeUserId.current = undefined;
+      setUser(null);
+      setPendingSecondFactor(false);
+      removeStorage('qamar_store_user');
+    }
+    return res;
   };
 
   const updateProfile = async (data: Partial<User>) => {
@@ -269,6 +303,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return res;
       },
       logout,
+      logoutAllDevices,
       updateProfile,
       updateEmail,
       changePassword,

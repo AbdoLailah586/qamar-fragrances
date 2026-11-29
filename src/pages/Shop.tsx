@@ -2,7 +2,9 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { SlidersHorizontal, X, ChevronLeft, ChevronRight, ChevronDown } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { ProductCard } from '../components/ProductCard';
+import { ProductGridSkeleton } from '../components/Skeletons';
 import { toArabicDigits } from '../utils/arabicNumbers';
+import { useDebounce } from '../hooks/useDebounce';
 
 const PER_PAGE = 24;
 
@@ -24,8 +26,9 @@ export const Shop: React.FC = () => {
   const [page, setPage] = useState<number>(1);
   const [isFilterOpen, setIsFilterOpen] = useState<boolean>(false);
   const [openAcc, setOpenAcc] = useState<'collections' | 'size' | 'price' | null>('collections');
+  const debouncedSearch = useDebounce(searchQuery, 180);
 
-  useEffect(() => { setPage(1); }, [selectedCategory, searchQuery, selectedSize, minPrice, maxPrice, sortBy]);
+  useEffect(() => { setPage(1); }, [selectedCategory, debouncedSearch, selectedSize, minPrice, maxPrice, sortBy]);
 
   const allSizes = useMemo(() => {
     const set = new Set<string>();
@@ -39,7 +42,7 @@ export const Shop: React.FC = () => {
   }, [products]);
 
   const filtered = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = debouncedSearch.trim().toLowerCase();
     const minP = minPrice !== '' ? Number(minPrice) : null;
     const maxP = maxPrice !== '' ? Number(maxPrice) : null;
 
@@ -63,7 +66,7 @@ export const Shop: React.FC = () => {
     if (sortBy === 'price_desc') return [...list].sort((a, b) => b.price - a.price);
     if (sortBy === 'name_asc') return [...list].sort((a, b) => a.name_ar.localeCompare(b.name_ar, 'ar'));
     return [...list].sort((a, b) => (a.shop_order ?? 9999) - (b.shop_order ?? 9999));
-  }, [products, selectedCategory, searchQuery, selectedSize, minPrice, maxPrice, sortBy]);
+  }, [products, selectedCategory, debouncedSearch, selectedSize, minPrice, maxPrice, sortBy]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PER_PAGE));
   const safePage = Math.min(page, totalPages);
@@ -172,16 +175,7 @@ export const Shop: React.FC = () => {
 
       {/* Product Grid */}
       {isCatalogLoading && products.length === 0 ? (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
-          {Array.from({ length: 12 }).map((_, i) => (
-            <div key={i} className="animate-pulse space-y-3">
-              <div className="aspect-square rounded-xl bg-gray-100" />
-              <div className="h-4 bg-gray-100 rounded w-3/4" />
-              <div className="h-4 bg-gray-100 rounded w-1/3" />
-              <div className="h-10 bg-gray-100 rounded-full" />
-            </div>
-          ))}
-        </div>
+        <ProductGridSkeleton count={12} />
       ) : pageProducts.length === 0 ? (
         <div className="py-20 text-center">
           <p className="text-gray-500 mb-4">لا توجد منتجات مطابقة لخيارات التصفية الحالية.</p>

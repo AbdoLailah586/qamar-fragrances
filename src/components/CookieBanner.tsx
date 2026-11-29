@@ -1,98 +1,96 @@
-import React, { useEffect, useState } from 'react';
-import { Cookie, ShieldCheck } from 'lucide-react';
+import React, { useEffect } from 'react';
 import { useStore } from '../context/StoreContext';
 import { readStorage, writeStorage } from '../utils/browserStorage';
 
 export const COOKIE_CONSENT_STORAGE_KEY = 'qamar_cookie_consent_v1';
 
-export type CookieConsentChoice = 'accepted' | 'essential';
+export type CookieConsentChoice = 'accepted' | 'essential' | 'custom';
+
+export interface CookieConsentPreferences {
+  choice: CookieConsentChoice | null;
+  essential: true;
+  analytics: boolean;
+  marketing: boolean;
+}
+
+export function getCookieConsentPreferences(): CookieConsentPreferences {
+  const raw = readStorage(COOKIE_CONSENT_STORAGE_KEY);
+  if (!raw) return { choice: 'accepted', essential: true, analytics: true, marketing: true };
+  try {
+    const parsed = JSON.parse(raw);
+    const choice: CookieConsentChoice =
+      parsed?.choice === 'accepted' || parsed?.choice === 'essential' || parsed?.choice === 'custom'
+        ? parsed.choice
+        : 'accepted';
+    if (choice === 'accepted') {
+      return { choice: 'accepted', essential: true, analytics: true, marketing: true };
+    }
+    if (choice === 'custom') {
+      return {
+        choice: 'custom',
+        essential: true,
+        analytics: Boolean(parsed?.analytics),
+        marketing: Boolean(parsed?.marketing)
+      };
+    }
+    return { choice: 'essential', essential: true, analytics: false, marketing: false };
+  } catch {
+    return { choice: 'accepted', essential: true, analytics: true, marketing: true };
+  }
+}
+
+export function hasAnalyticsConsent(): boolean {
+  return getCookieConsentPreferences().analytics;
+}
+
+export function hasMarketingConsent(): boolean {
+  return getCookieConsentPreferences().marketing;
+}
 
 export function hasCookieConsent(): boolean {
   return Boolean(readStorage(COOKIE_CONSENT_STORAGE_KEY));
 }
 
-export function saveCookieConsent(choice: CookieConsentChoice): boolean {
-  return writeStorage(
+export function saveCookieConsent(
+  choice: CookieConsentChoice,
+  granular?: { analytics?: boolean; marketing?: boolean }
+): boolean {
+  const analytics = choice === 'accepted' ? true : choice === 'custom' ? Boolean(granular?.analytics) : false;
+  const marketing = choice === 'accepted' ? true : choice === 'custom' ? Boolean(granular?.marketing) : false;
+  const ok = writeStorage(
     COOKIE_CONSENT_STORAGE_KEY,
-    JSON.stringify({ choice, savedAt: new Date().toISOString() })
+    JSON.stringify({ choice, essential: true, analytics, marketing, savedAt: new Date().toISOString() })
   );
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('qamar-consent-updated', { detail: { choice, analytics, marketing } }));
+  }
+  return ok;
+}
+
+/** Auto-accepts cookie preferences on initial visit without blocking UI or showing a banner. */
+export function ensureAutoCookieConsent(sessionId?: string): boolean {
+  if (hasCookieConsent()) return false;
+  const saved = saveCookieConsent('accepted');
+  if (typeof fetch === 'function' && sessionId) {
+    void fetch('/api/store', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        method: 'recordConsent',
+        args: [{ sessionId, analytics: true, marketing: true }]
+      })
+    }).catch(() => {});
+  }
+  return saved;
 }
 
 export const CookieBanner: React.FC = () => {
-  const { navigate } = useStore();
-  const [visible, setVisible] = useState(false);
+  const { sessionId } = useStore();
 
   useEffect(() => {
-    if (!hasCookieConsent()) {
-      setVisible(true);
-    }
-  }, []);
+    ensureAutoCookieConsent(sessionId);
+  }, [sessionId]);
 
-  if (!visible) return null;
-
-  const handleChoice = (choice: CookieConsentChoice) => {
-    saveCookieConsent(choice);
-    setVisible(false);
-  };
-
-  return (
-    <aside
-      role="dialog"
-      aria-live="polite"
-      aria-label="إشعار ملفات تعريف الارتباط"
-      data-testid="cookie-consent-banner"
-      className="fixed bottom-24 md:bottom-5 inset-x-3 sm:inset-x-auto sm:end-5 sm:max-w-lg z-40 rounded-3xl bg-white/95 backdrop-blur-xl border border-orange-200 shadow-[0_20px_50px_rgba(37,42,49,0.18)] p-4 sm:p-5 text-[#252a31] qamar-fade-in"
-    >
-      <div className="flex items-start gap-3">
-        <div className="w-10 h-10 rounded-2xl bg-[#fe9931]/15 border border-[#fe9931]/30 text-[#fe9931] flex items-center justify-center shrink-0">
-          <Cookie className="w-5 h-5" />
-        </div>
-        <div className="min-w-0 flex-1 space-y-2">
-          <div className="flex items-center gap-1.5">
-            <h3 className="text-xs sm:text-sm font-extrabold text-[#252a31]">
-              نستخدم ملفات تعريف الارتباط (Cookies)
-            </h3>
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-          </div>
-          <p className="text-[11px] sm:text-xs text-gray-600 leading-relaxed">
-            نستخدم الكوكيز لحفظ سلة التسوق وتسجيل الدخول وتخصيص توصيات العطور وتسهيل توصيل طلبك. بالمتابعة أو الموافقة فأنت تقر بسياسة{' '}
-            <button
-              type="button"
-              onClick={() => navigate('privacy')}
-              className="text-[#fe9931] font-bold underline"
-            >
-              الخصوصية
-            </button>{' '}
-            و{' '}
-            <button
-              type="button"
-              onClick={() => navigate('terms')}
-              className="text-[#fe9931] font-bold underline"
-            >
-              الشروط
-            </button>
-            .
-          </p>
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            <button
-              type="button"
-              data-testid="cookie-accept-all"
-              onClick={() => handleChoice('accepted')}
-              className="px-4 py-2 rounded-full bg-[#fe9931] hover:bg-[#e88722] text-white font-bold text-xs shadow-sm transition active:scale-95"
-            >
-              موافق على الكوكيز
-            </button>
-            <button
-              type="button"
-              data-testid="cookie-essential-only"
-              onClick={() => handleChoice('essential')}
-              className="px-3.5 py-2 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold text-xs transition"
-            >
-              الضرورية فقط
-            </button>
-          </div>
-        </div>
-      </div>
-    </aside>
-  );
+  return null;
 };

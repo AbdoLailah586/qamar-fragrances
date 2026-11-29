@@ -1,13 +1,17 @@
 import { ipAddress, next } from '@vercel/functions';
 import {
   SHIELD_COOKIE_NAME,
+  SHIELD_HEADER_NAME,
   buildShieldInterstitialHtml,
   checkEdgeMemoryRate,
   createChallengePayload,
   extractCookie,
   isBotOrLoadToolUa,
+  isInAppBrowserUa,
+  isSocialOgPreviewCrawlerUa,
   isVerifiedGoodCrawlerUa,
   mintShieldCookieValue,
+  resolveRuntimeEdgeSecret,
   verifyPowSolution,
   verifyShieldCookieValue
 } from './lib/edgeShield.js';
@@ -16,8 +20,11 @@ export const config = {
   matcher: ['/((?!assets/|149e9513-|favicon\\.|sw\\.js$|manifest\\.webmanifest$|offline\\.html$).*)']
 };
 
-function getShieldSecret() {
-  return process.env.SHIELD_SECRET || process.env.SESSION_SECRET || 'qamar-edge-shield-2026-hmac-salt';
+const SENSITIVE_PATH_RE =
+  /(?:^\/(?:\.env|\.git|migrations|scripts|server|lib|tests|backups|data)(?:\/|$|\.)|\.(?:sql|env|bak|log|pem|key|map)$)/i;
+
+async function getShieldSecret() {
+  return resolveRuntimeEdgeSecret(typeof process !== 'undefined' ? process.env : {});
 }
 
 function getClientIp(request) {
@@ -58,21 +65,68 @@ function tooManyResponse(isApi, retryAfterSec) {
   });
 }
 
+function hasSameHostOriginOrReferer(request, url) {
+  const targetHost = url.host.toLowerCase();
+  for (const headerName of ['origin', 'referer']) {
+    const raw = request.headers.get(headerName);
+    if (!raw) continue;
+    try {
+      if (new URL(raw).host.toLowerCase() === targetHost) return true;
+    } catch {}
+  }
+  return false;
+}
+
+function isSuspiciousApiClient(request, url, ua) {
+  const acceptLang = request.headers.get('accept-language');
+  const secFetchSite = request.headers.get('sec-fetch-site');
+  const secFetchMode = request.headers.get('sec-fetch-mode');
+  const sameHostRef = hasSameHostOriginOrReferer(request, url);
+  const inAppBrowser = isInAppBrowserUa(ua);
+
+  // Modern browsers send Sec-Fetch-* on same-origin fetch()
+  if (secFetchSite || secFetchMode) {
+    return !acceptLang && !sameHostRef && !inAppBrowser;
+  }
+  // iOS WKWebView (<16.4) & Facebook/Instagram in-app WebViews frequently omit Sec-Fetch-* headers
+  if (inAppBrowser && (acceptLang || sameHostRef)) {
+    return false;
+  }
+  // Classic browsers / WebViews sending both Accept-Language and same-host Referer/Origin
+  if (acceptLang && sameHostRef) {
+    return false;
+  }
+  return true;
+}
+
 export default async function middleware(request) {
   const url = new URL(request.url);
   const path = url.pathname;
   const method = request.method.toUpperCase();
   const ua = request.headers.get('user-agent') || '';
   const ip = getClientIp(request);
-  const secret = getShieldSecret();
+  const secret = await getShieldSecret();
 
-  // 1. Payment gateway webhooks & health checks rely on cryptographic HMAC verification inside their handlers
-  if (path === '/api/payment-callback' || path === '/api/health') {
+  // 0. Hard-block probes for sensitive dotfiles, migrations, scripts, or source maps
+  if (SENSITIVE_PATH_RE.test(path)) {
+    return new Response('Not Found', { status: 404, headers: { 'Cache-Control': 'no-store' } });
+  }
+
+  // 1. Payment gateway webhooks, health checks, and background cron endpoints use cryptographic verification inside handlers
+  if (path === '/api/payment-callback' || path === '/api/health' || path.startsWith('/api/cron/')) {
     return next();
   }
 
-  // 2. Meta feed / sitemap / robots (meta-feed enforces secret token; rate-limited cleanly at Edge)
-  if (path === '/sitemap.xml' || path === '/robots.txt' || path === '/meta-feed.csv' || path === '/meta-feed.xml' || path.startsWith('/api/meta-feed') || path === '/api/sitemap') {
+  // 2. Meta/Merchant feeds, sitemap, robots (rate-limited at Edge)
+  if (
+    path === '/sitemap.xml' ||
+    path === '/robots.txt' ||
+    path === '/meta-feed.csv' ||
+    path === '/meta-feed.xml' ||
+    path === '/google-merchant-feed.xml' ||
+    path.startsWith('/api/meta-feed') ||
+    path === '/api/sitemap'
+  ) {
     const rate = checkEdgeMemoryRate(`feed:${ip}`, 30, 60_000);
     if (!rate.allowed) return tooManyResponse(true, rate.retryAfterSec);
     return next();
@@ -82,17 +136,23 @@ export default async function middleware(request) {
   const isMediaGet = path === '/api/media' && (method === 'GET' || method === 'HEAD');
   const isImage = path.startsWith('/qamar-images/') || path.startsWith('/pwa/') || isMediaGet;
   const cookieHeader = request.headers.get('cookie') || '';
-  const shieldCookie = extractCookie(cookieHeader, SHIELD_COOKIE_NAME);
+  const shieldToken = request.headers.get(SHIELD_HEADER_NAME) || extractCookie(cookieHeader, SHIELD_COOKIE_NAME);
 
-  // 3. Proof-of-Work verification endpoint handled purely at the Edge (never hits serverless/DB)
+  // 3. Proof-of-Work challenge & verification endpoint handled purely at the Edge
   if (path === '/__qamar_shield') {
-    if (method !== 'POST') return jsonBlock(405, { error: 'Method Not Allowed' });
-    const rate = checkEdgeMemoryRate(`pow:${ip}`, 15, 60_000);
-    if (!rate.allowed) return tooManyResponse(true, rate.retryAfterSec);
     if (isBotOrLoadToolUa(ua)) {
       return jsonBlock(403, { error: 'Blocked automated client', code: 'BOT_BLOCKED' });
     }
-    let body: Record<string, any> = {};
+    if (method === 'GET') {
+      const rate = checkEdgeMemoryRate(`pow_get:${ip}`, 20, 60_000);
+      if (!rate.allowed) return tooManyResponse(true, rate.retryAfterSec);
+      const challenge = await createChallengePayload(secret, ua);
+      return jsonBlock(200, challenge);
+    }
+    if (method !== 'POST') return jsonBlock(405, { error: 'Method Not Allowed' });
+    const rate = checkEdgeMemoryRate(`pow:${ip}`, 15, 60_000);
+    if (!rate.allowed) return tooManyResponse(true, rate.retryAfterSec);
+    let body = {};
     try {
       body = (await request.json()) || {};
     } catch {
@@ -111,7 +171,7 @@ export default async function middleware(request) {
     }
     const token = await mintShieldCookieValue(secret, ua);
     const secureFlag = url.protocol === 'https:' ? '; Secure' : '';
-    return new Response(JSON.stringify({ ok: true }), {
+    return new Response(JSON.stringify({ ok: true, token }), {
       status: 200,
       headers: {
         'Content-Type': 'application/json; charset=utf-8',
@@ -132,7 +192,7 @@ export default async function middleware(request) {
     });
   }
 
-  // 5. Verified search & social preview crawlers (Googlebot, Meta OG, WhatsApp) allowed on public HTML/images ONLY
+  // 5. Verified search & social preview crawlers (Googlebot, Meta OG, WhatsApp crawler) allowed on public HTML/images ONLY
   const goodCrawler = isVerifiedGoodCrawlerUa(ua);
   if (goodCrawler) {
     if (isApi && !path.startsWith('/api/og-product') && !isMediaGet) {
@@ -145,7 +205,7 @@ export default async function middleware(request) {
     if (!botRate.allowed) return tooManyResponse(false, botRate.retryAfterSec);
     if (
       (path.startsWith('/ar/product/') || path.startsWith('/en/product/') || path.startsWith('/product/')) &&
-      /whatsapp|facebookexternalhit|facebot|instagram|twitterbot|telegrambot|linkedinbot|slackbot|discordbot|pinterest|applebot|bingbot|google-structured-data-testing-tool/i.test(ua)
+      isSocialOgPreviewCrawlerUa(ua)
     ) {
       const parts = url.pathname.split('/').filter(Boolean);
       const allIdx = parts.indexOf('all');
@@ -160,13 +220,18 @@ export default async function middleware(request) {
   }
 
   // 6. Edge burst rate limits per route class
+  let apiBurstTriggered = false;
+  let pageBurstTriggered = false;
+
   if (path === '/api/send-otp' || path === '/api/verify-otp' || path === '/api/google-auth') {
     const authRate = checkEdgeMemoryRate(`edgeauth:${ip}`, 15, 60_000);
     if (!authRate.allowed) return tooManyResponse(true, authRate.retryAfterSec);
+    if (authRate.count >= 6) apiBurstTriggered = true;
   } else if (path.startsWith('/api/store')) {
     const isPost = method === 'POST';
     const apiRate = checkEdgeMemoryRate(`edgeapi:${isPost ? 'w' : 'r'}:${ip}`, isPost ? 45 : 90, 60_000);
     if (!apiRate.allowed) return tooManyResponse(true, apiRate.retryAfterSec);
+    if (apiRate.count >= (isPost ? 25 : 45)) apiBurstTriggered = true;
   } else if (isImage) {
     const imgRate = checkEdgeMemoryRate(`edgeimg:${ip}`, 220, 60_000);
     if (!imgRate.allowed) return tooManyResponse(false, imgRate.retryAfterSec);
@@ -174,23 +239,25 @@ export default async function middleware(request) {
   } else {
     const pageRate = checkEdgeMemoryRate(`edgepage:${ip}`, 90, 60_000);
     if (!pageRate.allowed) return tooManyResponse(false, pageRate.retryAfterSec);
+    if (pageRate.count >= 35) pageBurstTriggered = true;
   }
 
-  // 7. Verify HMAC-signed Edge Browser Shield Cookie (stops k6 even if User-Agent is spoofed!)
-  const hasShield = await verifyShieldCookieValue(shieldCookie, secret, ua);
+  // 7. Conditional Edge Proof-of-Work Shield:
+  // Normal shoppers (including Facebook/Instagram in-app browsers) open the storefront instantaneously (0ms LCP penalty!).
+  // Challenge is enforced ONLY when abnormal burst pressure or suspicious non-browser API headers appear.
+  const hasShield = shieldToken ? await verifyShieldCookieValue(shieldToken, secret, ua) : false;
 
-  if (isApi) {
-    if (!hasShield) {
+  if (isApi && !path.startsWith('/api/og-product') && !isMediaGet) {
+    if (!hasShield && (apiBurstTriggered || isSuspiciousApiClient(request, url, ua))) {
       return jsonBlock(403, {
-        error: 'يرجى تحديث الصفحة للتحقق الأمني من المتصفح قبل استدعاء API المتجر.',
+        error: 'يرجى إتمام التحقق الأمني للمتصفح قبل متابعة الطلب.',
         code: 'SHIELD_CHALLENGE_REQUIRED'
       });
     }
     return next();
   }
 
-  // 8. Browser Proof-of-Work Interstitial for first-visit unverified storefront HTML requests
-  if (['GET', 'HEAD'].includes(method) && !hasShield && !isImage) {
+  if (['GET', 'HEAD'].includes(method) && !hasShield && !isImage && pageBurstTriggered) {
     const accept = request.headers.get('accept') || '';
     if (accept.includes('text/html') || accept === '*/*' || !accept) {
       const challenge = await createChallengePayload(secret, ua);

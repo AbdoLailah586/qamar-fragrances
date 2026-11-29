@@ -9,6 +9,8 @@ import { neonDb } from '../../services/neonDb';
 import { formatEGP } from '../../utils/arabicNumbers';
 import { whatsappUrl } from '../../utils/whatsappService';
 import { ADMIN_SECTIONS, OWNER_EMAIL } from '../../../lib/access.js';
+import { AdminTableSkeleton } from '../../components/Skeletons';
+import { useDebounce } from '../../hooks/useDebounce';
 
 interface RecentViewItem {
   product_id: string;
@@ -102,6 +104,9 @@ export const UsersCrmPanel: React.FC = () => {
   const [guests, setGuests] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebounce(search, 200);
+  const [userPage, setUserPage] = useState(1);
+  const [guestPage, setGuestPage] = useState(1);
   const [userFilter, setUserFilter] = useState<'all' | 'staff' | 'customers' | 'with_cart' | 'with_orders'>('all');
   const [guestFilter, setGuestFilter] = useState<'all' | 'meta' | 'tiktok' | 'google' | 'with_cart' | 'identified'>('all');
   const [banner, setBanner] = useState<{ ok: boolean; text: string } | null>(null);
@@ -279,7 +284,7 @@ export const UsersCrmPanel: React.FC = () => {
   }, [guests]);
 
   const filteredUsers = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = debouncedSearch.trim().toLowerCase();
     return users.filter(u => {
       if (userFilter === 'staff' && !(u.role === 'admin' || (u.admin_permissions || []).length > 0)) return false;
       if (userFilter === 'customers' && (u.role === 'admin' || (u.admin_permissions || []).length > 0)) return false;
@@ -293,10 +298,10 @@ export const UsersCrmPanel: React.FC = () => {
         String(u.source_label || '').toLowerCase().includes(q)
       );
     });
-  }, [users, search, userFilter]);
+  }, [users, debouncedSearch, userFilter]);
 
   const filteredGuests = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = debouncedSearch.trim().toLowerCase();
     return guests.filter(g => {
       const ch = String(g.source_channel || 'direct').toLowerCase();
       if (guestFilter === 'meta' && !ch.startsWith('facebook') && !ch.startsWith('instagram')) return false;
@@ -313,7 +318,20 @@ export const UsersCrmPanel: React.FC = () => {
         String(g.utm_campaign || '').toLowerCase().includes(q)
       );
     });
-  }, [guests, search, guestFilter]);
+  }, [guests, debouncedSearch, guestFilter]);
+
+  useEffect(() => { setUserPage(1); setGuestPage(1); }, [debouncedSearch, userFilter, guestFilter]);
+  const USERS_PER_PAGE = 50;
+  const userTotalPages = Math.max(1, Math.ceil(filteredUsers.length / USERS_PER_PAGE));
+  const pagedUsers = useMemo(
+    () => filteredUsers.slice((Math.min(userPage, userTotalPages) - 1) * USERS_PER_PAGE, Math.min(userPage, userTotalPages) * USERS_PER_PAGE),
+    [filteredUsers, userPage, userTotalPages]
+  );
+  const guestTotalPages = Math.max(1, Math.ceil(filteredGuests.length / USERS_PER_PAGE));
+  const pagedGuests = useMemo(
+    () => filteredGuests.slice((Math.min(guestPage, guestTotalPages) - 1) * USERS_PER_PAGE, Math.min(guestPage, guestTotalPages) * USERS_PER_PAGE),
+    [filteredGuests, guestPage, guestTotalPages]
+  );
 
   const displayedCartItems = useMemo(() => {
     if (!insightsData?.activeCarts?.length) return [];
@@ -549,11 +567,11 @@ export const UsersCrmPanel: React.FC = () => {
       {crmView === 'registered' && (
         <div className="space-y-3">
           {loading && users.length === 0 ? (
-            <div className="bg-white border rounded-2xl p-10 text-center text-xs text-gray-400">جاري تحميل الحسابات والإحصائيات...</div>
-          ) : filteredUsers.length === 0 ? (
+            <AdminTableSkeleton rows={6} />
+          ) : pagedUsers.length === 0 ? (
             <div className="bg-white border rounded-2xl p-10 text-center text-xs text-gray-400">لا توجد حسابات مطابقة للبحث الحالي.</div>
           ) : (
-            filteredUsers.map(u => {
+            pagedUsers.map(u => {
               const isProtectedOwner = String(u.email || '').toLowerCase() === OWNER_EMAIL;
               const isSelf = currentAdmin?.id === u.id;
               const presence = getRelativePresence(u.last_activity_at || u.last_seen_at);
@@ -708,6 +726,15 @@ export const UsersCrmPanel: React.FC = () => {
               );
             })
           )}
+          {userTotalPages > 1 && (
+            <div className="bg-white border rounded-2xl p-3 flex items-center justify-between text-xs">
+              <span className="text-gray-600 font-semibold">صفحة {userPage} من {userTotalPages} ({filteredUsers.length} حساب)</span>
+              <div className="flex items-center gap-2">
+                <button type="button" disabled={userPage <= 1} onClick={() => setUserPage(p => Math.max(1, p - 1))} className="px-3 py-1.5 rounded-lg border font-bold disabled:opacity-40">السابق</button>
+                <button type="button" disabled={userPage >= userTotalPages} onClick={() => setUserPage(p => p + 1)} className="px-3 py-1.5 rounded-lg border font-bold disabled:opacity-40">التالي</button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -715,11 +742,11 @@ export const UsersCrmPanel: React.FC = () => {
       {crmView === 'guests' && (
         <div className="space-y-3">
           {loading && guests.length === 0 ? (
-            <div className="bg-white border rounded-2xl p-10 text-center text-xs text-gray-400">جاري تحميل بيانات الزوار ومصادر الزيارات...</div>
-          ) : filteredGuests.length === 0 ? (
+            <AdminTableSkeleton rows={6} />
+          ) : pagedGuests.length === 0 ? (
             <div className="bg-white border rounded-2xl p-10 text-center text-xs text-gray-400">لا توجد جلسات زوار مطابقة للبحث الحالي.</div>
           ) : (
-            filteredGuests.map(g => {
+            pagedGuests.map(g => {
               const presence = getRelativePresence(g.last_seen_at);
               const hasCart = Number(g.cart_items_count || 0) > 0;
               const isMobile = String(g.device_type || '').includes('موبايل');
@@ -827,6 +854,15 @@ export const UsersCrmPanel: React.FC = () => {
                 </div>
               );
             })
+          )}
+          {guestTotalPages > 1 && (
+            <div className="bg-white border rounded-2xl p-3 flex items-center justify-between text-xs">
+              <span className="text-gray-600 font-semibold">صفحة {guestPage} من {guestTotalPages} ({filteredGuests.length} زائر)</span>
+              <div className="flex items-center gap-2">
+                <button type="button" disabled={guestPage <= 1} onClick={() => setGuestPage(p => Math.max(1, p - 1))} className="px-3 py-1.5 rounded-lg border font-bold disabled:opacity-40">السابق</button>
+                <button type="button" disabled={guestPage >= guestTotalPages} onClick={() => setGuestPage(p => p + 1)} className="px-3 py-1.5 rounded-lg border font-bold disabled:opacity-40">التالي</button>
+              </div>
+            </div>
           )}
         </div>
       )}
@@ -1204,7 +1240,7 @@ export const UsersCrmPanel: React.FC = () => {
                             {displayedCartItems.map((item: any, idx: number) => (
                               <div key={idx} className="p-3.5 flex items-center justify-between gap-3 bg-white">
                                 <div className="flex items-center gap-3 min-w-0">
-                                  <img src={item.product?.images?.[0] || '/qamar-images/placeholder.svg'} alt={item.product?.name_ar || ''} className="w-12 h-12 rounded-xl object-cover border shrink-0" />
+                                  <img src={item.product?.images?.[0] || '/qamar-images/626c06f2fe557fd9.webp'} alt={item.product?.name_ar || ''} className="w-12 h-12 rounded-xl object-cover border shrink-0" />
                                   <div className="min-w-0">
                                     <p className="font-extrabold text-[#252a31] truncate">{item.product?.name_ar || 'منتج'}</p>
                                     <p className="text-[11px] text-gray-500">الحجم: {item.selectedSize || 'القياسي'} • الكمية: {item.quantity}</p>

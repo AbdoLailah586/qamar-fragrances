@@ -11,13 +11,15 @@ import {
   Check,
   ArrowRight,
   Settings,
-  CheckCircle2
+  CheckCircle2,
+  FileText
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useStore } from '../context/StoreContext';
 import { neonDb } from '../services/neonDb';
 import { formatEGP } from '../utils/arabicNumbers';
 import { buildQamarOrderWhatsAppMessage, whatsappUrl } from '../utils/whatsappService';
+import { EInvoiceModal } from '../components/EInvoiceModal';
 import type { Order } from '../types';
 
 const STATUS_STEPS: { key: string; label: string }[] = [
@@ -48,6 +50,7 @@ export const OrderDetails: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState('');
   const [retrying, setRetrying] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [showInvoice, setShowInvoice] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -57,13 +60,6 @@ export const OrderDetails: React.FC = () => {
       setOrder(null);
       setStatusCode(404);
       setErrorMsg('لم يتم تحديد رقم الطلب.');
-      return;
-    }
-    if (!user) {
-      setLoading(false);
-      setOrder(null);
-      setStatusCode(401);
-      setErrorMsg('يجب تسجيل الدخول بحساب صاحب الطلب أو حساب الإدارة لعرض تفاصيل هذا الطلب.');
       return;
     }
     setLoading(true);
@@ -80,8 +76,13 @@ export const OrderDetails: React.FC = () => {
       .catch((err: any) => {
         if (!active) return;
         setOrder(null);
-        setStatusCode(err?.status || 403);
-        setErrorMsg(err?.message || 'غير مصرح لك بعرض تفاصيل هذا الطلب.');
+        setStatusCode(err?.status || (!user ? 401 : 403));
+        setErrorMsg(
+          err?.message ||
+            (!user
+              ? 'يجب تسجيل الدخول بحساب صاحب الطلب أو فتح الرابط من المتصفح الذي أنشأ الطلب لعرض التفاصيل.'
+              : 'غير مصرح لك بعرض تفاصيل هذا الطلب.')
+        );
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -347,6 +348,12 @@ export const OrderDetails: React.FC = () => {
           <div className="pt-2 border-t border-gray-100 space-y-1 text-xs text-gray-600">
             <div className="flex justify-between"><span>المجموع الفرعي:</span><span>{formatEGP(order.subtotal)}</span></div>
             <div className="flex justify-between"><span>رسوم الشحن:</span><span>{formatEGP(order.shipping_fee)}</span></div>
+            {Number(order.vat_rate || 0) > 0 && (
+              <div className="flex justify-between">
+                <span>ضريبة القيمة المضافة ({order.vat_rate}%):</span>
+                <span>{formatEGP(Number(order.vat_amount || 0))}</span>
+              </div>
+            )}
             <div className="flex justify-between text-base font-extrabold text-[#252a31] pt-1">
               <span>الإجمالي:</span>
               <span className="text-[#fe9931]">{formatEGP(order.total)}</span>
@@ -354,6 +361,14 @@ export const OrderDetails: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setShowInvoice(true)}
+              className="px-4 py-2 rounded-full bg-[#252a31] hover:bg-black text-white text-xs font-bold flex items-center gap-1.5"
+            >
+              <FileText className="w-3.5 h-3.5 text-[#fe9931]" />
+              <span>الفاتورة الإلكترونية QR</span>
+            </button>
             {canRetryOnline && (
               <button
                 type="button"
@@ -404,6 +419,9 @@ export const OrderDetails: React.FC = () => {
           ))}
         </div>
       </div>
+      {showInvoice && (
+        <EInvoiceModal order={order} settings={settings} onClose={() => setShowInvoice(false)} />
+      )}
     </main>
   );
 };

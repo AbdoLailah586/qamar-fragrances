@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { normalizePhone } from '../src/utils/deliveryAddress.js';
+import { decryptSecret } from '../lib/security.js';
 import type { Order, StoreSettings, WhatsAppAutoTriggers, WhatsAppNotificationType, WhatsAppTemplates } from '../src/types.js';
 
 export type WhatsAppAutoTriggerKey = keyof WhatsAppAutoTriggers;
@@ -397,7 +398,7 @@ export function resolveAdminAlertRecipients(settings?: any): string[] {
 export function resolveCrmConfig(settings?: any) {
   const baseUrl = String(settings?.whatsapp_automation_url || process.env.WHATSAPP_CRM_URL || '').trim().replace(/\/+$/, '');
   const email = String(settings?.whatsapp_automation_email || process.env.WHATSAPP_CRM_EMAIL || '').trim();
-  const password = String(settings?.whatsapp_automation_pass || process.env.WHATSAPP_CRM_PASSWORD || '');
+  const password = decryptSecret(String(settings?.whatsapp_automation_pass || process.env.WHATSAPP_CRM_PASSWORD || ''));
   const triggers = resolveWhatsAppAutoTriggers(settings);
   return {
     baseUrl,

@@ -32,18 +32,24 @@ export const Footer: React.FC = () => {
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs font-semibold text-gray-500">
-          <button type="button" onClick={() => navigate('terms')} className="hover:text-[#fe9931] transition">
+        <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs font-semibold text-gray-600">
+          <button type="button" onClick={() => navigate('terms')} className="hover:text-[#b45309] transition">
             شروط الاستخدام
           </button>
-          <button type="button" onClick={() => navigate('privacy')} className="hover:text-[#fe9931] transition">
+          <button type="button" onClick={() => navigate('privacy')} className="hover:text-[#b45309] transition">
             سياسة الخصوصية
           </button>
-          <button type="button" onClick={() => navigate('refund')} className="hover:text-[#fe9931] transition">
+          <button type="button" onClick={() => navigate('refund')} className="hover:text-[#b45309] transition">
             الاستبدال والاسترجاع
           </button>
-          <button type="button" onClick={() => navigate('shipping')} className="hover:text-[#fe9931] transition">
+          <button type="button" onClick={() => navigate('shipping')} className="hover:text-[#b45309] transition">
             الشحن والتوصيل
+          </button>
+          <button type="button" onClick={() => navigate('report-breach')} className="hover:text-red-700 transition">
+            الإبلاغ عن حادث أمني
+          </button>
+          <button type="button" onClick={() => navigate('unsubscribe')} className="hover:text-[#b45309] transition">
+            إلغاء الاشتراك التسويقي
           </button>
         </div>
 
@@ -51,9 +57,17 @@ export const Footer: React.FC = () => {
 
         <InstallAppButton />
 
-        <p className="text-xs text-gray-400">
-          {settings.address_ar} • {settings.phone}
-        </p>
+        <div className="space-y-1 text-xs text-gray-500">
+          <p>{settings.address_ar} • {settings.phone}</p>
+          {(settings.legal_entity_name || settings.commercial_register || settings.tax_id) && (
+            <p className="text-[11px] text-gray-500 font-semibold">
+              {settings.legal_entity_name ? `${settings.legal_entity_name} • ` : ''}
+              {settings.commercial_register ? `سجل تجاري: ${settings.commercial_register}` : ''}
+              {settings.commercial_register && settings.tax_id ? ' • ' : ''}
+              {settings.tax_id ? `بطاقة ضريبية: ${settings.tax_id}` : ''}
+            </p>
+          )}
+        </div>
       </div>
     </footer>
   );

@@ -1,5 +1,4 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import * as XLSX from 'xlsx';
 import { Sparkles, Boxes, Download, Upload, Star, Eye, EyeOff, Copy, Trash2, Edit3, Plus, Check, X, Link2, ImagePlus, FolderPlus, ArrowUp } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { neonDb } from '../../services/neonDb';
@@ -161,29 +160,52 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
     URL.revokeObjectURL(url);
   };
 
-  const exportXlsx = () => {
-    const data = filtered.map(p => ({
-      'المعرف': p.id,
-      'اسم العطر': p.name_ar,
-      'الدار': p.brand,
-      'القسم': p.category,
-      'أقل سعر': p.price,
-      'التكلفة': p.cost_price ?? 0,
-      'المخزون': p.stock,
-      'الأحجام': (p.size_options || []).join(' / ')
+  const exportXlsx = async () => {
+    const { default: writeXlsxFile } = await import('write-excel-file/browser');
+    const headers = ['المعرف', 'اسم العطر', 'الدار', 'القسم', 'أقل سعر', 'التكلفة', 'المخزون', 'الأحجام'].map(v => ({
+      value: v,
+      fontWeight: 'bold' as const
     }));
-    const ws = XLSX.utils.json_to_sheet(data);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Qamar Inventory');
-    XLSX.writeFile(wb, `qamar-inventory-${new Date().toISOString().slice(0, 10)}.xlsx`);
+    const rows = filtered.map(p => [
+      { value: p.id, type: String },
+      { value: p.name_ar, type: String },
+      { value: p.brand, type: String },
+      { value: p.category, type: String },
+      { value: Number(p.price || 0), type: Number },
+      { value: Number(p.cost_price ?? 0), type: Number },
+      { value: Number(p.stock || 0), type: Number },
+      { value: (p.size_options || []).join(' / '), type: String }
+    ]);
+    await writeXlsxFile([headers, ...rows] as any, {
+      sheet: 'Qamar Inventory',
+      rightToLeft: true
+    }).toFile(`qamar-inventory-${new Date().toISOString().slice(0, 10)}.xlsx`);
   };
 
   const importExcel = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const buf = await file.arrayBuffer();
-    const wb = XLSX.read(buf);
-    const rows: any[] = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);
+    let rows: Record<string, any>[] = [];
+    if (file.name.toLowerCase().endsWith('.csv')) {
+      const text = await file.text();
+      const lines = text.split(/\r?\n/).filter(Boolean);
+      if (lines.length >= 2) {
+        const headers = lines[0].split(',').map(h => h.replace(/^"|"$/g, '').trim());
+        rows = lines.slice(1).map(line => {
+          const cols = line.split(',').map(c => c.replace(/^"|"$/g, '').trim());
+          return Object.fromEntries(headers.map((h, idx) => [h, cols[idx] ?? '']));
+        });
+      }
+    } else {
+      const { readSheet } = await import('read-excel-file/browser');
+      const sheetRows = await readSheet(file);
+      if (sheetRows.length >= 2) {
+        const headers = sheetRows[0].map(h => String(h ?? '').trim());
+        rows = sheetRows.slice(1).map(row =>
+          Object.fromEntries(headers.map((h, idx) => [h, row[idx] ?? '']))
+        );
+      }
+    }
     const mapped: Product[] = rows.filter(r => r['اسم العطر'] || r.name_ar).map((r, i) => ({
       id: String(r['المعرف'] || r.id || `Product_import_${Date.now()}_${i}`),
       handle: String(r['اسم العطر'] || r.name_ar),
@@ -259,7 +281,7 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
           </button>
           <label className="px-4 py-2 rounded-xl bg-[#fe9931] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer">
             <Upload className="w-3.5 h-3.5" /> استيراد Excel
-            <input type="file" accept=".xlsx,.xls,.csv" onChange={importExcel} className="hidden" />
+            <input type="file" accept=".xlsx,.csv" onChange={importExcel} className="hidden" />
           </label>
         </div>
       </div>

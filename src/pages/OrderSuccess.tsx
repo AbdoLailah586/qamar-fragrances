@@ -1,14 +1,16 @@
 import React, { useMemo, useState } from 'react';
-import { CheckCircle2, MessageCircle, Search, AlertTriangle, Clock, RotateCcw } from 'lucide-react';
+import { CheckCircle2, MessageCircle, Search, AlertTriangle, Clock, RotateCcw, FileText } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { neonDb } from '../services/neonDb';
 import { formatEGP } from '../utils/arabicNumbers';
 import { buildQamarOrderWhatsAppMessage, whatsappUrl } from '../utils/whatsappService';
+import { EInvoiceModal } from '../components/EInvoiceModal';
 
 export const OrderSuccess: React.FC = () => {
   const { currentOrder, orders, settings, navigate } = useStore();
   const [retrying, setRetrying] = useState(false);
   const [retryError, setRetryError] = useState('');
+  const [showInvoice, setShowInvoice] = useState(false);
 
   const urlPaymentState = useMemo(() => {
     if (typeof window === 'undefined') return { orderParam: '', paymentParam: '', reasonParam: '', retryToken: '' };
@@ -172,6 +174,16 @@ export const OrderSuccess: React.FC = () => {
               عرض تفاصيل الطلب
             </button>
           )}
+          {displayOrder && (
+            <button
+              type="button"
+              onClick={() => setShowInvoice(true)}
+              className="px-6 py-3 rounded-full border border-gray-300 bg-white hover:border-[#fe9931] text-[#252a31] font-bold text-sm flex items-center gap-2"
+            >
+              <FileText className="w-4 h-4 text-[#b45309]" />
+              <span>الفاتورة الإلكترونية QR</span>
+            </button>
+          )}
           <button type="button" onClick={() => navigate('track-order')}
             className="px-6 py-3 rounded-full border border-gray-300 text-[#252a31] font-bold text-sm flex items-center gap-2">
             <Search className="w-4 h-4" />
@@ -182,6 +194,9 @@ export const OrderSuccess: React.FC = () => {
           <p className="text-xs font-bold text-red-600">{retryError}</p>
         )}
       </div>
+      {showInvoice && displayOrder && (
+        <EInvoiceModal order={displayOrder} settings={settings} onClose={() => setShowInvoice(false)} />
+      )}
     </main>
   );
 };

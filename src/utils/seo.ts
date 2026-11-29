@@ -120,7 +120,7 @@ export function buildProductJsonLd(origin: string, product: Product, settings: P
   const prices = (product.variants || []).map(v => Number(v.price)).filter(n => Number.isFinite(n) && n > 0);
   const lowPrice = prices.length ? Math.min(...prices) : Number(product.price || 0);
   const highPrice = prices.length ? Math.max(...prices) : Number(product.price || 0);
-  const approvedReviews = reviews.filter(r => r.status === 'approved' || Number(r.rating) >= 1);
+  const approvedReviews = reviews.filter(r => r.status === 'approved' && Number(r.rating) >= 1 && Number(r.rating) <= 5);
 
   const schema: Record<string, any> = {
     '@context': 'https://schema.org',

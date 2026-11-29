@@ -8,28 +8,150 @@ import type {
   FragranceNotesEntry
 } from '../types';
 
-function maybeHealEdgeShield(status: number, data: any) {
-  if (status === 403 && data?.code === 'SHIELD_CHALLENGE_REQUIRED' && typeof window !== 'undefined') {
-    try {
-      const last = Number(sessionStorage.getItem('qamar_shield_reload') || 0);
-      if (!last || Date.now() - last > 10_000) {
-        sessionStorage.setItem('qamar_shield_reload', String(Date.now()));
-        window.location.reload();
+let shieldSolvePromise: Promise<boolean> | null = null;
+let cachedShieldToken = '';
+const SHIELD_STORAGE_KEY = '__qamar_shield_tok';
+const inFlightPublicGets = new Map<string, Promise<any>>();
+
+function readStoredShieldToken(): string {
+  if (cachedShieldToken) return cachedShieldToken;
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      const saved = window.sessionStorage.getItem(SHIELD_STORAGE_KEY) || '';
+      if (saved) {
+        cachedShieldToken = saved;
+        return saved;
       }
-    } catch {}
+    }
+  } catch {}
+  return '';
+}
+
+function saveShieldToken(token: string) {
+  if (!token) return;
+  cachedShieldToken = token;
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      window.sessionStorage.setItem(SHIELD_STORAGE_KEY, token);
+    }
+  } catch {}
+}
+
+function createTimeoutSignal(ms = 15000): { signal?: AbortSignal; cleanup: () => void } {
+  if (typeof AbortController === 'undefined') return { cleanup: () => {} };
+  const ctrl = new AbortController();
+  const id = setTimeout(() => ctrl.abort(), ms);
+  return { signal: ctrl.signal, cleanup: () => clearTimeout(id) };
+}
+
+function hasZeroBits(bytes: Uint8Array, difficulty: number): boolean {
+  const fullBytes = Math.floor(difficulty / 8);
+  const remBits = difficulty % 8;
+  for (let i = 0; i < fullBytes; i += 1) {
+    if (bytes[i] !== 0) return false;
+  }
+  if (remBits > 0) {
+    const mask = (0xff << (8 - remBits)) & 0xff;
+    if ((bytes[fullBytes] & mask) !== 0) return false;
+  }
+  return true;
+}
+
+async function solveEdgeShieldSilently(): Promise<boolean> {
+  if (typeof window === 'undefined' || !window.crypto?.subtle) return false;
+  if (shieldSolvePromise) return shieldSolvePromise;
+  shieldSolvePromise = (async () => {
+    try {
+      const chalRes = await fetch('/__qamar_shield', { method: 'GET', credentials: 'same-origin' });
+      if (!chalRes.ok) return false;
+      const chal = await chalRes.json();
+      const seed = String(chal?.seed || '');
+      const expiresAt = Number(chal?.expiresAt || 0);
+      const difficulty = Math.max(4, Math.min(20, Number(chal?.difficulty || 10)));
+      const sig = String(chal?.sig || '');
+      if (!seed || !sig || !expiresAt) return false;
+
+      const enc = new TextEncoder();
+      let foundNonce = -1;
+      for (let nonce = 0; nonce < 50000; nonce += 1) {
+        const buf = await window.crypto.subtle.digest('SHA-256', enc.encode(`${seed}:${nonce}`));
+        if (hasZeroBits(new Uint8Array(buf), difficulty)) {
+          foundNonce = nonce;
+          break;
+        }
+      }
+      if (foundNonce < 0) return false;
+
+      const verifyRes = await fetch('/__qamar_shield', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ seed, expiresAt, sig, nonce: String(foundNonce) })
+      });
+      if (!verifyRes.ok) return false;
+      try {
+        const payload = await verifyRes.json();
+        if (payload?.token) saveShieldToken(String(payload.token));
+      } catch {}
+      return true;
+    } catch {
+      return false;
+    } finally {
+      shieldSolvePromise = null;
+    }
+  })();
+  return shieldSolvePromise;
+}
+
+async function fetchJsonWithShield(
+  url: string,
+  init: RequestInit,
+  timeoutMs = 15000,
+  retriedShield = false
+): Promise<{ response: Response; data: any }> {
+  const { signal, cleanup } = createTimeoutSignal(timeoutMs);
+  try {
+    const headers = new Headers(init.headers);
+    const shieldTok = readStoredShieldToken();
+    if (shieldTok) headers.set('x-qamar-shield', shieldTok);
+    const response = await fetch(url, {
+      ...init,
+      credentials: init.credentials ?? 'same-origin',
+      headers,
+      signal
+    });
+    let data: any = {};
+    try {
+      data = await response.json();
+    } catch {
+      data = {};
+    }
+    if (
+      !response.ok &&
+      !retriedShield &&
+      response.status === 403 &&
+      (data?.code === 'SHIELD_CHALLENGE_REQUIRED' || (data?.code === 'BOT_BLOCKED' && !shieldTok))
+    ) {
+      const solved = await solveEdgeShieldSilently();
+      if (solved) return fetchJsonWithShield(url, init, timeoutMs, true);
+    }
+    return { response, data };
+  } finally {
+    cleanup();
   }
 }
 
-async function callStore(method: string, args: any[] = []) {
-  const response = await fetch('/api/store', {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ method, args })
-  });
-  const data = await response.json();
+async function callStore(method: string, args: any[] = []): Promise<any> {
+  const { response, data } = await fetchJsonWithShield(
+    '/api/store',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ method, args })
+    },
+    method === 'bulkInsertProducts' ? 30000 : 15000
+  );
   if (!response.ok) {
-    maybeHealEdgeShield(response.status, data);
     throw Object.assign(new Error(data.error || 'تعذر تنفيذ الطلب. راجع صلاحية حسابك.'), {
       code: data.code,
       status: response.status
@@ -38,24 +160,34 @@ async function callStore(method: string, args: any[] = []) {
   return data.result;
 }
 
-async function callPublicStoreGet(method: string, query: Record<string, string | number | undefined> = {}) {
+async function callPublicStoreGet(
+  method: string,
+  query: Record<string, string | number | undefined> = {}
+): Promise<any> {
   const searchParams = new URLSearchParams({ method });
   for (const [k, v] of Object.entries(query)) {
     if (v !== undefined && v !== '') searchParams.set(k, String(v));
   }
-  const response = await fetch(`/api/store?${searchParams.toString()}`, {
-    method: 'GET',
-    credentials: 'same-origin'
-  });
-  const data = await response.json();
-  if (!response.ok) {
-    maybeHealEdgeShield(response.status, data);
-    throw Object.assign(new Error(data.error || 'تعذر تنفيذ الطلب.'), {
-      code: data.code,
-      status: response.status
-    });
+  const url = `/api/store?${searchParams.toString()}`;
+  if (inFlightPublicGets.has(url)) {
+    return inFlightPublicGets.get(url)!;
   }
-  return data.result;
+  const promise = (async () => {
+    try {
+      const { response, data } = await fetchJsonWithShield(url, { method: 'GET' }, 15000);
+      if (!response.ok) {
+        throw Object.assign(new Error(data.error || 'تعذر تنفيذ الطلب.'), {
+          code: data.code,
+          status: response.status
+        });
+      }
+      return data.result;
+    } finally {
+      inFlightPublicGets.delete(url);
+    }
+  })();
+  inFlightPublicGets.set(url, promise);
+  return promise;
 }
 
 async function callAction(method: string, args: any[] = []) {
@@ -69,9 +201,20 @@ async function callAction(method: string, args: any[] = []) {
 export const neonDb = {
   async getSession() { return callStore('getSession'); },
   async logoutSession() { return callStore('logout'); },
+  async logoutAllDevices() { return callAction('logoutAllDevices', []); },
+  async getActiveSessions() { return callAction('getActiveSessions', []); },
+  async revokeSession(prefix: string) { return callAction('revokeSession', [prefix]); },
+  async requestPasswordReset(email: string) { return callAction('requestPasswordReset', [email]); },
+  async resetPassword(token: string, newPassword: string) { return callAction('resetPassword', [token, newPassword]); },
   async authenticateUser(email: string, password: string) { return callStore('authenticateUser', [email, password]); },
-  async registerCustomer(name: string, email: string, phone: string, password: string) {
-    return callStore('registerCustomer', [name, email, phone, password]);
+  async registerCustomer(
+    name: string,
+    email: string,
+    phone: string,
+    password: string,
+    prefs?: { ageConfirmed?: boolean; marketingOptIn?: boolean }
+  ) {
+    return callStore('registerCustomer', [name, email, phone, password, prefs]);
   },
   async verifyTotpLogin(_email: string, code: string) { return callStore('completeSecondFactor', [code]); },
   async resendSecondFactorOtp() { return callAction('resendSecondFactorOtp', []); },
@@ -101,12 +244,12 @@ export const neonDb = {
 
   async sendVerificationOtp(email: string, name?: string) {
     try {
-      const res = await fetch('/api/send-otp', {
+      const { data } = await fetchJsonWithShield('/api/send-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, name })
       });
-      return await res.json();
+      return data;
     } catch {
       return { success: false, error: 'تعذر الاتصال بخدمة التحقق من البريد.' };
     }
@@ -114,12 +257,12 @@ export const neonDb = {
 
   async verifyOtpAndCreateUser(data: { email: string; code: string; name: string; phone: string; password?: string }) {
     try {
-      const res = await fetch('/api/verify-otp', {
+      const { data: resData } = await fetchJsonWithShield('/api/verify-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data)
       });
-      return await res.json();
+      return resData;
     } catch {
       return { success: false, error: 'تعذر التحقق من الكود.' };
     }
@@ -127,12 +270,12 @@ export const neonDb = {
 
   async persistGoogleUser(googleUser: { credential: string }) {
     try {
-      const res = await fetch('/api/google-auth', {
+      const { data } = await fetchJsonWithShield('/api/google-auth', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(googleUser)
       });
-      return await res.json();
+      return data;
     } catch {
       return { success: false, error: 'تعذر حفظ بيانات Google.' };
     }
@@ -227,6 +370,12 @@ export const neonDb = {
 
   async createOrder(order: Order): Promise<any> { return callStore('createOrder', [order]); },
   async getOrders(): Promise<Order[]> { return callStore('getOrders', []); },
+  async getOrdersPaginated(params?: { page?: number; limit?: number; search?: string; status?: string; paymentStatus?: string; governorate?: string }) {
+    return callStore('getOrdersPaginated', [params || {}]);
+  },
+  async getUsersPaginated(params?: { page?: number; limit?: number; search?: string; role?: string }) {
+    return callStore('getUsersPaginated', [params || {}]);
+  },
   async trackOrder(number: string, phone: string): Promise<Order | null> { return callStore('trackOrder', [number, phone]); },
   async getOrderDetails(orderNumber: string): Promise<{ order: Order; canAdminManage: boolean; transaction: any }> {
     return callStore('getOrderDetails', [orderNumber]);
@@ -335,5 +484,35 @@ export const neonDb = {
   // Anti-Scraping Shield & Meta Feed Security RPCs
   async getSecurityShieldReport() { return callStore('getSecurityShieldReport', []); },
   async getMetaFeedConfig() { return callStore('getMetaFeedConfig', []); },
-  async rotateMetaFeedToken() { return callAction('rotateMetaFeedToken', []); }
+  async rotateMetaFeedToken() { return callAction('rotateMetaFeedToken', []); },
+
+  // Privacy, Compliance, Telemetry & Ops RPCs
+  async exportMyData() { return callAction('exportMyData', []); },
+  async updatePrivacyPreferences(prefs: { marketingOptIn?: boolean; aiTrainingOptOut?: boolean }) {
+    return callAction('updatePrivacyPreferences', [prefs]);
+  },
+  async recordConsent(prefs: { sessionId?: string; analytics?: boolean; marketing?: boolean; aiTrainingOptOut?: boolean; ageConfirmed?: boolean }) {
+    return callAction('recordConsent', [prefs]);
+  },
+  async unsubscribeMarketing(email: string, reason?: string) {
+    return callAction('unsubscribeMarketing', [email, reason]);
+  },
+  async submitBreachReport(data: { reporterName?: string; reporterEmail?: string; reporterPhone?: string; summary: string; severity?: string }) {
+    return callAction('submitBreachReport', [data]);
+  },
+  async recordRumMetric(metric: { name: string; value: number; rating?: string; path?: string; deviceType?: string; connectionType?: string }) {
+    return callAction('recordRumMetric', [metric]);
+  },
+  async getSystemErrors(params?: { limit?: number; unresolvedOnly?: boolean; severity?: string }) {
+    return callStore('getSystemErrors', [params || {}]);
+  },
+  async resolveSystemError(errorId: string) { return callAction('resolveSystemError', [errorId]); },
+  async getBackgroundJobsSummary(limit = 40) { return callStore('getBackgroundJobsSummary', [limit]); },
+  async retryBackgroundJobs() { return callAction('retryBackgroundJobs', []); },
+  async listBreachReports(limit = 50) { return callStore('listBreachReports', [limit]); },
+  async updateBreachReportStatus(id: string, status: string, adminNotes?: string) {
+    return callAction('updateBreachReportStatus', [id, status, adminNotes || '']);
+  },
+  async getRumSummary(days = 7) { return callStore('getRumSummary', [days]); },
+  async runRetentionCleanup() { return callAction('runRetentionCleanup', []); }
 };

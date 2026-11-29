@@ -71,10 +71,14 @@ export default async function handler(req, res, deps) {
   }
 
   let products = deps?.products || [];
+  let defaultShippingFee = Number(deps?.shippingFee ?? 60);
   if (!deps?.products && sql) {
     try {
+      const sRows = await sql`SELECT settings->>'shipping_fee' AS ship FROM store_settings WHERE id = 'main' LIMIT 1;`.catch(() => []);
+      const sf = Number(sRows?.[0]?.ship);
+      if (Number.isFinite(sf) && sf >= 0) defaultShippingFee = sf;
       products = await sql`
-        SELECT id, handle, name_ar, name_en, brand, category, price, stock_quantity, images, specs
+        SELECT id, handle, name_ar, name_en, brand, category, price, stock_quantity, images, variants, specs
         FROM products
         WHERE is_active = true AND price > 0
         ORDER BY shop_order ASC, created_at DESC
@@ -85,7 +89,8 @@ export default async function handler(req, res, deps) {
     }
   }
 
-  const normalized = (products || []).map(p => {
+  const normalized = [];
+  for (const p of products || []) {
     const specsObj = p.specs && typeof p.specs === 'object' ? p.specs : {};
     const details = specsObj.__product_data && typeof specsObj.__product_data === 'object' ? specsObj.__product_data : {};
     const rawDesc = details.description_ar || specsObj.description_ar || `عطر ${p.name_ar} بجودة مطابقة للأوريجينال وثبات فائق من قمر للعطور`;
@@ -93,31 +98,52 @@ export default async function handler(req, res, deps) {
       .map(src => toFullUrl(baseUrl, src))
       .filter(Boolean);
     const inStock = Number(p.stock_quantity ?? p.stock ?? 1) > 0;
-    return {
-      id: p.id,
-      title: String(p.name_ar || p.name_en || p.handle || p.id).slice(0, 150),
+    const baseItem = {
+      item_group_id: Array.isArray(p.variants) && p.variants.length > 1 ? p.id : '',
       description: String(rawDesc).slice(0, 1000),
       availability: inStock ? 'in stock' : 'out of stock',
       condition: 'new',
-      price: `${Number(p.price || 0).toFixed(2)} EGP`,
       link: `${baseUrl}/ar/product/all/${encodeURIComponent(p.handle || p.id)}`,
       image_link: imgs[0] || `${baseUrl}/qamar-images/626c06f2fe557fd9.webp`,
       additional_images: imgs.slice(1, 5),
       brand: String(p.brand || 'Qamar Fragrances').slice(0, 100),
-      google_product_category: 'Health & Beauty > Personal Care > Cosmetics > Perfume & Cologne'
+      google_product_category: 'Health & Beauty > Personal Care > Cosmetics > Perfume & Cologne',
+      shipping_price: `${defaultShippingFee.toFixed(2)} EGP`
     };
-  });
+    const vars = Array.isArray(p.variants) ? p.variants.filter(v => Number(v?.price) > 0) : [];
+    if ((format === 'google' || format === 'xml') && vars.length > 1) {
+      for (const v of vars) {
+        const label = String(v.label || v.size || '').trim();
+        normalized.push({
+          ...baseItem,
+          id: `${p.id}_${String(v.id || label || 'v').replace(/[^a-zA-Z0-9_-]/g, '')}`,
+          title: `${String(p.name_ar || p.name_en || p.handle || p.id).slice(0, 125)}${label ? ` - ${label}` : ''}`,
+          size: label,
+          price: `${Number(v.price || p.price || 0).toFixed(2)} EGP`
+        });
+      }
+    } else {
+      const firstLabel = String(vars[0]?.label || vars[0]?.size || '').trim();
+      normalized.push({
+        ...baseItem,
+        id: p.id,
+        title: String(p.name_ar || p.name_en || p.handle || p.id).slice(0, 150),
+        size: firstLabel,
+        price: `${Number(p.price || 0).toFixed(2)} EGP`
+      });
+    }
+  }
 
   res.setHeader(
     'Cache-Control',
     requiredToken ? 'private, no-store' : 'public, s-maxage=3600, stale-while-revalidate=86400'
   );
 
-  if (format === 'xml') {
+  if (format === 'xml' || format === 'google') {
     const itemsXml = normalized
       .map(
         item => `    <item>
-      <g:id>${escXml(item.id)}</g:id>
+      <g:id>${escXml(item.id)}</g:id>${item.item_group_id ? `\n      <g:item_group_id>${escXml(item.item_group_id)}</g:item_group_id>` : ''}
       <g:title>${escXml(item.title)}</g:title>
       <g:description>${escXml(item.description)}</g:description>
       <g:link>${escXml(item.link)}</g:link>
@@ -125,9 +151,14 @@ export default async function handler(req, res, deps) {
           .map(img => `\n      <g:additional_image_link>${escXml(img)}</g:additional_image_link>`)
           .join('')}
       <g:brand>${escXml(item.brand)}</g:brand>
+      <g:identifier_exists>false</g:identifier_exists>
       <g:condition>${item.condition}</g:condition>
       <g:availability>${item.availability === 'in stock' ? 'in_stock' : 'out_of_stock'}</g:availability>
-      <g:price>${escXml(item.price)}</g:price>
+      <g:price>${escXml(item.price)}</g:price>${item.size ? `\n      <g:size>${escXml(item.size)}</g:size>` : ''}
+      <g:shipping>
+        <g:country>EG</g:country>
+        <g:price>${escXml(item.shipping_price)}</g:price>
+      </g:shipping>
       <g:google_product_category>${escXml(item.google_product_category)}</g:google_product_category>
     </item>`
       )
@@ -139,7 +170,7 @@ export default async function handler(req, res, deps) {
   <channel>
     <title>قمر للعطور | Qamar Fragrances Catalog</title>
     <link>${escXml(baseUrl)}</link>
-    <description>كتالوج عطور قمر للعطور لإعلانات Meta وجوجل شوبينج</description>
+    <description>كتالوج عطور قمر للعطور لإعلانات Meta و Google Merchant Center</description>
 ${itemsXml}
   </channel>
 </rss>`);

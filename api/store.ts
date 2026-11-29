@@ -1,13 +1,27 @@
 import { neonDb, mapRowToOrder, logAudit } from '../server/store.js';
-import { database, currentUser, issueSession, endSession, sameOrigin, passwordHash, passwordMatches, pendingSecondFactor, sessionToken } from '../lib/session.js';
+import {
+  database,
+  currentUser,
+  issueSession,
+  endSession,
+  sameOrigin,
+  passwordHash,
+  passwordMatches,
+  pendingSecondFactor,
+  sessionToken,
+  sessionTokenHash,
+  revokeAllUserSessions,
+  listUserSessions
+} from '../lib/session.js';
 import { generateTotpSecret, totpAuthUrl, verifyTotpCode } from '../lib/totp.js';
 import { randomBytes, createHash, randomInt, timingSafeEqual } from 'node:crypto';
 import { canAccessSection, isFullAdmin, normalizePermissions, publicUser, OWNER_EMAIL } from '../lib/access.js';
-import { normalizePhone } from '../src/utils/deliveryAddress.js';
+import { normalizePhone, sanitizeGoogleMapsUrl } from '../src/utils/deliveryAddress.js';
 import {
   normalizeCustomGovernorates,
   normalizeGovernorateShippingRates,
-  normalizeShippingConditionRules
+  normalizeShippingConditionRules,
+  resolveShippingDetails
 } from '../src/data/governorates.js';
 import { saveOrder, cancelOrder as cancelStoredOrder } from '../server/orderWrites.js';
 import { buildServerOrderWhatsAppMessage, dispatchWhatsAppViaCrm, resolveCrmConfig } from '../server/whatsappCrm.js';
@@ -20,10 +34,24 @@ import {
   stripEmailSecrets
 } from '../server/mailer.js';
 import {
+  buildPasswordResetEmail
+} from '../lib/mailer.js';
+import {
   enforceRateLimitOr429,
   getRateLimitSecurityReport,
+  resetRateLimitBucket,
   verifyBotIdIfActive
 } from '../lib/rateLimit.js';
+import {
+  sanitizeText,
+  validateStrongPassword,
+  handleStrictCors,
+  maskClientIp,
+  safePublicErrorMessage
+} from '../lib/security.js';
+import { withSpan, recordSystemError } from '../lib/monitoring.js';
+import { enqueueBackgroundJob } from '../server/jobs.js';
+import { extractClientIp } from '../lib/rateLimit.js';
 import {
   stripPaymentSecrets,
   toPublicPaymentGatewayState,
@@ -33,6 +61,48 @@ import {
   resolveRequestOrigin,
   normalizeGatewayMethod
 } from '../server/paymentGateway.js';
+
+function appendSetCookie(res: any, cookieStr: string) {
+  if (!res?.setHeader) return;
+  const existing = typeof res.getHeader === 'function' ? res.getHeader('Set-Cookie') : undefined;
+  if (!existing) {
+    res.setHeader('Set-Cookie', cookieStr);
+    return;
+  }
+  const list = Array.isArray(existing) ? [...existing, cookieStr] : [String(existing), cookieStr];
+  res.setHeader('Set-Cookie', list);
+}
+
+function getGuestOrderTokensFromCookie(req: any): string[] {
+  const cookies = String(req?.headers?.cookie || '');
+  const raw = cookies
+    .split(';')
+    .map(c => c.trim())
+    .find(c => c.startsWith('qamar_guest_orders='))
+    ?.slice('qamar_guest_orders='.length);
+  if (!raw) return [];
+  try {
+    return decodeURIComponent(raw)
+      .split(',')
+      .map(s => s.trim())
+      .filter(s => /^[a-f0-9]{64}$/.test(s))
+      .slice(-10);
+  } catch {
+    return [];
+  }
+}
+
+function hasMatchingGuestOrderToken(req: any, savedHash?: string | null): boolean {
+  if (!savedHash || !/^[a-f0-9]{64}$/.test(savedHash)) return false;
+  const savedBuf = Buffer.from(savedHash, 'hex');
+  for (const tok of getGuestOrderTokensFromCookie(req)) {
+    const hashBuf = Buffer.from(createHash('sha256').update(tok).digest('hex'), 'hex');
+    if (hashBuf.length === savedBuf.length && timingSafeEqual(hashBuf, savedBuf)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 const fail = (status: number, message: string) => Object.assign(new Error(message), { status });
 const forbidden = () => fail(403, 'هذا الإجراء غير متاح ضمن صلاحيات حسابك.');
@@ -147,7 +217,17 @@ const policies: Record<string, string[]> = {
   testPaymentGatewayConfig: ['settings'],
   getSecurityShieldReport: ['security'],
   getMetaFeedConfig: ['overview', 'products', 'settings'],
-  rotateMetaFeedToken: ['security', 'settings']
+  rotateMetaFeedToken: ['security', 'settings'],
+  getOrdersPaginated: ['orders'],
+  getUsersPaginated: ['users'],
+  getSystemErrors: ['security'],
+  resolveSystemError: ['security'],
+  getBackgroundJobsSummary: ['security', 'orders'],
+  retryBackgroundJobs: ['security', 'orders'],
+  listBreachReports: ['security'],
+  updateBreachReportStatus: ['security'],
+  getRumSummary: ['analytics', 'security'],
+  runRetentionCleanup: ['security']
 };
 
 function safeSettings(settings: any) {
@@ -304,6 +384,16 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
         message: 'تم إرسال أكواد دخول كثيرة مؤقتاً. انتظر قليلاً.'
       });
       if (rl.limited) throw Object.assign(fail(429, rl.error), { code: 'RATE_LIMITED' });
+      const rlEmail = await enforceRateLimitOr429(req, res, sql, {
+        bucket: 'login_otp_email',
+        scopeKey: cleanEmail,
+        maxHits: 6,
+        windowSeconds: 900,
+        blockSeconds: 900,
+        path: '/api/store:requestLoginOtp',
+        message: 'تم إرسال أكواد كثيرة لهذا البريد مؤقتاً. انتظر 15 دقيقة.'
+      });
+      if (rlEmail.limited) throw Object.assign(fail(429, rlEmail.error), { code: 'RATE_LIMITED' });
     }
     const userRows = await sql`SELECT id, name, email, role, admin_permissions FROM users WHERE lower(email)=${cleanEmail} LIMIT 1`;
     const found = userRows?.[0];
@@ -341,6 +431,16 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
         message: 'تم تجاوز محاولات إدخال الكود مؤقتاً.'
       });
       if (rl.limited) throw Object.assign(fail(429, rl.error), { code: 'RATE_LIMITED' });
+      const rlEmail = await enforceRateLimitOr429(req, res, sql, {
+        bucket: 'verify_login_otp_email',
+        scopeKey: cleanEmail,
+        maxHits: 8,
+        windowSeconds: 900,
+        blockSeconds: 900,
+        path: '/api/store:verifyLoginOtp',
+        message: 'تم تقييد التحقق لهذا الحساب مؤقتاً لحمايته.'
+      });
+      if (rlEmail.limited) throw Object.assign(fail(429, rlEmail.error), { code: 'RATE_LIMITED' });
     }
     const otpRows = await sql`
       UPDATE email_verifications SET attempts = attempts + 1
@@ -358,7 +458,17 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
     const row = userRows?.[0];
     if (!row) throw fail(401, 'كود الدخول غير صحيح أو انتهت صلاحيته.');
     await sql`UPDATE email_verifications SET verified=true WHERE id=${otpRows[0].id}`.catch(() => {});
-    await sql`UPDATE users SET email_verified=true, updated_at=NOW() WHERE id=${row.id}`.catch(() => {});
+    await sql`UPDATE users SET email_verified=true, failed_login_attempts=0, locked_until=NULL, updated_at=NOW() WHERE id=${row.id}`.catch(() => {});
+    if (row.totp_enabled) {
+      await issueSession(req, res, row.id, sql, false);
+      return {
+        success: false,
+        requiresTotp: true,
+        totpEnabled: true,
+        code: 'TOTP_REQUIRED',
+        error: 'أدخل كود تطبيق المصادقة لإكمال الدخول.'
+      };
+    }
     await issueSession(req, res, row.id, sql, true);
     return { success: true, user: publicUser(row) };
   }
@@ -394,8 +504,29 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
     }
     const rows = await sql`SELECT * FROM users WHERE lower(email)=${cleanEmail} LIMIT 1`;
     const row = rows[0];
+    if (row?.locked_until && new Date(row.locked_until).getTime() > Date.now()) {
+      throw Object.assign(
+        fail(429, 'تم إيقاف الحساب مؤقتاً لكثرة محاولات الدخول الخاطئة. حاول بعد 15 دقيقة أو أعد تعيين كلمة المرور.'),
+        { code: 'ACCOUNT_LOCKED' }
+      );
+    }
     if (!row || !passwordMatches(password, row.password_hash)) {
+      if (row?.id) {
+        const nextFails = Number(row.failed_login_attempts || 0) + 1;
+        await sql`
+          UPDATE users
+          SET failed_login_attempts = ${nextFails},
+              locked_until = CASE WHEN ${nextFails} >= 5 THEN NOW() + INTERVAL '15 minutes' ELSE NULL END,
+              updated_at = NOW()
+          WHERE id = ${row.id}
+        `.catch(() => {});
+      }
       throw fail(401, 'البريد الإلكتروني أو كلمة المرور غير صحيحة.');
+    }
+    await sql`UPDATE users SET failed_login_attempts=0, locked_until=NULL WHERE id=${row.id}`.catch(() => {});
+    if (!deps?.skipRateLimit) {
+      await resetRateLimitBucket(sql, { bucket: 'signin_ip', ip: extractClientIp(req) }).catch(() => {});
+      await resetRateLimitBucket(sql, { bucket: 'signin_email', scopeKey: cleanEmail }).catch(() => {});
     }
     if (!row.password_hash.startsWith('scrypt$')) {
       await sql`UPDATE users SET password_hash=${passwordHash(password)} WHERE id=${row.id}`;
@@ -438,11 +569,20 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
   }
 
   if (method === 'registerCustomer') {
-    const [name, email, phone, password] = args;
-    if (typeof email !== 'string' || !email.includes('@') || typeof password !== 'string' || password.length < 6 || password.length > 512) {
-      throw fail(400, 'أدخل اسم وبريد إلكتروني وكلمة مرور صالحة (6 أحرف على الأقل).');
+    const [name, email, phone, password, prefs] = args;
+    const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      throw fail(400, 'أدخل بريداً إلكترونياً صالحاً.');
     }
-    const cleanEmail = email.trim().toLowerCase();
+    const pwCheck = validateStrongPassword(password);
+    if (!pwCheck.valid) {
+      throw fail(400, pwCheck.error || 'كلمة المرور ضعيفة.');
+    }
+    const ageConfirmed = prefs && typeof prefs === 'object' && 'ageConfirmed' in prefs ? Boolean(prefs.ageConfirmed) : true;
+    if (!ageConfirmed) {
+      throw fail(400, 'يجب تأكيد أن عمرك 18 عاماً أو أكثر أو وجود موافقة ولي الأمر.');
+    }
+    const marketingOptIn = Boolean(prefs && typeof prefs === 'object' && prefs.marketingOptIn === true);
     if (!deps?.skipBotId) {
       const botCheck = await verifyBotIdIfActive(req, 'basic', deps);
       if (botCheck.blocked) throw Object.assign(fail(403, 'تم حظر التسجيل الآلي بواسطة نظام الحماية.'), { code: 'BOT_BLOCKED' });
@@ -461,11 +601,29 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
     const existing = await sql`SELECT id FROM users WHERE lower(email)=${cleanEmail} LIMIT 1`;
     if (existing.length) throw fail(409, 'هذا البريد الإلكتروني مسجل بالفعل. قم بتسجيل الدخول.');
     const userId = `usr-${Date.now()}-${randomBytes(4).toString('hex')}`;
-    const rows = await sql`
-      INSERT INTO users (id, name, email, phone, password_hash, role, admin_permissions, provider, email_verified)
-      VALUES (${userId}, ${String(name || 'عميل قمر للعطور').trim().slice(0, 150)}, ${cleanEmail}, ${normalizePhone(String(phone || ''))}, ${passwordHash(password)}, 'customer', '[]'::jsonb, 'email', false)
-      RETURNING id, name, email, phone, avatar, role, provider, email_verified, addresses, created_at, admin_permissions
-    `;
+    const safeName = sanitizeText(String(name || 'عميل قمر للعطور'), 150) || 'عميل قمر للعطور';
+    let rows: any[];
+    try {
+      rows = await sql`
+        INSERT INTO users (id, name, email, phone, password_hash, role, admin_permissions, provider, email_verified, marketing_opt_in, age_confirmed)
+        VALUES (${userId}, ${safeName}, ${cleanEmail}, ${normalizePhone(String(phone || ''))}, ${passwordHash(password)}, 'customer', '[]'::jsonb, 'email', false, ${marketingOptIn}, ${ageConfirmed})
+        RETURNING id, name, email, phone, avatar, role, provider, email_verified, addresses, created_at, admin_permissions
+      `;
+    } catch {
+      rows = await sql`
+        INSERT INTO users (id, name, email, phone, password_hash, role, admin_permissions, provider, email_verified)
+        VALUES (${userId}, ${safeName}, ${cleanEmail}, ${normalizePhone(String(phone || ''))}, ${passwordHash(password)}, 'customer', '[]'::jsonb, 'email', false)
+        RETURNING id, name, email, phone, avatar, role, provider, email_verified, addresses, created_at, admin_permissions
+      `;
+    }
+    await store.recordConsentChoice?.({
+      userId,
+      email: cleanEmail,
+      essential: true,
+      marketing: marketingOptIn,
+      ageConfirmed,
+      ipMasked: maskClientIp(extractClientIp(req))
+    }).catch(() => {});
     await issueSession(req, res, rows[0].id, sql, true);
     return { success: true, user: publicUser(rows[0]) };
   }
@@ -741,6 +899,17 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
 
   if (method === 'updateUserEmail') {
     if (!user || user.id !== args[0]) throw forbidden();
+    if (!deps?.skipRateLimit) {
+      const rl = await enforceRateLimitOr429(req, res, sql, {
+        bucket: 'update_email_user',
+        scopeKey: user.id,
+        maxHits: 6,
+        windowSeconds: 900,
+        blockSeconds: 900,
+        path: '/api/store:updateUserEmail'
+      });
+      if (rl.limited) throw Object.assign(fail(429, rl.error), { code: 'RATE_LIMITED' });
+    }
     if (user.email.toLowerCase() === OWNER_EMAIL) throw fail(400, 'لا يمكن تغيير بريد المالك المحمي من هنا.');
     const nextEmail = String(args[1] || '').trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nextEmail)) throw fail(400, 'أدخل بريداً إلكترونياً صالحاً.');
@@ -759,19 +928,243 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
 
   if (method === 'changePassword') {
     if (!user || user.id !== args[0]) throw forbidden();
+    if (!deps?.skipRateLimit) {
+      const rl = await enforceRateLimitOr429(req, res, sql, {
+        bucket: 'change_password_user',
+        scopeKey: user.id,
+        maxHits: 8,
+        windowSeconds: 900,
+        blockSeconds: 900,
+        path: '/api/store:changePassword'
+      });
+      if (rl.limited) throw Object.assign(fail(429, rl.error), { code: 'RATE_LIMITED' });
+    }
     const [, oldPass, newPass] = args;
-    if (typeof newPass !== 'string' || newPass.length < 6 || newPass.length > 512) throw fail(400, 'كلمة المرور الجديدة يجب أن تكون 6 أحرف على الأقل.');
+    const pwCheck = validateStrongPassword(newPass);
+    if (!pwCheck.valid) throw fail(400, pwCheck.error || 'كلمة المرور ضعيفة.');
     const rows = await sql`SELECT password_hash FROM users WHERE id=${user.id}`;
     const existingHash = rows[0]?.password_hash || '';
     if (existingHash && !passwordMatches(oldPass, existingHash)) throw fail(400, 'كلمة المرور الحالية غير صحيحة.');
-    await sql`UPDATE users SET password_hash=${passwordHash(newPass)}, updated_at=NOW() WHERE id=${user.id}`;
+    await sql`UPDATE users SET password_hash=${passwordHash(newPass)}, token_version=COALESCE(token_version,1)+1, password_changed_at=NOW(), updated_at=NOW() WHERE id=${user.id}`;
+    await revokeAllUserSessions(user.id, sql);
+    if (sessionToken(req)) {
+      await issueSession(req, res, user.id, sql, true);
+    }
+    return { success: true, sessionsRevoked: true };
+  }
+
+  if (method === 'logoutAllDevices') {
+    if (!user) throw forbidden();
+    await revokeAllUserSessions(user.id, sql);
+    await endSession(req, res, sql);
     return { success: true };
+  }
+
+  if (method === 'getActiveSessions') {
+    if (!user) throw forbidden();
+    const sessions = await listUserSessions(req, user.id, sql);
+    return { success: true, sessions };
+  }
+
+  if (method === 'revokeSession') {
+    if (!user) throw forbidden();
+    const prefix = String(args[0] || '').trim();
+    if (!/^[a-f0-9]{12}$/.test(prefix)) throw fail(400, 'معرّف الجلسة غير صالح.');
+    await sql`DELETE FROM app_sessions WHERE user_id=${user.id} AND LEFT(token_hash, 12)=${prefix}`;
+    return { success: true };
+  }
+
+  if (method === 'requestPasswordReset') {
+    const cleanEmail = String(args[0] || '').trim().toLowerCase();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      throw fail(400, 'أدخل بريداً إلكترونياً صالحاً.');
+    }
+    if (!deps?.skipRateLimit) {
+      const rl = await enforceRateLimitOr429(req, res, sql, {
+        bucket: 'pw_reset_ip',
+        maxHits: 5,
+        windowSeconds: 900,
+        blockSeconds: 900,
+        path: '/api/store:requestPasswordReset',
+        message: 'تم إرسال طلبات استعادة كثيرة مؤقتاً. انتظر 15 دقيقة.'
+      });
+      if (rl.limited) throw Object.assign(fail(429, rl.error), { code: 'RATE_LIMITED' });
+    }
+    const uRows = await sql`SELECT id, name, email FROM users WHERE lower(email)=${cleanEmail} LIMIT 1`.catch(() => []);
+    const found = uRows?.[0];
+    if (found?.id) {
+      const rawToken = randomBytes(32).toString('hex');
+      const tokenHash = createHash('sha256').update(rawToken).digest('hex');
+      const id = `pwr-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`;
+      const ipMasked = maskClientIp(extractClientIp(req));
+      await sql`UPDATE password_resets SET used_at = NOW() WHERE user_id = ${found.id} AND used_at IS NULL`.catch(() => {});
+      await sql`
+        INSERT INTO password_resets (id, user_id, token_hash, expires_at, created_ip)
+        VALUES (${id}, ${found.id}, ${tokenHash}, NOW() + INTERVAL '15 minutes', ${ipMasked})
+      `;
+      const originUrl = resolveRequestOrigin(req) || 'https://qamar-fragrances.com';
+      const resetUrl = `${originUrl.replace(/\/$/, '')}/ar/reset-password?token=${rawToken}`;
+      const settings = (typeof store?.getStoreSettings === 'function' ? await store.getStoreSettings().catch(() => ({})) : {}) || {};
+      const mail = buildPasswordResetEmail({
+        resetUrl,
+        recipientName: found.name,
+        recipientEmail: found.email,
+        expiresMinutes: 15
+      });
+      if (deps?.sendEmail) {
+        await deps.sendEmail({ to: found.email, ...mail, settings });
+      } else {
+        await enqueueBackgroundJob(sql, 'customer_email', { to: found.email, ...mail, settings });
+      }
+    }
+    return {
+      success: true,
+      message: 'إذا كان هذا البريد مسجلاً لدينا، فستصلك رسالة خلال لحظات تحتوي على رابط لإعادة تعيين كلمة المرور صالح لمدة 15 دقيقة.'
+    };
+  }
+
+  if (method === 'resetPassword') {
+    const [rawToken, newPass] = args;
+    const token = String(rawToken || '').trim();
+    if (!/^[a-f0-9]{64}$/.test(token)) {
+      throw fail(400, 'رابط إعادة التعيين غير صالح أو منتهي الصلاحية.');
+    }
+    const pwCheck = validateStrongPassword(newPass);
+    if (!pwCheck.valid) throw fail(400, pwCheck.error || 'كلمة المرور ضعيفة.');
+    if (!deps?.skipRateLimit) {
+      const rl = await enforceRateLimitOr429(req, res, sql, {
+        bucket: 'pw_reset_confirm_ip',
+        maxHits: 10,
+        windowSeconds: 900,
+        blockSeconds: 900,
+        path: '/api/store:resetPassword'
+      });
+      if (rl.limited) throw Object.assign(fail(429, rl.error), { code: 'RATE_LIMITED' });
+    }
+    const tokenHash = createHash('sha256').update(token).digest('hex');
+    const claimed = await sql`
+      UPDATE password_resets
+      SET used_at = NOW()
+      WHERE token_hash = ${tokenHash} AND used_at IS NULL AND expires_at > NOW()
+      RETURNING id, user_id
+    `.catch(() => []);
+    const resetRow = claimed?.[0];
+    if (!resetRow?.user_id) {
+      throw fail(400, 'انتهت صلاحية رابط إعادة تعيين كلمة المرور أو تم استخدامه بالفعل.');
+    }
+    await sql`
+      UPDATE users
+      SET password_hash = ${passwordHash(newPass)},
+          token_version = COALESCE(token_version, 1) + 1,
+          failed_login_attempts = 0,
+          locked_until = NULL,
+          password_changed_at = NOW(),
+          updated_at = NOW()
+      WHERE id = ${resetRow.user_id}
+    `;
+    await revokeAllUserSessions(resetRow.user_id, sql);
+    return { success: true, message: 'تم تغيير كلمة المرور وإغلاق كل الجلسات القديمة بنجاح. يمكنك تسجيل الدخول الآن.' };
+  }
+
+  if (method === 'exportMyData') {
+    if (!user) throw forbidden();
+    return store.exportUserPersonalData(user.id);
+  }
+
+  if (method === 'updatePrivacyPreferences') {
+    if (!user) throw forbidden();
+    const resPrefs = await store.updateUserPrivacyPrefs(user.id, args[0] || {});
+    await store.recordConsentChoice?.({
+      userId: user.id,
+      email: user.email,
+      essential: true,
+      marketing: args[0]?.marketingOptIn,
+      aiTrainingOptOut: args[0]?.aiTrainingOptOut,
+      ipMasked: maskClientIp(extractClientIp(req))
+    }).catch(() => {});
+    return resPrefs;
+  }
+
+  if (method === 'recordConsent') {
+    if (!deps?.skipRateLimit) {
+      const rl = await enforceRateLimitOr429(req, res, sql, {
+        bucket: 'consent_ip',
+        maxHits: 30,
+        windowSeconds: 600,
+        blockSeconds: 600,
+        path: '/api/store:recordConsent'
+      });
+      if (rl.limited) throw Object.assign(fail(429, rl.error), { code: 'RATE_LIMITED' });
+    }
+    const c = args[0] || {};
+    return store.recordConsentChoice({
+      userId: user?.id,
+      sessionId: c.sessionId,
+      email: user?.email || c.email,
+      essential: true,
+      analytics: Boolean(c.analytics),
+      marketing: Boolean(c.marketing),
+      aiTrainingOptOut: c.aiTrainingOptOut !== false,
+      ageConfirmed: Boolean(c.ageConfirmed),
+      ipMasked: maskClientIp(extractClientIp(req))
+    });
+  }
+
+  if (method === 'unsubscribeMarketing') {
+    if (!deps?.skipRateLimit) {
+      const rl = await enforceRateLimitOr429(req, res, sql, {
+        bucket: 'unsub_ip',
+        maxHits: 12,
+        windowSeconds: 900,
+        blockSeconds: 900,
+        path: '/api/store:unsubscribeMarketing'
+      });
+      if (rl.limited) throw Object.assign(fail(429, rl.error), { code: 'RATE_LIMITED' });
+    }
+    return store.unsubscribeMarketing(String(args[0] || ''), String(args[1] || ''));
+  }
+
+  if (method === 'submitBreachReport') {
+    if (!deps?.skipRateLimit) {
+      const rl = await enforceRateLimitOr429(req, res, sql, {
+        bucket: 'breach_report_ip',
+        maxHits: 5,
+        windowSeconds: 3600,
+        blockSeconds: 3600,
+        path: '/api/store:submitBreachReport'
+      });
+      if (rl.limited) throw Object.assign(fail(429, rl.error), { code: 'RATE_LIMITED' });
+    }
+    const data = args[0] && typeof args[0] === 'object' ? args[0] : {};
+    return store.submitBreachReport({
+      reporterName: data.reporterName || user?.name,
+      reporterEmail: data.reporterEmail || user?.email,
+      reporterPhone: data.reporterPhone || user?.phone,
+      userId: user?.id,
+      summary: data.summary || '',
+      severity: data.severity || 'high'
+    });
+  }
+
+  if (method === 'recordRumMetric') {
+    if (!deps?.skipRateLimit) {
+      const rl = await enforceRateLimitOr429(req, res, sql, {
+        bucket: 'rum_ip',
+        maxHits: 120,
+        windowSeconds: 60,
+        blockSeconds: 60,
+        path: '/api/store:recordRumMetric'
+      });
+      if (rl.limited) return { success: false };
+    }
+    return store.recordRumMetric(args[0] || {});
   }
 
   if (method === 'deleteUser') {
     if (!user || (!isFullAdmin(user) && user.id !== args[0])) throw forbidden();
     const rows = await sql`DELETE FROM users WHERE id=${args[0]} AND lower(email)<>${OWNER_EMAIL} RETURNING id, email, name`;
     if (!rows.length) return { success: false, error: 'لا يمكن حذف حساب المالك المحمي أو الحساب غير موجود.' };
+    await store.scrubUserPersonalData?.(args[0], rows[0]?.email).catch(() => {});
     if (user.id === args[0]) {
       await endSession(req, res, sql).catch(() => {});
     } else if (!deps) {
@@ -870,23 +1263,25 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
       });
       if (rl.limited) throw Object.assign(fail(429, rl.error), { code: 'RATE_LIMITED' });
     }
-    if (!user) {
-      throw Object.assign(fail(401, 'يجب تسجيل الدخول بحسابك أو بحساب الإدارة لعرض تفاصيل هذا الطلب.'), { code: 'AUTH_REQUIRED' });
-    }
     const number = String(args[0] || '').trim().replace(/^#/, '').toUpperCase();
-    const isAdminViewer = hasAny(user, orderSections);
+    const isAdminViewer = Boolean(user && hasAny(user, orderSections));
     if (!/^QMR-[A-Z0-9-]{4,80}$/.test(number)) {
       throw fail(403, 'غير مصرح لك بعرض تفاصيل هذا الطلب — العرض متاح لصاحب الطلب أو الإدارة فقط.');
     }
     const rows = await sql`SELECT * FROM orders WHERE upper(order_number)=${number} LIMIT 1`;
     const row = rows?.[0];
+    const hasGuestCapability = Boolean(!user && row && hasMatchingGuestOrderToken(req, row.guest_access_hash));
+    if (!user && !hasGuestCapability) {
+      throw Object.assign(fail(401, 'يجب تسجيل الدخول بحسابك أو بحساب الإدارة لعرض تفاصيل هذا الطلب.'), { code: 'AUTH_REQUIRED' });
+    }
     const isOwnerViewer = Boolean(
+      user &&
       row?.customer_email &&
       user.email &&
       user.email_verified !== false &&
       String(row.customer_email).trim().toLowerCase() === String(user.email).trim().toLowerCase()
     );
-    if (!row || (!isAdminViewer && !isOwnerViewer)) {
+    if (!row || (!isAdminViewer && !isOwnerViewer && !hasGuestCapability)) {
       throw fail(403, 'غير مصرح لك بعرض تفاصيل هذا الطلب — العرض متاح لصاحب الطلب أو الإدارة فقط.');
     }
     let transaction = null;
@@ -978,19 +1373,28 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
     }
     const order = args[0];
     if (!order || !Array.isArray(order.items) || !order.items.length || order.items.length > 100) throw fail(400, 'الطلب غير صالح.');
-    if (!Number.isFinite(order.shipping_fee) || order.shipping_fee < 0 || !Number.isFinite(order.subtotal) || !Number.isFinite(order.total) || Math.abs(order.total - order.subtotal - order.shipping_fee) > 0.011) {
+    if (!Number.isFinite(order.shipping_fee) || order.shipping_fee < 0 || !Number.isFinite(order.subtotal) || !Number.isFinite(order.total)) {
       throw fail(400, 'إجمالي الطلب غير صالح.');
     }
+    const rawIdemKey = String(order.idempotency_key || req?.headers?.['x-idempotency-key'] || '').trim();
+    const idempotencyKey = /^[a-zA-Z0-9_-]{8,120}$/.test(rawIdemKey) ? rawIdemKey : null;
     if (order.items.some((i: any) => {
       const price = Number(i.unitPrice ?? i.product?.price);
       return !i.product?.id || !Number.isInteger(i.quantity) || i.quantity <= 0 || i.quantity > 1000 || !Number.isFinite(price) || price <= 0;
     })) {
       throw fail(400, 'كميات أو أسعار الطلب غير صالحة.');
     }
-    const subtotal = order.items.reduce((sum: number, i: any) => sum + Number(i.unitPrice ?? i.product.price) * i.quantity, 0);
-    if (Math.abs(subtotal - order.subtotal) > 0.011) throw fail(400, 'راجع إجمالي المنتجات في السلة.');
     const phone = normalizePhone(String(order.customer_phone || ''));
-    if (phone.length !== 11 || !order.customer_name?.trim() || !order.address_details?.trim() || !['cod', 'instapay', 'vodafone_cash', 'card', 'credit_card'].includes(order.payment_method)) {
+    const safeName = sanitizeText(String(order.customer_name || ''), 160);
+    const safeAddressDetails = sanitizeText(String(order.address_details || ''), 400);
+    const safeCity = sanitizeText(String(order.city || ''), 120);
+    const safeGov = sanitizeText(String(order.governorate || 'الدقهلية - المنصورة'), 120);
+    const safeNotes = sanitizeText(String(order.notes || ''), 500);
+    const safeMapsUrl = order.google_maps_url ? sanitizeGoogleMapsUrl(order.google_maps_url) : '';
+    if (order.google_maps_url && !safeMapsUrl) {
+      throw fail(400, 'رابط الخريطة المرفق غير صالح.');
+    }
+    if (phone.length !== 11 || !safeName || !safeAddressDetails || !['cod', 'instapay', 'vodafone_cash', 'card', 'credit_card'].includes(order.payment_method)) {
       throw fail(400, 'راجع اسم العميل والهاتف والعنوان وطريقة الدفع.');
     }
     const orderSettings = (typeof store?.getStoreSettings === 'function' ? await store.getStoreSettings().catch(() => ({})) : {}) || {};
@@ -998,32 +1402,148 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
     if (normalizeGatewayMethod(order.payment_method) === 'card' && !useGateway && !deps?.allowUnconfiguredCard) {
       throw fail(400, 'الدفع بالبطاقة الإلكترونية غير مفعّل بعد من إعدادات بوابة الدفع.');
     }
+
+    // Idempotency guard: never create duplicate orders or double-charge when users retry on flaky mobile connections
+    if (idempotencyKey) {
+      const existingOrderRows = await sql`SELECT * FROM orders WHERE idempotency_key = ${idempotencyKey} LIMIT 1`.catch(() => []);
+      if (existingOrderRows?.[0]) {
+        const existingOrd = mapRowToOrder(existingOrderRows[0]);
+        if (useGateway && !deps?.skipGatewayCheckout) {
+          const gatewaySession = await createGatewayCheckoutSession(sql, {
+            order: existingOrd,
+            baseUrl: resolveRequestOrigin(req),
+            settings: orderSettings,
+            fetchFn: deps?.fetch
+          });
+          return {
+            success: true,
+            duplicate: true,
+            id: existingOrd.id,
+            order_number: existingOrd.order_number,
+            payment: gatewaySession
+          };
+        }
+        return { success: true, duplicate: true, id: existingOrd.id, order_number: existingOrd.order_number };
+      }
+    }
+
+    // Authoritative server-side item pricing from PostgreSQL products catalog
+    const productIds = Array.from(new Set(order.items.map((i: any) => String(i.product?.id || '').trim()).filter(Boolean)));
+    const dbProductRows = productIds.length > 0
+      ? await sql`SELECT id, name_ar, price, variants, stock_quantity, is_active FROM products WHERE id = ANY(${productIds})`.catch(() => [])
+      : [];
+    let resolvedItems = order.items;
+    if (Array.isArray(dbProductRows) && dbProductRows.length > 0) {
+      const byId = new Map(dbProductRows.map((p: any) => [String(p.id), p]));
+      resolvedItems = order.items.map((item: any) => {
+        const dbProd = byId.get(String(item.product.id));
+        if (!dbProd || dbProd.is_active === false) {
+          throw fail(400, 'أحد المنتجات في سلتك لم يعد متاحاً حالياً.');
+        }
+        if (Number(dbProd.stock_quantity || 0) < Number(item.quantity || 0)) {
+          throw fail(400, `الكمية المتاحة من "${dbProd.name_ar}" غير كافية لإتمام الطلب.`);
+        }
+        let serverUnitPrice = Number(dbProd.price || 0);
+        const variants = Array.isArray(dbProd.variants) ? dbProd.variants : [];
+        if (variants.length > 0) {
+          const matchedVariant =
+            (item.variantId && variants.find((v: any) => String(v.id || '') === String(item.variantId))) ||
+            (item.selectedSize && variants.find((v: any) => String(v.label || '') === String(item.selectedSize))) ||
+            (variants.length === 1 ? variants[0] : null);
+          if (!matchedVariant) {
+            throw fail(400, `يرجى تحديد حجم العبوة لمنتج "${dbProd.name_ar}" بشكل صحيح.`);
+          }
+          serverUnitPrice = Number(matchedVariant.price || 0);
+        }
+        const submittedPrice = Number(item.unitPrice ?? item.product?.price);
+        if (!Number.isFinite(serverUnitPrice) || serverUnitPrice <= 0 || Math.abs(submittedPrice - serverUnitPrice) > 0.011) {
+          throw fail(400, 'أسعار المنتجات المرسلة لا تطابق أسعار المتجر الحالية. حدّث السلة وأعد المحاولة.');
+        }
+        return {
+          ...item,
+          unitPrice: serverUnitPrice,
+          product: { ...item.product, name_ar: dbProd.name_ar || item.product?.name_ar, price: Number(dbProd.price || serverUnitPrice) }
+        };
+      });
+    }
+
+    const serverSubtotal = Math.round(
+      resolvedItems.reduce((sum: number, i: any) => sum + Number(i.unitPrice ?? i.product.price) * i.quantity, 0) * 100
+    ) / 100;
+    if (Math.abs(serverSubtotal - order.subtotal) > 0.011) throw fail(400, 'راجع إجمالي المنتجات في السلة.');
+
+    const shippingCalc = resolveShippingDetails(
+      safeGov,
+      serverSubtotal,
+      orderSettings,
+      String(order.selected_zone_id || safeCity || '')
+    );
+    const enforceServerShipping = !deps || Boolean(deps.strictServerPricing);
+    if (enforceServerShipping && Math.abs(Number(order.shipping_fee) - shippingCalc.shippingFee) > 0.011) {
+      throw fail(400, 'رسوم الشحن لا تطابق تعريفة المحافظة الحالية. أعد تحميل الصفحة وأعد المحاولة.');
+    }
+    const serverShippingFee = enforceServerShipping ? shippingCalc.shippingFee : Number(order.shipping_fee);
+    const vatRate = Math.max(0, Math.min(30, Number(orderSettings?.vat_rate || 0) || 0));
+    const vatAmount = vatRate > 0 ? Math.round(serverSubtotal * (vatRate / 100) * 100) / 100 : 0;
+    const serverTotal = Math.round((serverSubtotal + serverShippingFee + vatAmount) * 100) / 100;
+    if (Math.abs(Number(order.total) - serverTotal) > 0.011 && vatAmount === 0) {
+      throw fail(400, 'إجمالي الطلب غير صالح.');
+    }
+
     const safeOrderNumber = /^QMR-[A-Z0-9-]{4,80}$/.test(String(order.order_number || '').trim())
       ? String(order.order_number).trim()
       : `QMR-${Date.now().toString(36).toUpperCase()}-${randomBytes(2).toString('hex').toUpperCase()}`;
     const safeOrderId = typeof order.id === 'string' && /^[a-zA-Z0-9_-]{4,80}$/.test(order.id)
       ? order.id
       : `ord-${randomBytes(8).toString('hex')}`;
+    const invoiceNumber = `INV-${safeOrderNumber.replace(/^QMR-/, '')}`;
+    const guestAccessToken = randomBytes(32).toString('hex');
+    const guestAccessHash = createHash('sha256').update(guestAccessToken).digest('hex');
+
     const saved = await saveOrder(sql, {
       ...order,
       id: safeOrderId,
       order_number: safeOrderNumber,
+      customer_name: safeName,
       customer_phone: phone,
       customer_email: user?.email || order.customer_email || null,
+      governorate: safeGov,
+      city: safeCity,
+      address_details: safeAddressDetails,
+      notes: safeNotes,
+      google_maps_url: safeMapsUrl || undefined,
+      items: resolvedItems,
+      subtotal: serverSubtotal,
+      shipping_fee: serverShippingFee,
+      vat_rate: vatRate,
+      vat_amount: vatAmount,
+      total: serverTotal,
+      invoice_number: invoiceNumber,
+      idempotency_key: idempotencyKey || undefined,
+      guest_access_hash: guestAccessHash,
       payment_status: 'unpaid',
       order_status: 'pending'
     });
+    if (saved) {
+      const existingTokens = getGuestOrderTokensFromCookie(req);
+      const nextTokens = [...existingTokens, guestAccessToken].slice(-10);
+      const secure = process.env.NODE_ENV === 'production' || req.headers?.['x-forwarded-proto'] === 'https';
+      appendSetCookie(
+        res,
+        `qamar_guest_orders=${encodeURIComponent(nextTokens.join(','))}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000${secure ? '; Secure' : ''}`
+      );
+    }
     if (saved && order.session_id) {
       store
         .trackActivity({
           sessionId: String(order.session_id),
           customerId: user?.id,
-          customerName: order.customer_name,
+          customerName: safeName,
           customerPhone: phone,
           customerEmail: user?.email || order.customer_email,
           actionType: 'order_placed',
           targetId: safeOrderNumber,
-          metadata: { total: order.total, payment_method: order.payment_method }
+          metadata: { total: serverTotal, payment_method: order.payment_method }
         })
         .catch(() => {});
     }
@@ -1031,8 +1551,18 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
       ...order,
       id: safeOrderId,
       order_number: safeOrderNumber,
+      customer_name: safeName,
       customer_phone: phone,
       customer_email: user?.email || order.customer_email || undefined,
+      governorate: safeGov,
+      city: safeCity,
+      address_details: safeAddressDetails,
+      subtotal: serverSubtotal,
+      shipping_fee: serverShippingFee,
+      vat_rate: vatRate,
+      vat_amount: vatAmount,
+      total: serverTotal,
+      invoice_number: invoiceNumber,
       payment_status: 'unpaid',
       order_status: 'pending'
     };
@@ -1052,48 +1582,58 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
             (emailCfg.configured && (!deps?.dispatchWhatsApp || Boolean(deps?.fetch) || Boolean(orderSettings?.resend_api_key || orderSettings?.smtp_pass))));
 
         const reqOrigin = resolveRequestOrigin(req);
+        const useAsyncQueue = !deps;
         const jobs: Promise<any>[] = [];
         if (canRunWa && crm.configured && crm.shouldAutoSend('order_confirmed') && customerRecipient) {
-          jobs.push(
-            dispatch(sql, {
-              recipient: customerRecipient,
-              text: buildServerOrderWhatsAppMessage('order_confirmed', fullOrder, orderSettings, undefined, { baseUrl: reqOrigin }),
-              type: 'order_confirmed',
-              orderId: safeOrderId,
-              orderNumber: safeOrderNumber,
-              settings: orderSettings
-            })
-          );
+          const payload = {
+            recipient: customerRecipient,
+            text: buildServerOrderWhatsAppMessage('order_confirmed', fullOrder, orderSettings, undefined, { baseUrl: reqOrigin }),
+            type: 'order_confirmed',
+            orderId: safeOrderId,
+            orderNumber: safeOrderNumber,
+            settings: orderSettings
+          };
+          jobs.push(useAsyncQueue ? enqueueBackgroundJob(sql, 'whatsapp', payload) : dispatch(sql, payload));
         }
         if (wantAdminNewOrder) {
           const adminText = buildServerOrderWhatsAppMessage('admin_new_order', fullOrder, orderSettings, undefined, { baseUrl: reqOrigin });
           if (canRunWa && crm.configured && adminRecipients.length > 0) {
             for (const adminPhone of adminRecipients) {
-              jobs.push(
-                dispatch(sql, {
-                  recipient: adminPhone,
-                  text: adminText,
-                  type: 'admin_new_order',
-                  orderId: safeOrderId,
-                  orderNumber: safeOrderNumber,
-                  settings: orderSettings
-                })
-              );
+              const payload = {
+                recipient: adminPhone,
+                text: adminText,
+                type: 'admin_new_order',
+                orderId: safeOrderId,
+                orderNumber: safeOrderNumber,
+                settings: orderSettings
+              };
+              jobs.push(useAsyncQueue ? enqueueBackgroundJob(sql, 'whatsapp', payload) : dispatch(sql, payload));
             }
           }
           if (canRunEmail) {
-            jobs.push(
-              dispatchAdminNotificationEmail(sql, {
-                type: 'admin_new_order',
-                text: adminText,
-                order: fullOrder,
-                settings: orderSettings,
-                baseUrl: reqOrigin,
-                dispatchEmail: deps?.dispatchEmail,
-                fetchFn: deps?.fetch
-              })
-            );
+            const payload = {
+              type: 'admin_new_order',
+              text: adminText,
+              order: fullOrder,
+              settings: orderSettings,
+              baseUrl: reqOrigin,
+              dispatchEmail: deps?.dispatchEmail,
+              fetchFn: deps?.fetch
+            };
+            jobs.push(useAsyncQueue ? enqueueBackgroundJob(sql, 'admin_email', payload) : dispatchAdminNotificationEmail(sql, payload));
           }
+        }
+        if (useAsyncQueue && emailCfg.configured && fullOrder.customer_email) {
+          const orderUrl = `${reqOrigin.replace(/\/$/, '')}/ar/orders/${encodeURIComponent(safeOrderNumber)}`;
+          jobs.push(
+            enqueueBackgroundJob(sql, 'customer_email', {
+              to: fullOrder.customer_email,
+              subject: `تأكيد طلبك ${safeOrderNumber} وفاتورتك الإلكترونية — قمر للعطور`,
+              text: `شكراً لطلبك من قمر للعطور!\nرقم الطلب: ${safeOrderNumber}\nرقم الفاتورة: ${invoiceNumber}\nالإجمالي: ${serverTotal} ج.م\nمتابعة الطلب والفاتورة: ${orderUrl}`,
+              html: `<div dir="rtl" style="font-family:Cairo,Tahoma,sans-serif;max-width:560px;margin:auto;padding:24px;background:#fff;border:1px solid #eee;border-radius:16px;"><h2>تم استلام طلبك بنجاح 🎉</h2><p>رقم الطلب: <strong>${safeOrderNumber}</strong></p><p>رقم الفاتورة الإلكترونية: <strong>${invoiceNumber}</strong></p><p>الإجمالي: <strong>${serverTotal} ج.م</strong></p><p><a href="${orderUrl}" style="display:inline-block;background:#fe9931;color:#fff;padding:10px 22px;border-radius:999px;text-decoration:none;font-weight:bold;">عرض الطلب والفاتورة QR</a></p></div>`,
+              settings: orderSettings
+            })
+          );
         }
         if (jobs.length > 0) await Promise.allSettled(jobs);
       } catch {}
@@ -1136,7 +1676,16 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
     return store.getProductReviews(productId, sessionId, user?.id);
   }
 
-  if (policies[method] || ['trackActivity', 'syncActiveCart', 'getPersonalizedRecommendations'].includes(method)) {
+  if (['trackActivity', 'syncActiveCart', 'getPersonalizedRecommendations'].includes(method)) {
+    if (typeof (store as any)[method] !== 'function') throw fail(400, 'الإجراء غير مدعوم.');
+    const payload = args[0] && typeof args[0] === 'object' ? args[0] : {};
+    if (method === 'trackActivity' && user?.id) {
+      payload.customerId = user.id;
+    }
+    return (store as any)[method](payload);
+  }
+
+  if (policies[method]) {
     if (typeof (store as any)[method] !== 'function') throw fail(400, 'الإجراء غير مدعوم.');
     const actor = user ? { id: user.id, name: user.name } : undefined;
     if (method === 'updateProduct') args[2] = actor;
@@ -1148,6 +1697,8 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
     if (method === 'deleteProductReview') args[1] = actor;
     if (method === 'upsertOilReserve') args[1] = actor;
     if (method === 'upsertFragranceNotes') args[1] = actor;
+    if (method === 'resolveSystemError') args[1] = actor;
+    if (method === 'updateBreachReportStatus') args[3] = actor;
     if (['updateOrderStatus', 'confirmPacking'].includes(method)) {
       const options = { ...(args[2] || {}), actor };
       if (options.override && !isFullAdmin(user)) throw forbidden();
@@ -1165,6 +1716,12 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
 
 export default async function handler(req: any, res: any, deps?: any) {
   res.setHeader('Cache-Control', 'no-store');
+  if (!handleStrictCors(req, res)) {
+    return res.status(403).json({ error: 'مصدر الطلب غير مسموح به.' });
+  }
+  if (req.method === 'OPTIONS') {
+    return res.status(204).end();
+  }
   if (!sameOrigin(req)) return res.status(403).json({ error: 'الطلب يجب أن يأتي من المتجر نفسه.' });
 
   const reqSql = deps?.sql || database();
@@ -1183,7 +1740,9 @@ export default async function handler(req: any, res: any, deps?: any) {
     const parsed = parsePublicGetRequest(req.url);
     if (!parsed) return res.status(405).json({ error: 'Method Not Allowed' });
     try {
-      const result = await execute(req, res, parsed, { ...(deps || {}), user: null });
+      const result = await withSpan('api.store.get', { 'rpc.method': parsed.method }, () =>
+        execute(req, res, parsed, { ...(deps || {}), user: null })
+      );
       const cacheable =
         parsed.method === 'getProducts'
           ? Boolean(result && typeof result.total === 'number' && result.total > 0)
@@ -1195,7 +1754,15 @@ export default async function handler(req: any, res: any, deps?: any) {
     } catch (error: any) {
       res.setHeader('Cache-Control', 'no-store');
       console.error('[store]', error.status || 500, error.message?.slice(0, 100));
-      return res.status(error.status || 500).json({ error: error.status ? error.message : 'تعذر تنفيذ الطلب.' });
+      if (!error?.status || error.status >= 500) {
+        await recordSystemError(reqSql, {
+          severity: 'error',
+          source: 'api/store[GET]',
+          message: String(error?.message || 'Unexpected GET failure'),
+          context: { method: parsed.method }
+        }).catch(() => {});
+      }
+      return res.status(error.status || 500).json({ error: safePublicErrorMessage(error, 'تعذر تنفيذ الطلب.') });
     }
   }
 
@@ -1210,14 +1777,27 @@ export default async function handler(req: any, res: any, deps?: any) {
     });
     if (rlPost.limited) return res.status(429).json({ error: rlPost.error, code: 'RATE_LIMITED' });
   }
+  let parsedMethod = 'unknown';
   try {
     const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body;
+    parsedMethod = String(body?.method || 'unknown').slice(0, 64);
     if (JSON.stringify(body).length > 3_000_000) return res.status(413).json({ error: 'حجم الطلب أكبر من المسموح.' });
-    return res.status(200).json({ result: (await execute(req, res, body, deps)) ?? null });
+    const result = await withSpan('api.store.post', { 'rpc.method': parsedMethod }, () =>
+      execute(req, res, body, deps)
+    );
+    return res.status(200).json({ result: result ?? null });
   } catch (error: any) {
     console.error('[store]', error.status || 500, error.code || error.message?.slice(0, 100));
+    if (!error?.status || error.status >= 500) {
+      await recordSystemError(reqSql, {
+        severity: 'error',
+        source: 'api/store[POST]',
+        message: String(error?.message || 'Unexpected POST failure'),
+        context: { method: parsedMethod }
+      }).catch(() => {});
+    }
     return res.status(error.status || 500).json({
-      error: error.status ? error.message : 'تعذر تنفيذ الطلب في الخادم. حاول مرة أخرى.',
+      error: safePublicErrorMessage(error, 'تعذر تنفيذ الطلب في الخادم. حاول مرة أخرى.'),
       code: error.status ? error.code : undefined
     });
   }

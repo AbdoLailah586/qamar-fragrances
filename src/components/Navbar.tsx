@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { formatEGP } from '../utils/arabicNumbers';
 import { InstallAppButton } from './PwaControls';
 import { SocialIconLinks } from './SocialIcons';
+import { useDebounce } from '../hooks/useDebounce';
 
 export const Navbar: React.FC = () => {
   const {
@@ -21,6 +22,7 @@ export const Navbar: React.FC = () => {
   } = useStore();
   const { user, canAccessAdmin, openAuthModal, logout } = useAuth();
   const [localSearch, setLocalSearch] = useState(searchQuery);
+  const debouncedSearch = useDebounce(localSearch, 180);
   const [showSuggest, setShowSuggest] = useState(false);
   const [showAccountMenu, setShowAccountMenu] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -37,12 +39,12 @@ export const Navbar: React.FC = () => {
     return () => document.removeEventListener('mousedown', onDocClick);
   }, []);
 
-  const suggestions = localSearch.trim().length >= 2
+  const suggestions = debouncedSearch.trim().length >= 2
     ? products
         .filter(p =>
           p.is_active !== false &&
-          (p.name_ar.toLowerCase().includes(localSearch.trim().toLowerCase()) ||
-           p.brand.toLowerCase().includes(localSearch.trim().toLowerCase()))
+          (p.name_ar.toLowerCase().includes(debouncedSearch.trim().toLowerCase()) ||
+           p.brand.toLowerCase().includes(debouncedSearch.trim().toLowerCase()))
         )
         .slice(0, 6)
     : [];
@@ -56,6 +58,12 @@ export const Navbar: React.FC = () => {
 
   return (
     <header className="w-full bg-white sticky top-0 z-40 shadow-[0_1px_0_0_#eaeaea]">
+      <a
+        href="#main-content"
+        className="sr-only-focusable focus:fixed focus:top-2 focus:right-2 focus:z-[100] focus:px-4 focus:py-2 focus:rounded-full focus:bg-[#252a31] focus:text-white focus:text-xs focus:font-bold"
+      >
+        تخطي إلى المحتوى الرئيسي
+      </a>
       {settings.announcement_enabled && settings.announcement_text && (
         <div className="bg-black text-white text-xs text-center py-2 px-4">
           {settings.announcement_text}

@@ -1,0 +1,42 @@
+name: Qamar Fragrances CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check no committed secrets
+        run: |
+          if git ls-files | grep -E '(^\.env$|\.env\.production$|credentials\.json$|token\.json$)'; then
+            echo "Secret file detected in git index!"
+            exit 1
+          fi
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck
+        run: npx tsc --noEmit
+
+      - name: Run automated test suite
+        run: npm test
+
+      - name: Build production bundle
+        run: npm run build
+
+      - name: Production dependency vulnerability audit
+        run: npm audit --omit=dev --audit-level=high

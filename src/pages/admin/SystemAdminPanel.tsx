@@ -119,6 +119,17 @@ export const SystemAdminPanel: React.FC<{ section: 'users' | 'security' | 'setti
     activeBlocks: [],
     recentHighTraffic: []
   });
+  const [sysErrors, setSysErrors] = useState<{ items: any[]; stats: { open_total: number; open_critical: number } }>({
+    items: [],
+    stats: { open_total: 0, open_critical: 0 }
+  });
+  const [jobsSummary, setJobsSummary] = useState<{ items: any[]; counts: { pending: number; processing: number; completed: number; failed: number } }>({
+    items: [],
+    counts: { pending: 0, processing: 0, completed: 0, failed: 0 }
+  });
+  const [breachReports, setBreachReports] = useState<any[]>([]);
+  const [rumRows, setRumRows] = useState<any[]>([]);
+  const [opsMsg, setOpsMsg] = useState('');
 
   // WhatsApp Pro CRM State
   const [waUrl, setWaUrl] = useState('');
@@ -190,6 +201,10 @@ export const SystemAdminPanel: React.FC<{ section: 'users' | 'security' | 'setti
     if (section === 'security') {
       neonDb.getAuditLog(100).then(setLogs).catch(() => {});
       neonDb.getSecurityShieldReport().then(r => { if (r) setShieldReport(r); }).catch(() => {});
+      neonDb.getSystemErrors({ limit: 50 }).then(r => { if (r?.items) setSysErrors(r); }).catch(() => {});
+      neonDb.getBackgroundJobsSummary(30).then(r => { if (r?.items) setJobsSummary(r); }).catch(() => {});
+      neonDb.listBreachReports(50).then(r => { if (Array.isArray(r)) setBreachReports(r); }).catch(() => {});
+      neonDb.getRumSummary(7).then(r => { if (Array.isArray(r)) setRumRows(r); }).catch(() => {});
     }
     if (section === 'settings') void refreshSettings();
     if (section === 'whatsapp') void loadWhatsAppData();
@@ -293,6 +308,157 @@ export const SystemAdminPanel: React.FC<{ section: 'users' | 'security' | 'setti
             </div>
           )}
           {msg && <p className="font-bold text-[#fe9931]">{msg}</p>}
+        </div>
+
+        {/* System Health, Errors, Background Queue, Web Vitals RUM & 48h Breach Reports */}
+        <div className="bg-white border rounded-2xl p-5 space-y-5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
+            <div>
+              <h2 className="font-extrabold text-sm text-[#252a31]">سجل الأخطاء والمراقبة، المهام الخلفية، وبلاغات الحوادث (48 ساعة)</h2>
+              <p className="text-[11px] text-gray-500 mt-0.5">
+                مراقبة حية للأعطال والمدفوعات المعلقة وجودة Web Vitals مع التنظيف التلقائي للبيانات القديمة.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  const r = await neonDb.retryBackgroundJobs();
+                  setOpsMsg(`تمت معالجة ${r?.processed || 0} مهمة (نجاح: ${r?.succeeded || 0} · تعذر: ${r?.failed || 0})`);
+                  const nextJobs = await neonDb.getBackgroundJobsSummary(30).catch(() => null);
+                  if (nextJobs) setJobsSummary(nextJobs);
+                }}
+                className="px-3.5 py-1.5 rounded-full bg-[#252a31] text-white font-bold"
+              >
+                تشغيل طابور المهام المعلقة ({jobsSummary.counts.pending + jobsSummary.counts.failed})
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const r = await neonDb.runRetentionCleanup();
+                  setOpsMsg(r?.success ? 'تم تنظيف الجلسات والبيانات منتهية الصلاحية بنجاح.' : r?.error || 'تعذر التنظيف.');
+                }}
+                className="px-3.5 py-1.5 rounded-full border border-gray-300 bg-white font-bold text-[#252a31]"
+              >
+                تنظيف البيانات المنتهية (Retention)
+              </button>
+            </div>
+          </div>
+
+          {opsMsg && <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 font-bold">{opsMsg}</div>}
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="p-3 rounded-xl bg-red-50 border border-red-200">
+              <p className="text-[11px] font-bold text-red-800">أخطاء مفتوحة</p>
+              <p className="text-lg font-black text-red-700">{sysErrors.stats.open_total}</p>
+            </div>
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200">
+              <p className="text-[11px] font-bold text-amber-900">مهام قيد الانتظار/فاشلة</p>
+              <p className="text-lg font-black text-[#b45309]">{jobsSummary.counts.pending + jobsSummary.counts.failed}</p>
+            </div>
+            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
+              <p className="text-[11px] font-bold text-emerald-800">مهام مكتملة</p>
+              <p className="text-lg font-black text-emerald-700">{jobsSummary.counts.completed}</p>
+            </div>
+            <div className="p-3 rounded-xl bg-purple-50 border border-purple-200">
+              <p className="text-[11px] font-bold text-purple-900">بلاغات حوادث مفتوحة</p>
+              <p className="text-lg font-black text-purple-800">{breachReports.filter(b => b.status === 'open').length}</p>
+            </div>
+          </div>
+
+          {rumRows.length > 0 && (
+            <div className="space-y-2">
+              <p className="font-extrabold text-[#252a31]">مؤشرات الأداء الحقيقية للزوار (RUM Web Vitals p75 - آخر 7 أيام):</p>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                {rumRows.map((m: any) => (
+                  <div key={m.metric_name} className="p-2.5 rounded-xl bg-gray-50 border text-center">
+                    <p className="font-mono font-extrabold text-[#252a31]">{m.metric_name}</p>
+                    <p className="text-sm font-black text-[#b45309]">{m.p75}{m.metric_name === 'CLS' ? '' : ' ms'}</p>
+                    <p className="text-[10px] text-gray-500">{m.samples} عينة</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {breachReports.length > 0 && (
+            <div className="space-y-2">
+              <p className="font-extrabold text-[#252a31]">سجل بلاغات الحوادث الأمنية والخصوصية (مهلة 48 ساعة):</p>
+              <div className="overflow-x-auto border rounded-xl">
+                <table className="w-full text-xs text-right">
+                  <thead className="bg-gray-50 font-bold text-gray-600">
+                    <tr><th className="p-2.5">البلاغ</th><th className="p-2.5">المُبلّغ</th><th className="p-2.5">الملخص</th><th className="p-2.5">الموعد النهائي</th><th className="p-2.5">الحالة</th></tr>
+                  </thead>
+                  <tbody className="divide-y">
+                    {breachReports.map(b => (
+                      <tr key={b.id}>
+                        <td className="p-2.5 font-mono font-bold" dir="ltr">{b.id}</td>
+                        <td className="p-2.5">{b.reporter_email || b.reporter_name || '-'}</td>
+                        <td className="p-2.5 max-w-xs truncate">{b.summary}</td>
+                        <td className="p-2.5 text-[11px]">{new Date(b.deadline_at).toLocaleString('ar-EG')}</td>
+                        <td className="p-2.5">
+                          <select
+                            value={b.status}
+                            onChange={async e => {
+                              await neonDb.updateBreachReportStatus(b.id, e.target.value);
+                              const fresh = await neonDb.listBreachReports(50).catch(() => []);
+                              if (Array.isArray(fresh)) setBreachReports(fresh);
+                            }}
+                            className="px-2 py-1 border rounded-lg bg-white font-bold"
+                          >
+                            <option value="open">مفتوح</option>
+                            <option value="investigating">قيد التحقيق</option>
+                            <option value="notified_users">تم إخطار المتأثرين</option>
+                            <option value="resolved">مُعالج ومُغلق</option>
+                          </select>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {sysErrors.items.length > 0 && (
+            <div className="space-y-2">
+              <p className="font-extrabold text-[#252a31]">سجل الأعطال التقنية وبوابات الدفع:</p>
+              <div className="overflow-x-auto border rounded-xl">
+                <table className="w-full text-xs text-right">
+                  <thead className="bg-gray-50 font-bold text-gray-600">
+                    <tr><th className="p-2.5">الخطورة</th><th className="p-2.5">المصدر</th><th className="p-2.5">الرسالة</th><th className="p-2.5">التوقيت</th><th className="p-2.5">الإجراء</th></tr>
+                  </thead>
+                  <tbody className="divide-y">
+                    {sysErrors.items.slice(0, 20).map(err => (
+                      <tr key={err.id}>
+                        <td className="p-2.5 font-bold uppercase">{err.severity}</td>
+                        <td className="p-2.5 font-mono text-[11px]" dir="ltr">{err.source}</td>
+                        <td className="p-2.5 max-w-sm truncate">{err.message}</td>
+                        <td className="p-2.5 text-[11px]">{new Date(err.created_at).toLocaleString('ar-EG')}</td>
+                        <td className="p-2.5">
+                          {err.resolved ? (
+                            <span className="text-emerald-700 font-bold">مُعالج ✓</span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await neonDb.resolveSystemError(err.id);
+                                const next = await neonDb.getSystemErrors({ limit: 50 }).catch(() => null);
+                                if (next?.items) setSysErrors(next);
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold"
+                            >
+                              تحديد كمُعالج
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="bg-white border rounded-2xl overflow-hidden">
@@ -656,6 +822,29 @@ export const SystemAdminPanel: React.FC<{ section: 'users' | 'security' | 'setti
           <label className="space-y-1 font-bold"><span>رقم الواتساب</span><input type="text" value={formSettings.whatsapp_number} onChange={e => setFormSettings({ ...formSettings, whatsapp_number: e.target.value })} className="w-full px-3 py-2 border rounded-xl" /></label>
           <label className="space-y-1 font-bold"><span>رسوم الشحن الافتراضية (الاحتياطية)</span><input type="number" min={0} value={formSettings.shipping_fee} onChange={e => setFormSettings({ ...formSettings, shipping_fee: Number(e.target.value) })} className="w-full px-3 py-2 border rounded-xl" /></label>
           <label className="space-y-1 font-bold"><span>حد الشحن المجاني</span><input type="number" min={0} value={formSettings.free_shipping_threshold} onChange={e => setFormSettings({ ...formSettings, free_shipping_threshold: Number(e.target.value) })} className="w-full px-3 py-2 border rounded-xl" /></label>
+        </div>
+
+        {/* Legal, Commercial Register, Tax ID & VAT Settings */}
+        <div className="bg-gray-50 border rounded-2xl p-4 space-y-3">
+          <p className="font-extrabold text-[#252a31]">بيانات السجل التجاري والبطاقة الضريبية والفاتورة الإلكترونية</p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <label className="space-y-1 font-bold">
+              <span>الاسم التجاري / الكيان القانوني</span>
+              <input type="text" value={formSettings.legal_entity_name || ''} onChange={e => setFormSettings({ ...formSettings, legal_entity_name: e.target.value })} placeholder="مثال: قمر للعطور ذ.م.م" className="w-full px-3 py-2 border rounded-xl bg-white" />
+            </label>
+            <label className="space-y-1 font-bold">
+              <span>رقم السجل التجاري (اختياري)</span>
+              <input type="text" dir="ltr" value={formSettings.commercial_register || ''} onChange={e => setFormSettings({ ...formSettings, commercial_register: e.target.value })} placeholder="مثال: 123456" className="w-full px-3 py-2 border rounded-xl bg-white font-mono" />
+            </label>
+            <label className="space-y-1 font-bold">
+              <span>رقم التسجيل الضريبي (اختياري)</span>
+              <input type="text" dir="ltr" value={formSettings.tax_id || ''} onChange={e => setFormSettings({ ...formSettings, tax_id: e.target.value })} placeholder="xxx-xxx-xxx" className="w-full px-3 py-2 border rounded-xl bg-white font-mono" />
+            </label>
+            <label className="space-y-1 font-bold">
+              <span>نسبة الضريبة % (VAT - الافتراضي 0%)</span>
+              <input type="number" min={0} max={30} step={0.5} value={Number(formSettings.vat_rate || 0)} onChange={e => setFormSettings({ ...formSettings, vat_rate: Math.max(0, Math.min(30, Number(e.target.value) || 0)) })} className="w-full px-3 py-2 border rounded-xl bg-white" />
+            </label>
+          </div>
         </div>
         <label className="flex items-center gap-2 font-bold">
           <input type="checkbox" checked={formSettings.announcement_enabled} onChange={e => setFormSettings({ ...formSettings, announcement_enabled: e.target.checked })} className="accent-[#fe9931]" />

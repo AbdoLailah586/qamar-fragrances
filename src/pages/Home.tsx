@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { ChevronLeft, ChevronRight, Clock, Trash2 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { ProductCard } from '../components/ProductCard';
+import { CollectionStripSkeleton, ProductGridSkeleton } from '../components/Skeletons';
 import { whatsappUrl } from '../utils/whatsappService';
 
 export const Home: React.FC = () => {
@@ -38,6 +39,8 @@ export const Home: React.FC = () => {
         <img
           src={settings.hero_image || '/qamar-images/a182f7810c27ec59.webp'}
           alt={settings.hero_heading}
+          fetchPriority="high"
+          decoding="async"
           draggable={false}
           onContextMenu={e => e.preventDefault()}
           className="hidden md:block absolute inset-0 w-full h-full object-cover qamar-hero-kenburns transition-transform duration-1000 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.03]"
@@ -45,6 +48,8 @@ export const Home: React.FC = () => {
         <img
           src={settings.hero_mobile_image || settings.hero_image || '/qamar-images/66b77b422345ca7e.webp'}
           alt={settings.hero_heading}
+          fetchPriority="high"
+          decoding="async"
           draggable={false}
           onContextMenu={e => e.preventDefault()}
           className="md:hidden absolute inset-0 w-full h-full object-cover qamar-hero-kenburns"
@@ -64,7 +69,7 @@ export const Home: React.FC = () => {
             <button
               type="button"
               onClick={() => navigate('shop', { category: 'all', search: '' })}
-              className="qamar-cta-shimmer px-6 md:px-7 py-2.5 rounded-full bg-[#fe9931] hover:bg-[#e88722] text-white font-bold text-xs sm:text-sm shadow-lg shadow-black/15 hover:-translate-y-0.5 active:scale-95 transition-all duration-300"
+              className="qamar-cta-shimmer px-6 md:px-7 py-2.5 rounded-full bg-[#fe9931] hover:bg-[#e88722] text-[#181b20] font-extrabold text-xs sm:text-sm shadow-lg shadow-black/15 hover:-translate-y-0.5 active:scale-95 transition-all duration-300"
             >
               تسوق الأن
             </button>
@@ -121,7 +126,9 @@ export const Home: React.FC = () => {
               transform: `translate3d(${slideOffset * 25}%, 0, 0)`,
             }}
           >
-            {visibleCollections.map((col, idx) => (
+            {isCatalogLoading && visibleCollections.length === 0 ? (
+              <div className="w-full"><CollectionStripSkeleton count={4} /></div>
+            ) : visibleCollections.map((col, idx) => (
               <div key={col.id} className="w-1/4 shrink-0 px-3">
                 <button
                   type="button"
@@ -193,23 +200,14 @@ export const Home: React.FC = () => {
           <button
             type="button"
             onClick={() => navigate('shop', { category: 'all', search: '' })}
-            className="text-sm font-bold text-[#fe9931] hover:underline"
+            className="text-sm font-bold text-[#b45309] hover:underline"
           >
             عرض كل العطور
           </button>
         </div>
 
         {isCatalogLoading && fallbackFeatured.length === 0 ? (
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-5">
-            {Array.from({ length: 8 }).map((_, i) => (
-              <div key={i} className="animate-pulse space-y-3">
-                <div className="aspect-square rounded-xl bg-gray-100" />
-                <div className="h-4 bg-gray-100 rounded w-3/4" />
-                <div className="h-4 bg-gray-100 rounded w-1/3" />
-                <div className="h-10 bg-gray-100 rounded-full" />
-              </div>
-            ))}
-          </div>
+          <ProductGridSkeleton count={8} />
         ) : (
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5 md:gap-7">
             {fallbackFeatured.map((p, idx) => (

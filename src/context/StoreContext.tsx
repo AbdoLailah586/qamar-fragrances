@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useMemo } from 'react';
 import type { Product, CartItem, Order, StoreCollection, StoreSettings, ProductVariant } from '../types';
 import { neonDb } from '../services/neonDb';
 import { useAuth } from './AuthContext';
@@ -7,6 +7,8 @@ import { readStorage, writeStorage, readStoredArray, readStoredJson, writeStored
 import { getOrCaptureVisitorAttribution, type VisitorAttribution } from '../utils/visitorAttribution';
 import { applyPageSeo, buildStoreJsonLd } from '../utils/seo';
 import { initMetaPixel, normalizeMetaPixelId, trackMetaEvent } from '../utils/metaPixel';
+import { applyGoogleSiteVerificationMeta, initGa4, normalizeGa4Id, trackGa4Event } from '../utils/analytics';
+import { hasAnalyticsConsent, hasMarketingConsent } from '../components/CookieBanner';
 
 export type AppTab =
   | 'home'
@@ -23,7 +25,10 @@ export type AppTab =
   | 'terms'
   | 'privacy'
   | 'refund'
-  | 'shipping';
+  | 'shipping'
+  | 'reset-password'
+  | 'unsubscribe'
+  | 'report-breach';
 
 const defaultSettings: StoreSettings = {
   store_name: 'Qamar Fragrances',
@@ -112,6 +117,9 @@ function parseUrlRoute(): RouteState {
   if (pathname === '/privacy' || pathname === '/privacy-policy') return { tab: 'privacy', category: 'all', search: '' };
   if (pathname === '/refund' || pathname === '/return-policy' || pathname === '/returns') return { tab: 'refund', category: 'all', search: '' };
   if (pathname === '/shipping' || pathname === '/shipping-policy') return { tab: 'shipping', category: 'all', search: '' };
+  if (pathname === '/reset-password') return { tab: 'reset-password', category: 'all', search: '' };
+  if (pathname === '/unsubscribe') return { tab: 'unsubscribe', category: 'all', search: '' };
+  if (pathname === '/report-breach') return { tab: 'report-breach', category: 'all', search: '' };
   if (pathname.startsWith('/admin/orders/')) {
     const rawNum = pathname.slice('/admin/orders/'.length).split('/')[0];
     return { tab: 'admin', category: 'all', search: '', adminSection: 'orders', orderNumber: rawNum || undefined };
@@ -361,6 +369,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       value: Number(selectedProduct.price || 0),
       currency: 'EGP'
     });
+    trackGa4Event('view_item', {
+      currency: 'EGP',
+      value: Number(selectedProduct.price || 0),
+      items: [{ item_id: selectedProduct.id, item_name: selectedProduct.name_ar, item_category: selectedProduct.category, price: Number(selectedProduct.price || 0) }]
+    });
   }, [currentTab, selectedProduct?.id, selectedProduct?.name_ar, selectedProduct?.price, selectedProduct?.category, selectedProduct?.handle, selectedProduct?.images, sessionId, account?.id, account?.name, account?.phone, account?.email, visitorAttribution]);
 
   // Persist cart & sync active cart
@@ -441,24 +454,48 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       image: settings.logo_url || '/qamar-images/626c06f2fe557fd9.webp',
       jsonLd: currentTab === 'home' ? buildStoreJsonLd(origin, settings) : undefined
     });
+    applyGoogleSiteVerificationMeta(settings.gsc_verification_token);
   }, [currentTab, selectedCategory, settings]);
 
-  // Initialize Meta Pixel (numeric ID only, no Access Token required) & track PageView / InitiateCheckout
-  const activePixelId = settings.meta_pixel_enabled !== false ? normalizeMetaPixelId(settings.meta_pixel_id) : '';
+  const [consentTick, setConsentTick] = useState(0);
   useEffect(() => {
-    if (!activePixelId || currentTab === 'admin') return;
-    if (initMetaPixel(activePixelId)) {
-      trackMetaEvent('PageView');
-      if (currentTab === 'checkout' && cart.length > 0) {
-        trackMetaEvent('InitiateCheckout', {
-          content_ids: cart.map(c => c.product.id),
-          num_items: cart.reduce((s, c) => s + c.quantity, 0),
-          value: cart.reduce((s, c) => s + c.unitPrice * c.quantity, 0),
-          currency: 'EGP'
-        });
+    if (typeof window === 'undefined') return;
+    const onConsent = () => setConsentTick(t => t + 1);
+    window.addEventListener('qamar-consent-updated', onConsent);
+    return () => window.removeEventListener('qamar-consent-updated', onConsent);
+  }, []);
+
+  // Initialize Meta Pixel & GA4 strictly only after explicit consent
+  const activePixelId = settings.meta_pixel_enabled !== false ? normalizeMetaPixelId(settings.meta_pixel_id) : '';
+  const activeGa4Id = settings.ga4_enabled !== false ? normalizeGa4Id(settings.ga4_measurement_id) : '';
+  useEffect(() => {
+    if (currentTab === 'admin') return;
+    if (activePixelId && hasMarketingConsent()) {
+      if (initMetaPixel(activePixelId)) {
+        trackMetaEvent('PageView');
+        if (currentTab === 'checkout' && cart.length > 0) {
+          trackMetaEvent('InitiateCheckout', {
+            content_ids: cart.map(c => c.product.id),
+            num_items: cart.reduce((s, c) => s + c.quantity, 0),
+            value: cart.reduce((s, c) => s + c.unitPrice * c.quantity, 0),
+            currency: 'EGP'
+          });
+        }
       }
     }
-  }, [activePixelId, currentTab, selectedProduct?.id, selectedCategory]);
+    if (activeGa4Id && hasAnalyticsConsent()) {
+      if (initGa4(activeGa4Id)) {
+        trackGa4Event('page_view', { page_path: window.location.pathname });
+        if (currentTab === 'checkout' && cart.length > 0) {
+          trackGa4Event('begin_checkout', {
+            currency: 'EGP',
+            value: cart.reduce((s, c) => s + c.unitPrice * c.quantity, 0),
+            items: cart.map(c => ({ item_id: c.product.id, item_name: c.product.name_ar, price: c.unitPrice, quantity: c.quantity }))
+          });
+        }
+      }
+    }
+  }, [activePixelId, activeGa4Id, currentTab, selectedProduct?.id, selectedCategory, consentTick]);
 
   useEffect(() => { writeStoredJson('qamar_wishlist', wishlist); }, [wishlist]);
 
@@ -503,6 +540,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     else if (tab === 'privacy') nextPath = '/ar/privacy-policy';
     else if (tab === 'refund') nextPath = '/ar/return-policy';
     else if (tab === 'shipping') nextPath = '/ar/shipping-policy';
+    else if (tab === 'reset-password') nextPath = '/ar/reset-password';
+    else if (tab === 'unsubscribe') nextPath = '/ar/unsubscribe';
+    else if (tab === 'report-breach') nextPath = '/ar/report-breach';
     else if (tab === 'admin') {
       const qs = new URLSearchParams();
       if (options?.adminSection) qs.set('section', options.adminSection);
@@ -544,6 +584,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       value: unitPrice * quantity,
       currency: 'EGP'
     });
+    trackGa4Event('add_to_cart', {
+      currency: 'EGP',
+      value: unitPrice * quantity,
+      items: [{ item_id: product.id, item_name: product.name_ar, item_variant: size, price: unitPrice, quantity }]
+    });
   };
 
   const buyNow = (product: Product, quantity = 1, variant?: ProductVariant | null) => {
@@ -566,6 +611,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       content_type: 'product',
       value: unitPrice * quantity,
       currency: 'EGP'
+    });
+    trackGa4Event('add_to_cart', {
+      currency: 'EGP',
+      value: unitPrice * quantity,
+      items: [{ item_id: product.id, item_name: product.name_ar, item_variant: size, price: unitPrice, quantity }]
     });
     setIsCartOpen(false);
     navigate('checkout');
@@ -590,12 +640,19 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const createOrder = async (orderData: any): Promise<Order> => {
     const orderId = `ord-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const orderNumber = `QMR-${new Date().getFullYear()}-${String(Math.floor(100000 + Math.random() * 900000))}`;
+    const vatRate = Math.max(0, Number(settings.vat_rate || 0) || 0);
+    const vatAmount = vatRate > 0 ? Math.round(Number(orderData.subtotal || 0) * (vatRate / 100) * 100) / 100 : 0;
+    const invoiceNumber = `INV-${orderNumber.replace(/^QMR-/, '')}`;
     const order: Order = {
       ...orderData,
       session_id: sessionId,
       id: orderId,
       order_number: orderNumber,
       tracking_number: orderNumber,
+      vat_rate: vatRate,
+      vat_amount: vatAmount,
+      invoice_number: invoiceNumber,
+      invoice_issued_at: new Date().toISOString(),
       order_status: 'pending',
       payment_status: 'unpaid',
       created_at: new Date().toISOString(),
@@ -604,13 +661,30 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const res = await neonDb.createOrder(order);
     if (!res) throw new Error('تعذر تأكيد الطلب. تحقق من توفر الكميات والأسعار الحالية.');
     const checkoutUrl = typeof res === 'object' ? res?.payment?.checkoutUrl : undefined;
-    const savedOrder: Order = { ...order, checkout_url: checkoutUrl };
+    const resolvedNumber = (typeof res === 'object' && res?.order_number) ? String(res.order_number) : orderNumber;
+    const resolvedId = (typeof res === 'object' && res?.id) ? String(res.id) : orderId;
+    const savedOrder: Order = {
+      ...order,
+      id: resolvedId,
+      order_number: resolvedNumber,
+      tracking_number: resolvedNumber,
+      invoice_number: `INV-${resolvedNumber.replace(/^QMR-/, '')}`,
+      checkout_url: checkoutUrl
+    };
     trackMetaEvent('Purchase', {
       content_ids: order.items.map(i => i.product.id),
       num_items: order.items.reduce((s, i) => s + i.quantity, 0),
       value: Number(order.total || 0),
       currency: 'EGP',
-      order_id: order.order_number
+      order_id: resolvedNumber
+    });
+    trackGa4Event('purchase', {
+      transaction_id: resolvedNumber,
+      currency: 'EGP',
+      value: Number(order.total || 0),
+      shipping: Number(order.shipping_fee || 0),
+      tax: vatAmount,
+      items: order.items.map(i => ({ item_id: i.product.id, item_name: i.product.name_ar, item_variant: i.selectedSize, price: i.unitPrice, quantity: i.quantity }))
     });
     setCurrentOrder(savedOrder);
     try {
@@ -635,25 +709,49 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const updateProduct = async (id: string, updated: Partial<Product>) => {
+    const prevSnapshot = products;
     setProducts(prev => prev.map(p => p.id === id ? { ...p, ...updated } : p));
-    return neonDb.updateProduct(id, {
-      price: updated.price,
-      old_price: updated.original_price,
-      stock_quantity: updated.stock,
-      is_active: updated.is_active,
-      is_featured: updated.is_featured,
-      product: updated
-    });
+    try {
+      const ok = await neonDb.updateProduct(id, {
+        price: updated.price,
+        old_price: updated.original_price,
+        stock_quantity: updated.stock,
+        is_active: updated.is_active,
+        is_featured: updated.is_featured,
+        product: updated
+      });
+      if (!ok) setProducts(prevSnapshot);
+      return Boolean(ok);
+    } catch {
+      setProducts(prevSnapshot);
+      return false;
+    }
   };
 
   const toggleProductVisibility = async (id: string, isActive: boolean) => {
+    const prevSnapshot = products;
     setProducts(prev => prev.map(p => p.id === id ? { ...p, is_active: isActive, in_stock: isActive && p.stock > 0 } : p));
-    return neonDb.toggleProductVisibility(id, isActive);
+    try {
+      const ok = await neonDb.toggleProductVisibility(id, isActive);
+      if (!ok) setProducts(prevSnapshot);
+      return Boolean(ok);
+    } catch {
+      setProducts(prevSnapshot);
+      return false;
+    }
   };
 
   const deleteProduct = async (id: string) => {
+    const prevSnapshot = products;
     setProducts(prev => prev.filter(p => p.id !== id));
-    return neonDb.deleteProduct(id);
+    try {
+      const ok = await neonDb.deleteProduct(id);
+      if (!ok) setProducts(prevSnapshot);
+      return Boolean(ok);
+    } catch {
+      setProducts(prevSnapshot);
+      return false;
+    }
   };
 
   const duplicateProduct = async (id: string) => {
@@ -700,67 +798,92 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
-  const cartCount = cart.reduce((s, i) => s + i.quantity, 0);
-  const cartSubtotal = cart.reduce((s, i) => s + i.unitPrice * i.quantity, 0);
+  const cartCount = useMemo(() => cart.reduce((s, i) => s + i.quantity, 0), [cart]);
+  const cartSubtotal = useMemo(() => cart.reduce((s, i) => s + i.unitPrice * i.quantity, 0), [cart]);
+
+  const contextValue = useMemo(() => ({
+    products,
+    collections,
+    settings,
+    isCatalogLoading,
+    isOfflineCatalog,
+    refreshCatalog: () => setReloadTick(t => t + 1),
+    refreshCollections: async () => {
+      const cols = await neonDb.getCollections().catch(() => null);
+      if (Array.isArray(cols) && cols.length > 0) setCollections(cols);
+    },
+    refreshSettings,
+    updateProduct,
+    toggleProductVisibility,
+    deleteProduct,
+    duplicateProduct,
+    bulkAddProducts,
+    updateSettings,
+    cart,
+    addToCart,
+    buyNow,
+    removeFromCart,
+    updateCartQuantity,
+    clearCart,
+    cartCount,
+    cartSubtotal,
+    isCartOpen,
+    setIsCartOpen,
+    wishlist,
+    toggleWishlist,
+    isInWishlist: (id: string) => wishlist.includes(id),
+    orders,
+    currentOrder,
+    createOrder,
+    cancelOrder,
+    updateOrderStatus,
+    refreshOrders: async () => { setOrders(await neonDb.getOrders()); },
+    activeCarts,
+    refreshActiveCarts: async () => { setActiveCarts(await neonDb.getActiveCarts()); },
+    currentTab,
+    selectedCategory,
+    setSelectedCategory,
+    searchQuery,
+    setSearchQuery,
+    selectedProduct,
+    selectedOrderNumber,
+    adminSectionParam,
+    navigate,
+    openProduct,
+    sessionId,
+    visitorAttribution,
+    recentlyViewedIds,
+    clearRecentlyViewed: () => {
+      setRecentlyViewedIds([]);
+      writeStoredJson('qamar_recently_viewed', []);
+    }
+  }), [
+    products,
+    collections,
+    settings,
+    isCatalogLoading,
+    isOfflineCatalog,
+    cart,
+    cartCount,
+    cartSubtotal,
+    isCartOpen,
+    wishlist,
+    orders,
+    currentOrder,
+    activeCarts,
+    currentTab,
+    selectedCategory,
+    searchQuery,
+    selectedProduct,
+    selectedOrderNumber,
+    adminSectionParam,
+    sessionId,
+    visitorAttribution,
+    recentlyViewedIds
+  ]);
 
   return (
-    <StoreContext.Provider value={{
-      products,
-      collections,
-      settings,
-      isCatalogLoading,
-      isOfflineCatalog,
-      refreshCatalog: () => setReloadTick(t => t + 1),
-      refreshCollections: async () => {
-        const cols = await neonDb.getCollections().catch(() => null);
-        if (Array.isArray(cols) && cols.length > 0) setCollections(cols);
-      },
-      refreshSettings,
-      updateProduct,
-      toggleProductVisibility,
-      deleteProduct,
-      duplicateProduct,
-      bulkAddProducts,
-      updateSettings,
-      cart,
-      addToCart,
-      buyNow,
-      removeFromCart,
-      updateCartQuantity,
-      clearCart,
-      cartCount,
-      cartSubtotal,
-      isCartOpen,
-      setIsCartOpen,
-      wishlist,
-      toggleWishlist,
-      isInWishlist: id => wishlist.includes(id),
-      orders,
-      currentOrder,
-      createOrder,
-      cancelOrder,
-      updateOrderStatus,
-      refreshOrders: async () => { setOrders(await neonDb.getOrders()); },
-      activeCarts,
-      refreshActiveCarts: async () => { setActiveCarts(await neonDb.getActiveCarts()); },
-      currentTab,
-      selectedCategory,
-      setSelectedCategory,
-      searchQuery,
-      setSearchQuery,
-      selectedProduct,
-      selectedOrderNumber,
-      adminSectionParam,
-      navigate,
-      openProduct,
-      sessionId,
-      visitorAttribution,
-      recentlyViewedIds,
-      clearRecentlyViewed: () => {
-        setRecentlyViewedIds([]);
-        writeStoredJson('qamar_recently_viewed', []);
-      }
-    }}>
+    <StoreContext.Provider value={contextValue}>
       {children}
     </StoreContext.Provider>
   );

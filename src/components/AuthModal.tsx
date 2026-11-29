@@ -3,6 +3,7 @@ import { X, Mail, Lock, User, Phone, KeyRound, CheckCircle, AlertCircle, RotateC
 import confetti from 'canvas-confetti';
 import { useAuth } from '../context/AuthContext';
 import { useStore } from '../context/StoreContext';
+import { neonDb } from '../services/neonDb';
 import { loadGoogleIdentity } from '../services/googleIdentity';
 
 const DEFAULT_GOOGLE_CLIENT_ID =
@@ -39,11 +40,13 @@ export const AuthModal: React.FC = () => {
     }
   };
 
-  const [mode, setMode] = useState<'login' | 'register' | 'otp_verify' | 'login_otp'>('login');
+  const [mode, setMode] = useState<'login' | 'register' | 'otp_verify' | 'login_otp' | 'forgot_password'>('login');
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [ageConfirmed, setAgeConfirmed] = useState(true);
+  const [marketingOptIn, setMarketingOptIn] = useState(false);
   const [totpCode, setTotpCode] = useState('');
   const [otpCode, setOtpCode] = useState(['', '', '', '', '', '']);
   const otpInputsRef = useRef<(HTMLInputElement | null)[]>([]);
@@ -133,7 +136,7 @@ export const AuthModal: React.FC = () => {
     e.preventDefault();
     setError('');
     setSuccessMsg('');
-    if (!pendingSecondFactor && !acceptedPolicies) {
+    if (!pendingSecondFactor && mode !== 'forgot_password' && !acceptedPolicies) {
       setError('يجب الموافقة على شروط الاستخدام وسياسة الخصوصية وملفات تعريف الارتباط (Cookies) للمتابعة.');
       return;
     }
@@ -142,6 +145,13 @@ export const AuthModal: React.FC = () => {
       if (pendingSecondFactor) {
         await completeSecondFactor(totpCode);
         applyPostLoginRedirect();
+      } else if (mode === 'forgot_password') {
+        const res = await neonDb.requestPasswordReset(email.trim());
+        if (res?.success) {
+          setSuccessMsg(res.message || 'تم إرسال رابط إعادة التعيين إلى بريدك الإلكتروني.');
+        } else {
+          setError(res?.error || 'تعذر إرسال رابط إعادة تعيين كلمة المرور.');
+        }
       } else if (mode === 'login') {
         const ok = await loginWithEmail(email, password);
         if (ok) applyPostLoginRedirect();
@@ -160,13 +170,23 @@ export const AuthModal: React.FC = () => {
           }
         }
       } else if (mode === 'register') {
+        if (password.length < 8 || !/[\p{L}]/u.test(password) || !/[0-9\u0660-\u0669]/.test(password)) {
+          setError('كلمة المرور يجب أن تكون 8 أحرف على الأقل وتحتوي على حروف وأرقام.');
+          setLoading(false);
+          return;
+        }
+        if (!ageConfirmed) {
+          setError('يرجى تأكيد أن عمرك 18 عاماً فأكثر أو بموافقة ولي الأمر.');
+          setLoading(false);
+          return;
+        }
         const otpRes: any = await sendOtp(email.trim(), name.trim());
         if (otpRes?.success) {
           setMode('otp_verify');
           setResendCooldown(60);
           setSuccessMsg(otpRes.message || `تم إرسال كود التأكيد إلى بريدك: ${email}`);
         } else if (String(otpRes?.error || '').includes('SMTP_USER')) {
-          const ok = await registerWithEmail(name, email, password, phone);
+          const ok = await registerWithEmail(name, email, password, phone, { ageConfirmed, marketingOptIn });
           if (ok) applyPostLoginRedirect();
         } else {
           setError(otpRes?.error || 'تعذر إرسال كود التحقق إلى بريدك الإلكتروني.');
@@ -218,7 +238,9 @@ export const AuthModal: React.FC = () => {
         code,
         name: name.trim(),
         phone: phone.trim(),
-        password
+        password,
+        ageConfirmed,
+        marketingOptIn
       });
       if (res?.success) {
         confetti({ particleCount: 70, spread: 70, origin: { y: 0.6 } });
@@ -252,6 +274,9 @@ export const AuthModal: React.FC = () => {
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={mode === 'register' ? 'إنشاء حساب جديد' : mode === 'forgot_password' ? 'استعادة كلمة المرور' : 'تسجيل الدخول'}
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm overflow-y-auto"
       onClick={closeAuthModal}
     >
@@ -265,11 +290,13 @@ export const AuthModal: React.FC = () => {
               ? 'التحقق الثنائي (2FA)'
               : mode === 'otp_verify'
                 ? 'تأكيد البريد الإلكتروني'
-                : mode === 'login_otp'
-                  ? 'الدخول بكود البريد (OTP)'
-                  : mode === 'login'
-                    ? 'تسجيل الدخول'
-                    : 'إنشاء حساب جديد'}
+                : mode === 'forgot_password'
+                  ? 'استعادة كلمة المرور'
+                  : mode === 'login_otp'
+                    ? 'الدخول بكود البريد (OTP)'
+                    : mode === 'login'
+                      ? 'تسجيل الدخول'
+                      : 'إنشاء حساب جديد'}
           </h2>
           <button
             type="button"
@@ -505,28 +532,37 @@ export const AuthModal: React.FC = () => {
                   </div>
                 </div>
 
-                {mode !== 'login_otp' ? (
+                {mode === 'forgot_password' ? (
+                  <p className="text-xs text-gray-600 leading-relaxed">
+                    أدخل بريدك الإلكتروني المسجل لإرسال رابط آمن لإعادة تعيين كلمة المرور (صالح لمدة 15 دقيقة ويُستخدم لمرة واحدة فقط).
+                  </p>
+                ) : mode !== 'login_otp' ? (
                   <div>
-                    <label className="block text-xs font-bold text-gray-700 mb-1.5">كلمة المرور</label>
+                    <label htmlFor="auth-password-input" className="block text-xs font-bold text-gray-700 mb-1.5">كلمة المرور</label>
                     <div className="relative">
                       <Lock className="w-4 h-4 text-gray-400 absolute right-3.5 top-3.5" />
                       <input
+                        id="auth-password-input"
                         type="password"
                         required
-                        minLength={6}
+                        minLength={mode === 'register' ? 8 : 6}
                         value={password}
                         onChange={e => setPassword(e.target.value)}
-                        placeholder="••••••"
+                        placeholder={mode === 'register' ? '8 أحرف على الأقل (حروف وأرقام)' : '••••••'}
                         className="w-full pr-10 pl-4 py-2.5 rounded-xl border border-gray-200 text-sm focus:outline-none focus:border-[#fe9931]"
                       />
                     </div>
+                    {mode === 'register' && (
+                      <p className="text-[11px] text-gray-500 mt-1">يشترط 8 أحرف فأكثر وتشمل حروفاً وأرقاماً</p>
+                    )}
                   </div>
                 ) : (
                   <div>
-                    <label className="block text-xs font-bold text-gray-700 mb-1.5">كود التحقق المرسل للبريد (اتركه فارغاً لطلب الكود أولاً)</label>
+                    <label htmlFor="auth-otp-input" className="block text-xs font-bold text-gray-700 mb-1.5">كود التحقق المرسل للبريد (اتركه فارغاً لطلب الكود أولاً)</label>
                     <div className="relative">
                       <KeyRound className="w-4 h-4 text-gray-400 absolute right-3.5 top-3.5" />
                       <input
+                        id="auth-otp-input"
                         type="text"
                         inputMode="numeric"
                         maxLength={6}
@@ -538,10 +574,33 @@ export const AuthModal: React.FC = () => {
                     </div>
                   </div>
                 )}
+
+                {mode === 'register' && (
+                  <div className="space-y-2 pt-1 text-[11px] text-gray-700">
+                    <label className="flex items-start gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={ageConfirmed}
+                        onChange={e => setAgeConfirmed(e.target.checked)}
+                        className="mt-0.5 w-4 h-4 accent-[#fe9931] shrink-0"
+                      />
+                      <span>أؤكد أن عمري 18 عاماً أو أكثر (أو أستخدم المتجر بموافقة ولي الأمر).</span>
+                    </label>
+                    <label className="flex items-start gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={marketingOptIn}
+                        onChange={e => setMarketingOptIn(e.target.checked)}
+                        className="mt-0.5 w-4 h-4 accent-[#fe9931] shrink-0"
+                      />
+                      <span>أوافق اختيارياً على استلام عروض العطور والخصومات عبر البريد (يمكنك الإلغاء بأي وقت).</span>
+                    </label>
+                  </div>
+                )}
               </>
             )}
 
-            {!pendingSecondFactor && (
+            {!pendingSecondFactor && mode !== 'forgot_password' && (
               <div
                 data-testid="auth-policy-consent"
                 className={`p-3 rounded-xl border text-[11px] leading-relaxed transition-colors ${
@@ -566,7 +625,7 @@ export const AuthModal: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => { closeAuthModal(); navigate('terms'); }}
-                      className="text-[#fe9931] font-bold underline"
+                      className="text-[#b45309] font-bold underline"
                     >
                       شروط الاستخدام
                     </button>
@@ -574,7 +633,7 @@ export const AuthModal: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => { closeAuthModal(); navigate('privacy'); }}
-                      className="text-[#fe9931] font-bold underline"
+                      className="text-[#b45309] font-bold underline"
                     >
                       سياسة الخصوصية
                     </button>
@@ -582,7 +641,7 @@ export const AuthModal: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => { closeAuthModal(); navigate('refund'); }}
-                      className="text-[#fe9931] font-bold underline"
+                      className="text-[#b45309] font-bold underline"
                     >
                       الاستبدال والشحن
                     </button>
@@ -595,37 +654,47 @@ export const AuthModal: React.FC = () => {
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-3 rounded-full bg-[#fe9931] hover:bg-[#e88722] text-white font-bold text-sm transition disabled:opacity-60"
+              className="w-full py-3 rounded-full bg-[#fe9931] hover:bg-[#e88722] text-[#181b20] font-extrabold text-sm transition disabled:opacity-60"
             >
               {loading
                 ? 'جاري التنفيذ...'
                 : pendingSecondFactor
                   ? 'تأكيد الدخول'
-                  : mode === 'login_otp'
-                    ? totpCode.replace(/\D/g, '').length === 6
-                      ? 'تأكيد الكود والدخول'
-                      : 'إرسال كود الدخول (OTP) إلى البريد'
-                    : mode === 'login'
-                      ? 'تسجيل الدخول'
-                      : 'إنشاء الحساب'}
+                  : mode === 'forgot_password'
+                    ? 'إرسال رابط استعادة كلمة المرور'
+                    : mode === 'login_otp'
+                      ? totpCode.replace(/\D/g, '').length === 6
+                        ? 'تأكيد الكود والدخول'
+                        : 'إرسال كود الدخول (OTP) إلى البريد'
+                      : mode === 'login'
+                        ? 'تسجيل الدخول'
+                        : 'إنشاء الحساب'}
             </button>
 
             {!pendingSecondFactor && (
-              <div className="text-center text-xs text-gray-500 pt-1 space-y-1.5">
+              <div className="text-center text-xs text-gray-600 pt-1 space-y-1.5">
                 {mode === 'login' ? (
                   <>
-                    <div>
+                    <div className="flex flex-wrap items-center justify-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => { setMode('forgot_password'); setError(''); setSuccessMsg(''); }}
+                        className="text-[#b45309] font-bold hover:underline"
+                      >
+                        نسيت كلمة المرور؟
+                      </button>
+                      <span aria-hidden="true">•</span>
                       <button
                         type="button"
                         onClick={() => { setMode('login_otp'); setTotpCode(''); setError(''); setSuccessMsg(''); }}
-                        className="text-[#252a31] font-bold hover:text-[#fe9931] underline"
+                        className="text-[#252a31] font-bold hover:text-[#b45309] underline"
                       >
-                        الدخول السريع بكود البريد (OTP) للإدارة والعملاء
+                        الدخول السريع بكود البريد (OTP)
                       </button>
                     </div>
                     <div>
                       ليس لديك حساب؟{' '}
-                      <button type="button" onClick={() => { setMode('register'); setError(''); }} className="text-[#fe9931] font-bold">
+                      <button type="button" onClick={() => { setMode('register'); setError(''); }} className="text-[#b45309] font-bold underline">
                         أنشئ حساباً الآن
                       </button>
                     </div>
@@ -633,7 +702,7 @@ export const AuthModal: React.FC = () => {
                 ) : (
                   <>
                     لديك حساب بالفعل؟{' '}
-                    <button type="button" onClick={() => { setMode('login'); setTotpCode(''); setError(''); setSuccessMsg(''); }} className="text-[#fe9931] font-bold">
+                    <button type="button" onClick={() => { setMode('login'); setTotpCode(''); setError(''); setSuccessMsg(''); }} className="text-[#b45309] font-bold underline">
                       تسجيل الدخول بكلمة المرور
                     </button>
                   </>

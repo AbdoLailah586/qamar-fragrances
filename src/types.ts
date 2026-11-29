@@ -128,6 +128,11 @@ export interface Order {
   subtotal: number;
   shipping_fee: number;
   discount: number;
+  vat_rate?: number;
+  vat_amount?: number;
+  invoice_number?: string;
+  invoice_issued_at?: string;
+  idempotency_key?: string;
   total: number;
   payment_method: PaymentMethod;
   payment_status: PaymentStatus;
@@ -289,6 +294,13 @@ export interface StoreSettings {
   resend_api_key?: string;
   meta_pixel_id?: string;
   meta_pixel_enabled?: boolean;
+  ga4_measurement_id?: string;
+  ga4_enabled?: boolean;
+  gsc_verification_token?: string;
+  commercial_register?: string;
+  tax_id?: string;
+  legal_entity_name?: string;
+  vat_rate?: number;
   payment_gateway_provider?: PaymentGatewayProvider;
   payment_gateway_mode?: PaymentGatewayMode;
   payment_gateway_public?: PaymentGatewayPublicState;
