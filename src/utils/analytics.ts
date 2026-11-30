@@ -37,8 +37,10 @@ export function initGa4(rawMeasurementId?: string | null): boolean {
 
   if (!window.dataLayer) window.dataLayer = [];
   if (!window.gtag) {
-    window.gtag = function gtag(...args: any[]) {
-      window.dataLayer?.push(args);
+    window.gtag = function gtag() {
+      // Google gtag.js ignores plain Arrays in dataLayer; native `arguments` is required.
+      // eslint-disable-next-line prefer-rest-params
+      window.dataLayer?.push(arguments);
     };
   }
   if (!document.getElementById('qamar-ga4-script')) {
