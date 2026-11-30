@@ -3,6 +3,7 @@ import { Mail, Phone, MapPin, Send, CheckCircle2 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { neonDb } from '../services/neonDb';
 import { whatsappUrl } from '../utils/whatsappService';
+import { formatPhoneDisplay, toTelHref } from '../utils/arabicNumbers';
 
 export const ContactUs: React.FC = () => {
   const { settings } = useStore();
@@ -110,7 +111,14 @@ export const ContactUs: React.FC = () => {
               </div>
               <div>
                 <p className="text-xs text-gray-500 font-bold">رقم الهاتف</p>
-                <p className="text-sm font-semibold text-[#252a31] mt-0.5" dir="ltr">{settings.phone}</p>
+                <a
+                  href={toTelHref(settings.phone)}
+                  dir="ltr"
+                  style={{ unicodeBidi: 'isolate' }}
+                  className="inline-block text-sm font-semibold text-[#252a31] hover:text-[#fe9931] mt-0.5 transition"
+                >
+                  {formatPhoneDisplay(settings.phone)}
+                </a>
               </div>
             </div>
 

@@ -181,13 +181,17 @@ export const Shop: React.FC = () => {
         <ProductGridSkeleton count={12} />
       ) : pageProducts.length === 0 ? (
         <div className="py-20 text-center">
-          <p className="text-gray-500 mb-4">لا توجد منتجات مطابقة لخيارات التصفية الحالية.</p>
+          <p className="text-gray-500 mb-4">
+            {activeCollectionObj && !debouncedSearch && !selectedSize && !minPrice && !maxPrice
+              ? `سيتم إضافة منتجات قسم "${activeCollectionObj.title}" قريباً.`
+              : 'لا توجد منتجات مطابقة لخيارات التصفية الحالية.'}
+          </p>
           <button
             type="button"
             onClick={clearShopFilters}
             className="px-6 py-2.5 rounded-full bg-[#fe9931] text-white text-sm font-bold"
           >
-            مسح التصفية
+            {activeCollectionObj ? 'عرض جميع المنتجات' : 'مسح التصفية'}
           </button>
         </div>
       ) : (

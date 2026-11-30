@@ -1,17 +1,117 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { ChevronLeft, ChevronRight, Clock, Trash2 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { ProductCard } from '../components/ProductCard';
 import { CollectionStripSkeleton, ProductGridSkeleton } from '../components/Skeletons';
 import { whatsappUrl } from '../utils/whatsappService';
 
+const AUTO_SLIDE_INTERVAL_MS = 3200;
+
 export const Home: React.FC = () => {
   const { products, collections, settings, isCatalogLoading, recentlyViewedIds, clearRecentlyViewed, navigate } = useStore();
   const [slideOffset, setSlideOffset] = useState(0);
+  const [desktopPaused, setDesktopPaused] = useState(false);
+
+  const [mobileActiveIdx, setMobileActiveIdx] = useState(0);
+  const [mobilePaused, setMobilePaused] = useState(false);
+  const mobileTrackRef = useRef<HTMLDivElement>(null);
+  const mobileCardRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const isTouchingMobileRef = useRef(false);
+  const isProgrammaticMobileScrollRef = useRef(false);
+  const mobileResumeTimerRef = useRef<number | null>(null);
+  const mobileProgClearTimerRef = useRef<number | null>(null);
+  const desktopTouchStartXRef = useRef<number | null>(null);
 
   const visibleCollections = collections;
   const perView = 4;
   const maxOffset = Math.max(0, visibleCollections.length - perView);
+  const maxMobileIdx = Math.max(0, visibleCollections.length - 2);
+
+  useEffect(() => {
+    setSlideOffset(prev => Math.min(prev, maxOffset));
+    setMobileActiveIdx(prev => Math.min(prev, maxMobileIdx));
+  }, [maxOffset, maxMobileIdx]);
+
+  const prefersReducedMotion = () =>
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  const scrollMobileToIndex = useCallback((targetIdx: number) => {
+    const container = mobileTrackRef.current;
+    const card = mobileCardRefs.current[targetIdx];
+    if (!container || !card) return;
+    const containerRect = container.getBoundingClientRect();
+    const cardRect = card.getBoundingClientRect();
+    if (containerRect.width === 0) return;
+    const delta = cardRect.right - containerRect.right;
+    isProgrammaticMobileScrollRef.current = true;
+    if (mobileProgClearTimerRef.current) window.clearTimeout(mobileProgClearTimerRef.current);
+    container.scrollBy({ left: delta, behavior: 'smooth' });
+    setMobileActiveIdx(targetIdx);
+    mobileProgClearTimerRef.current = window.setTimeout(() => {
+      isProgrammaticMobileScrollRef.current = false;
+    }, 550);
+  }, []);
+
+  const syncNearestMobileIndex = useCallback(() => {
+    const container = mobileTrackRef.current;
+    if (!container) return;
+    const containerRight = container.getBoundingClientRect().right;
+    let bestIdx = 0;
+    let bestDist = Infinity;
+    for (let i = 0; i <= maxMobileIdx; i += 1) {
+      const card = mobileCardRefs.current[i];
+      if (!card) continue;
+      const dist = Math.abs(card.getBoundingClientRect().right - containerRight);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestIdx = i;
+      }
+    }
+    setMobileActiveIdx(bestIdx);
+  }, [maxMobileIdx]);
+
+  const scheduleMobileResume = useCallback(() => {
+    if (mobileResumeTimerRef.current) window.clearTimeout(mobileResumeTimerRef.current);
+    mobileResumeTimerRef.current = window.setTimeout(() => {
+      if (!isTouchingMobileRef.current) {
+        syncNearestMobileIndex();
+        setMobilePaused(false);
+      }
+    }, 900);
+  }, [syncNearestMobileIndex]);
+
+  useEffect(() => {
+    return () => {
+      if (mobileResumeTimerRef.current) window.clearTimeout(mobileResumeTimerRef.current);
+      if (mobileProgClearTimerRef.current) window.clearTimeout(mobileProgClearTimerRef.current);
+    };
+  }, []);
+
+  // Desktop auto-play (pauses on hover, focus, or touch interaction)
+  useEffect(() => {
+    if (desktopPaused || maxOffset <= 0 || prefersReducedMotion()) return;
+    const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      setSlideOffset(prev => (prev >= maxOffset ? 0 : prev + 1));
+    }, AUTO_SLIDE_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [desktopPaused, maxOffset, slideOffset]);
+
+  // Mobile auto-play (cancels immediately on touch/swipe and resumes after finger lifts)
+  useEffect(() => {
+    if (mobilePaused || maxMobileIdx <= 0 || prefersReducedMotion()) return;
+    const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (isTouchingMobileRef.current) return;
+      const track = mobileTrackRef.current;
+      if (!track || track.offsetParent === null) return;
+      const nextIdx = mobileActiveIdx >= maxMobileIdx ? 0 : mobileActiveIdx + 1;
+      scrollMobileToIndex(nextIdx);
+    }, AUTO_SLIDE_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [mobilePaused, maxMobileIdx, mobileActiveIdx, scrollMobileToIndex]);
 
   // Exact 12 featured products in their exact homepage order
   const featuredProducts = [...products]
@@ -85,20 +185,56 @@ export const Home: React.FC = () => {
         </div>
       </section>
 
-      {/* 2. Collections Carousel: Horizontal snap swipe on Mobile, 4-col desktop grid on Laptop */}
+      {/* 2. Collections Carousel: Auto-play + Swipeable on Mobile & Desktop */}
       <section className="max-w-[1320px] mx-auto px-4 md:px-8 pt-8 md:pt-12 pb-4 md:pb-6">
-        <div className="flex items-center justify-between mb-4 md:mb-6">
+        <div className="flex items-center justify-between gap-3 mb-4 md:mb-6">
           <h2 className="text-lg md:text-2xl font-bold text-[#252a31]">
             {settings.collections_heading || 'مجوعاتنا المميزة لك'}
           </h2>
-          <span className="md:hidden text-[11px] text-gray-400 font-semibold">اسحب للتصفح ←</span>
+          <button
+            type="button"
+            onClick={() => navigate('categories')}
+            className="text-xs md:text-sm font-bold text-[#b45309] hover:underline shrink-0"
+          >
+            عرض كل الأقسام ←
+          </button>
         </div>
 
-        {/* Mobile App Horizontal Snap Carousel (shows all 6 collections smoothly) */}
-        <div className="md:hidden flex gap-3 overflow-x-auto snap-x snap-mandatory pb-2 no-scrollbar">
-          {visibleCollections.map(col => (
+        {/* Mobile App Horizontal Snap Carousel (auto-plays, cancels on finger touch/swipe, resumes on release) */}
+        <div
+          ref={mobileTrackRef}
+          data-testid="home-collections-mobile-track"
+          onTouchStart={() => {
+            isTouchingMobileRef.current = true;
+            if (mobileResumeTimerRef.current) window.clearTimeout(mobileResumeTimerRef.current);
+            setMobilePaused(true);
+          }}
+          onTouchEnd={() => {
+            isTouchingMobileRef.current = false;
+            syncNearestMobileIndex();
+            scheduleMobileResume();
+          }}
+          onTouchCancel={() => {
+            isTouchingMobileRef.current = false;
+            syncNearestMobileIndex();
+            scheduleMobileResume();
+          }}
+          onScroll={() => {
+            if (isProgrammaticMobileScrollRef.current) return;
+            syncNearestMobileIndex();
+            if (!isTouchingMobileRef.current) {
+              setMobilePaused(true);
+              scheduleMobileResume();
+            }
+          }}
+          className="md:hidden flex gap-3 overflow-x-auto snap-x snap-mandatory touch-pan-x pb-2 no-scrollbar"
+        >
+          {visibleCollections.map((col, idx) => (
             <button
               key={col.id}
+              ref={el => {
+                mobileCardRefs.current[idx] = el;
+              }}
               type="button"
               onClick={() => navigate('shop', { category: col.handle, search: '' })}
               className="snap-start shrink-0 w-[45%] min-w-[152px] group relative rounded-2xl overflow-hidden bg-gray-100 aspect-[4/3] text-right shadow-sm border border-gray-100"
@@ -118,8 +254,57 @@ export const Home: React.FC = () => {
           ))}
         </div>
 
-        {/* Laptop Desktop 4-col Sliding Track Carousel */}
-        <div className="hidden md:block overflow-hidden">
+        {maxMobileIdx > 0 && (
+          <div className="md:hidden mt-2.5 flex items-center justify-center gap-1.5">
+            {Array.from({ length: maxMobileIdx + 1 }).map((_, idx) => (
+              <button
+                key={`mob-dot-${idx}`}
+                type="button"
+                onClick={() => {
+                  setMobilePaused(true);
+                  scrollMobileToIndex(idx);
+                  scheduleMobileResume();
+                }}
+                aria-label={`مجموعة ${idx + 1}`}
+                className={`h-1.5 rounded-full transition-all ${
+                  mobileActiveIdx === idx ? 'w-4 bg-[#fe9931]' : 'w-1.5 bg-gray-300'
+                }`}
+              />
+            ))}
+          </div>
+        )}
+
+        {/* Laptop Desktop 4-col Sliding Track Carousel (auto-plays + hover/touch pause + swipe support) */}
+        <div
+          data-testid="home-collections-desktop-track"
+          onMouseEnter={() => setDesktopPaused(true)}
+          onMouseLeave={() => setDesktopPaused(false)}
+          onFocusCapture={() => setDesktopPaused(true)}
+          onBlurCapture={() => setDesktopPaused(false)}
+          onTouchStart={e => {
+            desktopTouchStartXRef.current = e.touches[0]?.clientX ?? null;
+            setDesktopPaused(true);
+          }}
+          onTouchEnd={e => {
+            const startX = desktopTouchStartXRef.current;
+            const endX = e.changedTouches[0]?.clientX ?? null;
+            desktopTouchStartXRef.current = null;
+            if (startX !== null && endX !== null) {
+              const dx = endX - startX;
+              if (Math.abs(dx) > 36) {
+                // In RTL, swiping right advances to next slide; swiping left returns
+                if (dx > 0) setSlideOffset(prev => (prev >= maxOffset ? 0 : prev + 1));
+                else setSlideOffset(prev => (prev <= 0 ? maxOffset : prev - 1));
+              }
+            }
+            setDesktopPaused(false);
+          }}
+          onTouchCancel={() => {
+            desktopTouchStartXRef.current = null;
+            setDesktopPaused(false);
+          }}
+          className="hidden md:block overflow-hidden"
+        >
           <div
             className="flex transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform"
             style={{
@@ -154,12 +339,15 @@ export const Home: React.FC = () => {
         </div>
 
         {/* Desktop Carousel dots & arrows */}
-        <div className="hidden md:flex mt-5 items-center justify-center gap-3">
+        <div
+          onMouseEnter={() => setDesktopPaused(true)}
+          onMouseLeave={() => setDesktopPaused(false)}
+          className="hidden md:flex mt-5 items-center justify-center gap-3"
+        >
           <button
             type="button"
-            disabled={slideOffset === 0}
-            onClick={() => setSlideOffset(prev => Math.max(0, prev - 1))}
-            className="w-8 h-8 rounded-full border border-gray-200 flex items-center justify-center text-[#252a31] hover:border-[#fe9931] hover:text-[#fe9931] disabled:opacity-35 transition"
+            onClick={() => setSlideOffset(prev => (prev <= 0 ? maxOffset : prev - 1))}
+            className="w-8 h-8 rounded-full border border-gray-200 flex items-center justify-center text-[#252a31] hover:border-[#fe9931] hover:text-[#fe9931] transition"
             aria-label="السابق"
           >
             <ChevronRight className="w-4 h-4" />
@@ -181,9 +369,8 @@ export const Home: React.FC = () => {
 
           <button
             type="button"
-            disabled={slideOffset >= maxOffset}
-            onClick={() => setSlideOffset(prev => Math.min(maxOffset, prev + 1))}
-            className="w-8 h-8 rounded-full border border-gray-200 flex items-center justify-center text-[#252a31] hover:border-[#fe9931] hover:text-[#fe9931] disabled:opacity-35 transition"
+            onClick={() => setSlideOffset(prev => (prev >= maxOffset ? 0 : prev + 1))}
+            className="w-8 h-8 rounded-full border border-gray-200 flex items-center justify-center text-[#252a31] hover:border-[#fe9931] hover:text-[#fe9931] transition"
             aria-label="التالي"
           >
             <ChevronLeft className="w-4 h-4" />

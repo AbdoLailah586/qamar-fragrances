@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Search, ShoppingCart, User, ShieldCheck, X, ChevronDown, Package, MapPin, LogOut } from 'lucide-react';
+import { Search, ShoppingCart, User, ShieldCheck, X, ChevronDown, Package, MapPin, LogOut, Heart } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { useAuth } from '../context/AuthContext';
 import { formatEGP } from '../utils/arabicNumbers';
@@ -13,6 +13,7 @@ export const Navbar: React.FC = () => {
     settings,
     cartCount,
     cartSubtotal,
+    wishlist,
     setIsCartOpen,
     currentTab,
     searchQuery,
@@ -177,9 +178,22 @@ export const Navbar: React.FC = () => {
                     <p className="text-[#252a31] truncate">{user.name}</p>
                     <p className="text-[11px] font-normal text-gray-400 truncate" dir="ltr">{user.email}</p>
                   </div>
+                  {canAccessAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => { setShowAccountMenu(false); navigate('admin'); }}
+                      className="w-full px-4 py-2.5 flex items-center gap-2 hover:bg-amber-50/70 text-[#4f4335] border-b border-gray-100"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5 text-[#fe9931]" /> لوحة الإدارة
+                    </button>
+                  )}
                   <button type="button" onClick={() => { setShowAccountMenu(false); navigate('profile'); window.dispatchEvent(new CustomEvent('qamar-profile-tab', { detail: 'account' })); }}
                     className="w-full px-4 py-2.5 flex items-center gap-2 hover:bg-amber-50/70 text-[#252a31]">
                     <User className="w-3.5 h-3.5 text-[#fe9931]" /> حسابي
+                  </button>
+                  <button type="button" onClick={() => { setShowAccountMenu(false); navigate('wishlist'); }}
+                    className="w-full px-4 py-2.5 flex items-center gap-2 hover:bg-amber-50/70 text-[#252a31]">
+                    <Heart className="w-3.5 h-3.5 text-[#fe9931]" /> المفضلة ({wishlist.length})
                   </button>
                   <button type="button" onClick={() => { setShowAccountMenu(false); navigate('profile'); window.dispatchEvent(new CustomEvent('qamar-profile-tab', { detail: 'orders' })); }}
                     className="w-full px-4 py-2.5 flex items-center gap-2 hover:bg-amber-50/70 text-[#252a31]">
@@ -206,6 +220,26 @@ export const Navbar: React.FC = () => {
               <span>تسجيل الدخول</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => navigate('wishlist')}
+            data-testid="navbar-wishlist-btn"
+            className={`relative flex items-center justify-center rounded-full w-9 h-9 md:w-10 md:h-10 transition ${
+              currentTab === 'wishlist'
+                ? 'bg-[#fe9931]/15 text-[#fe9931]'
+                : 'bg-[#f3f4f6] hover:bg-[#e5e7eb] text-[#252a31] hover:text-[#fe9931]'
+            }`}
+            aria-label="المفضلة"
+            title="المفضلة"
+          >
+            <Heart className={`w-[18px] h-[18px] md:w-5 md:h-5 ${wishlist.length > 0 || currentTab === 'wishlist' ? 'fill-[#fe9931] text-[#fe9931]' : ''}`} />
+            {wishlist.length > 0 && (
+              <span className="absolute -top-1.5 -left-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#fe9931] text-white text-[10px] font-bold flex items-center justify-center">
+                {wishlist.length}
+              </span>
+            )}
+          </button>
 
           <button
             type="button"
@@ -245,6 +279,16 @@ export const Navbar: React.FC = () => {
               }`}
             >
               المتجر
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('categories')}
+              data-testid="nav-categories-link"
+              className={`h-full flex items-center border-b-[3px] transition ${
+                currentTab === 'categories' ? 'border-[#fe9931] text-[#252a31]' : 'border-transparent text-[#585757] hover:text-[#252a31]'
+              }`}
+            >
+              الأقسام
             </button>
             <button
               type="button"

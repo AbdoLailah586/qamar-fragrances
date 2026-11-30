@@ -4,7 +4,7 @@ import { useStore } from '../../context/StoreContext';
 import { neonDb } from '../../services/neonDb';
 import { formatEGP } from '../../utils/arabicNumbers';
 import { buildProductAdUrl } from '../../utils/adLinks';
-import { uploadProductMediaFile } from '../../utils/imageUpload';
+import { uploadProductMediaFile, formatImageSize, getImageFormatLabel, type UploadedImageMeta } from '../../utils/imageUpload';
 import type { Product, StoreCollection } from '../../types';
 
 function safeCsvCell(val: unknown): string {
@@ -20,8 +20,15 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
   const [editing, setEditing] = useState<Product | null>(null);
   const [reviews, setReviews] = useState<any[]>([]);
   const [msg, setMsg] = useState('');
+  const [msgTone, setMsgTone] = useState<'ok' | 'err'>('ok');
   const [uploadingImg, setUploadingImg] = useState(false);
   const [manualImageUrl, setManualImageUrl] = useState('');
+  const [imageMetaByUrl, setImageMetaByUrl] = useState<Record<string, UploadedImageMeta>>({});
+
+  const showStatus = (text: string, tone: 'ok' | 'err' = 'ok') => {
+    setMsg(text);
+    setMsgTone(tone);
+  };
 
   // Categories (Collections) Manager State
   const [showCategoriesCard, setShowCategoriesCard] = useState(false);
@@ -63,14 +70,29 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
     setMsg('');
     try {
       const uploadedUrls: string[] = [];
+      const nextMeta: Record<string, UploadedImageMeta> = {};
+      const lastSummary: string[] = [];
       for (const file of files) {
         const res = await uploadProductMediaFile(file);
-        if (res.success && res.url) uploadedUrls.push(res.url);
-        else if (res.error) setMsg(res.error);
+        if (res.success && res.url) {
+          uploadedUrls.push(res.url);
+          if (res.meta) {
+            nextMeta[res.url] = res.meta;
+            lastSummary.push(
+              `${getImageFormatLabel(res.meta.mimeType)} · ${formatImageSize(res.meta.sizeBytes)}`
+            );
+          }
+        } else if (res.error) {
+          showStatus(res.error, 'err');
+        }
+      }
+      if (Object.keys(nextMeta).length) {
+        setImageMetaByUrl(prev => ({ ...prev, ...nextMeta }));
       }
       if (uploadedUrls.length) {
         setEditing(prev => (prev ? { ...prev, images: [...uploadedUrls, ...(prev.images || [])] } : prev));
-        setMsg(`تم رفع ${uploadedUrls.length} صورة بنجاح — اضغط "حفظ التغييرات" لتطبيقها على المنتج.`);
+        const info = lastSummary.length ? ` (${lastSummary.join('، ')})` : '';
+        showStatus(`تم رفع ${uploadedUrls.length} صورة بنجاح${info} — اضغط "حفظ التغييرات" لتطبيقها على المنتج.`, 'ok');
       }
     } finally {
       setUploadingImg(false);
@@ -88,11 +110,17 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
     try {
       const res = await uploadProductMediaFile(file);
       if (res.success && res.url) {
+        if (res.meta) {
+          setImageMetaByUrl(prev => ({ ...prev, [res.url!]: res.meta! }));
+        }
         if (target === 'new') setNewCatImage(res.url);
         else setEditingCat(prev => (prev ? { ...prev, image: res.url! } : prev));
-        setMsg('تم رفع صورة التصنيف بنجاح.');
+        const info = res.meta
+          ? ` (${getImageFormatLabel(res.meta.mimeType)} · ${formatImageSize(res.meta.sizeBytes)})`
+          : '';
+        showStatus(`تم رفع صورة التصنيف بنجاح${info}.`, 'ok');
       } else {
-        setMsg(res.error || 'تعذر رفع صورة التصنيف.');
+        showStatus(res.error || 'تعذر رفع صورة التصنيف.', 'err');
       }
     } finally {
       setUploadingImg(false);
@@ -286,7 +314,17 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
         </div>
       </div>
 
-      {msg && <div className="p-3 rounded-xl bg-green-50 text-green-700 text-xs font-bold">{msg}</div>}
+      {msg && (
+        <div
+          className={`p-3 rounded-xl text-xs font-bold border ${
+            msgTone === 'err'
+              ? 'bg-red-50 text-red-700 border-red-200'
+              : 'bg-green-50 text-green-700 border-green-200'
+          }`}
+        >
+          {msg}
+        </div>
+      )}
 
       {section === 'inventory' && (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -389,10 +427,23 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
             </div>
             <div className="flex flex-wrap items-center gap-3 text-xs">
               <img src={newCatImage} alt="" className="w-10 h-10 rounded-lg object-cover border bg-white" />
+              <div className="flex flex-col gap-0.5 text-[11px] text-gray-500">
+                <span className="font-bold text-[#252a31]" dir="ltr">
+                  {imageMetaByUrl[newCatImage]
+                    ? `${getImageFormatLabel(imageMetaByUrl[newCatImage].mimeType)} • ${formatImageSize(imageMetaByUrl[newCatImage].sizeBytes)}`
+                    : getImageFormatLabel(newCatImage)}
+                </span>
+                <span>أي صيغة صورة متاحة بدون قيود</span>
+              </div>
               <label className="px-3.5 py-2 rounded-xl border border-dashed border-[#fe9931] bg-white text-[#252a31] font-bold cursor-pointer flex items-center gap-1.5 hover:bg-amber-50">
                 <ImagePlus className="w-4 h-4 text-[#fe9931]" />
                 <span>{uploadingImg ? 'جاري الرفع...' : 'رفع صورة للتصنيف'}</span>
-                <input type="file" accept="image/*" onChange={e => handleCategoryImageUpload(e, 'new')} className="hidden" />
+                <input
+                  type="file"
+                  accept="image/*,.heic,.heif,.jfif,.bmp,.tif,.tiff,.ico,.svg"
+                  onChange={e => handleCategoryImageUpload(e, 'new')}
+                  className="hidden"
+                />
               </label>
               <button
                 type="submit"
@@ -436,10 +487,20 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
               </div>
               <div className="flex flex-wrap items-center gap-3">
                 <img src={editingCat.image} alt="" className="w-10 h-10 rounded-lg object-cover border bg-white" />
+                <span className="text-[11px] font-bold text-gray-600" dir="ltr">
+                  {imageMetaByUrl[editingCat.image]
+                    ? `${getImageFormatLabel(imageMetaByUrl[editingCat.image].mimeType)} • ${formatImageSize(imageMetaByUrl[editingCat.image].sizeBytes)}`
+                    : getImageFormatLabel(editingCat.image)}
+                </span>
                 <label className="px-3 py-1.5 rounded-xl border bg-white font-bold cursor-pointer flex items-center gap-1.5">
                   <ImagePlus className="w-3.5 h-3.5 text-[#fe9931]" />
                   <span>رفع صورة جديدة</span>
-                  <input type="file" accept="image/*" onChange={e => handleCategoryImageUpload(e, 'edit')} className="hidden" />
+                  <input
+                    type="file"
+                    accept="image/*,.heic,.heif,.jfif,.bmp,.tif,.tiff,.ico,.svg"
+                    onChange={e => handleCategoryImageUpload(e, 'edit')}
+                    className="hidden"
+                  />
                 </label>
                 <label className="flex items-center gap-1.5 font-bold">
                   <input
@@ -464,9 +525,9 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
                       setEditingCat(null);
                       await loadAdminCategories();
                       await refreshCollections();
-                      setMsg('تم تحديث التصنيف بنجاح.');
+                      showStatus('تم تحديث التصنيف بنجاح.', 'ok');
                     } else {
-                      setMsg(r?.error || 'تعذر تحديث التصنيف.');
+                      showStatus(r?.error || 'تعذر تحديث التصنيف.', 'err');
                     }
                   }}
                   className="px-4 py-1.5 rounded-full bg-[#252a31] text-[#fe9931] font-bold"
@@ -543,14 +604,17 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
           {/* Product Images Uploader & Gallery Order */}
           <div className="border-t pt-3 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs font-extrabold text-[#252a31]">صور المنتج ({(editing.images || []).length}) — الأولى هي الصورة الرئيسية</p>
+              <div>
+                <p className="text-xs font-extrabold text-[#252a31]">صور المنتج ({(editing.images || []).length}) — الأولى هي الصورة الرئيسية</p>
+                <p className="text-[11px] text-gray-500 mt-0.5">ارفع أي صيغة صورة بحرية (JPG, PNG, WebP, GIF, AVIF, HEIC, BMP...) وسيظهر نوعها وحجمها أدناه.</p>
+              </div>
               <label className="px-4 py-2 rounded-xl bg-[#252a31] text-[#fe9931] text-xs font-bold flex items-center gap-1.5 cursor-pointer hover:opacity-95">
                 <ImagePlus className="w-4 h-4" />
                 <span>{uploadingImg ? 'جاري رفع الصور...' : 'رفع صور جديدة من جهازك'}</span>
                 <input
                   type="file"
                   data-testid="input-upload-product-images"
-                  accept="image/*"
+                  accept="image/*,.heic,.heif,.jfif,.bmp,.tif,.tiff,.ico,.svg"
                   multiple
                   disabled={uploadingImg}
                   onChange={handleProductImagesUpload}
@@ -559,42 +623,64 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
               </label>
             </div>
 
+            {msg && (
+              <div
+                className={`p-2.5 rounded-xl text-xs font-bold border ${
+                  msgTone === 'err'
+                    ? 'bg-red-50 text-red-700 border-red-200'
+                    : 'bg-green-50 text-green-700 border-green-200'
+                }`}
+              >
+                {msg}
+              </div>
+            )}
+
             <div className="flex flex-wrap gap-3">
-              {(editing.images || []).map((imgUrl, idx) => (
-                <div key={`${imgUrl}-${idx}`} className="relative group border rounded-xl p-1.5 bg-[#f8f9fb] flex flex-col items-center gap-1.5">
-                  <img src={imgUrl} alt="" className="w-20 h-20 rounded-lg object-cover bg-white" />
-                  <div className="flex items-center gap-1 text-[10px]">
-                    {idx === 0 ? (
-                      <span className="px-2 py-0.5 rounded-full bg-[#fe9931] text-white font-bold">رئيسية</span>
-                    ) : (
+              {(editing.images || []).map((imgUrl, idx) => {
+                const meta = imageMetaByUrl[imgUrl];
+                const formatLabel = meta ? getImageFormatLabel(meta.mimeType) : getImageFormatLabel(imgUrl);
+                const sizeLabel = meta?.sizeBytes ? formatImageSize(meta.sizeBytes) : '';
+                return (
+                  <div key={`${imgUrl}-${idx}`} className="relative group border rounded-xl p-1.5 bg-[#f8f9fb] flex flex-col items-center gap-1.5">
+                    <img src={imgUrl} alt="" className="w-20 h-20 rounded-lg object-cover bg-white" />
+                    <div className="text-[10px] font-bold text-gray-600 bg-white border border-gray-200 rounded-md px-1.5 py-0.5 text-center" dir="ltr">
+                      <span>{formatLabel}</span>
+                      {sizeLabel ? <span> • {sizeLabel}</span> : null}
+                      {meta?.width && meta?.height ? <span className="block text-[9px] text-gray-400">{meta.width}×{meta.height}</span> : null}
+                    </div>
+                    <div className="flex items-center gap-1 text-[10px]">
+                      {idx === 0 ? (
+                        <span className="px-2 py-0.5 rounded-full bg-[#fe9931] text-white font-bold">رئيسية</span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = [...(editing.images || [])];
+                            const [picked] = next.splice(idx, 1);
+                            next.unshift(picked);
+                            setEditing({ ...editing, images: next });
+                          }}
+                          className="px-1.5 py-0.5 rounded border bg-white hover:border-[#fe9931] font-bold flex items-center gap-0.5"
+                          title="تعيين كصورة رئيسية"
+                        >
+                          <ArrowUp className="w-3 h-3" /> رئيسية
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => {
-                          const next = [...(editing.images || [])];
-                          const [picked] = next.splice(idx, 1);
-                          next.unshift(picked);
-                          setEditing({ ...editing, images: next });
+                          const next = (editing.images || []).filter((_, i) => i !== idx);
+                          setEditing({ ...editing, images: next.length ? next : ['/qamar-images/626c06f2fe557fd9.webp'] });
                         }}
-                        className="px-1.5 py-0.5 rounded border bg-white hover:border-[#fe9931] font-bold flex items-center gap-0.5"
-                        title="تعيين كصورة رئيسية"
+                        className="p-1 rounded bg-red-50 text-red-600 hover:bg-red-100"
+                        title="حذف الصورة"
                       >
-                        <ArrowUp className="w-3 h-3" /> رئيسية
+                        <Trash2 className="w-3 h-3" />
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const next = (editing.images || []).filter((_, i) => i !== idx);
-                        setEditing({ ...editing, images: next.length ? next : ['/qamar-images/626c06f2fe557fd9.webp'] });
-                      }}
-                      className="p-1 rounded bg-red-50 text-red-600 hover:bg-red-100"
-                      title="حذف الصورة"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                    </button>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             <div className="flex gap-2 text-xs">
@@ -637,11 +723,28 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
             </div>
           </div>
           <button type="button" onClick={async () => {
+            if (!editing.name_ar.trim()) {
+              showStatus('أدخل اسم العطر أولاً.', 'err');
+              return;
+            }
             const exists = products.some(p => p.id === editing.id);
-            if (exists) await updateProduct(editing.id, editing);
-            else await bulkAddProducts([editing]);
+            if (exists) {
+              const ok = await updateProduct(editing.id, editing);
+              if (!ok) {
+                showStatus('تعذر حفظ تعديلات العطر في قاعدة البيانات.', 'err');
+                return;
+              }
+            } else {
+              const res = await bulkAddProducts([editing]);
+              if (!res?.inserted) {
+                showStatus('تعذر إضافة العطر الجديد في قاعدة البيانات.', 'err');
+                return;
+              }
+            }
             setEditing(null);
-            setMsg('تم حفظ بيانات العطر.');
+            await refreshCollections();
+            await loadAdminCategories();
+            showStatus('تم حفظ بيانات العطر بنجاح.', 'ok');
           }} className="px-6 py-2 rounded-full bg-[#fe9931] text-white text-xs font-bold">
             حفظ التغييرات
           </button>

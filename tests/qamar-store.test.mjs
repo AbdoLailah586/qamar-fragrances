@@ -3078,5 +3078,89 @@ describe('Strict Order Links, Admin Corporate Email OTP, Categories & Media Uplo
     assert.match(shopSrc, /shopPage/);
     assert.match(shopSrc, /setShopPage/);
     assert.match(detailsSrc, /goBackToShop/);
+
+    // /ar/categories and /ar/wishlist routes resolve cleanly
+    assert.equal(mod.exports.parseUrlRoute('/ar/categories', '').tab, 'categories');
+    assert.equal(mod.exports.parseUrlRoute('/ar/wishlist', '').tab, 'wishlist');
+  });
+
+  test('Flexible image upload supports HEIC/BMP/mismatched MIME, BotID protects /api/media, and UI displays type & size', async () => {
+    const storedMedia = new Map();
+    const sqlMock = async (strings, ...vals) => {
+      const q = strings.join('?');
+      if (q.includes('INSERT INTO media_assets')) {
+        storedMedia.set(vals[0], { id: vals[0], mime_type: vals[1], data_base64: vals[2] });
+        return [];
+      }
+      return [];
+    };
+
+    const heicBuf = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypheic'), Buffer.alloc(16)]);
+    const heicRes = createMockRes();
+    await mediaApi.default(
+      {
+        method: 'POST',
+        headers: { host: 'qamar-fragrances.com' },
+        body: { filename: 'iphone.heic', mimeType: 'application/octet-stream', dataBase64: heicBuf.toString('base64') }
+      },
+      heicRes,
+      { sql: sqlMock, user: { id: 'u-adm', role: 'admin' }, skipRateLimit: true }
+    );
+    assert.equal(heicRes.statusCode, 200);
+    assert.equal(heicRes.body.mimeType, 'image/heic');
+
+    // WebP bytes uploaded with .jpg/jpeg MIME should normalize cleanly to image/webp instead of blocking
+    const webpBuf = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WEBP'), Buffer.alloc(12)]);
+    const mismatchRes = createMockRes();
+    await mediaApi.default(
+      {
+        method: 'POST',
+        headers: { host: 'qamar-fragrances.com' },
+        body: { filename: 'photo.jpg', mimeType: 'image/jpeg', dataBase64: webpBuf.toString('base64') }
+      },
+      mismatchRes,
+      { sql: sqlMock, user: { id: 'u-adm', role: 'admin' }, skipRateLimit: true }
+    );
+    assert.equal(mismatchRes.statusCode, 200);
+    assert.equal(mismatchRes.body.mimeType, 'image/webp');
+
+    const mainSrc = readFileSync(resolve(ROOT, 'src/main.tsx'), 'utf8');
+    const catalogSrc = readFileSync(resolve(ROOT, 'src/pages/admin/InventoryAndCatalogPanel.tsx'), 'utf8');
+    assert.match(mainSrc, /\/api\/media/);
+    assert.match(catalogSrc, /formatImageSize/);
+    assert.match(catalogSrc, /getImageFormatLabel/);
+  });
+
+  test('Navigation, Categories page, Wishlist, Account Mobile Dock, Home autoplay/swipe, and Footer phone BiDi formatting', () => {
+    assert.equal(arabic.formatPhoneDisplay('+20 10 03732029'), '+20 100 373 2029');
+    assert.equal(arabic.formatPhoneDisplay('01003732029'), '0100 373 2029');
+    assert.equal(arabic.toTelHref('+20 10 03732029'), 'tel:+201003732029');
+
+    const navSrc = readFileSync(resolve(ROOT, 'src/components/Navbar.tsx'), 'utf8');
+    const bottomSrc = readFileSync(resolve(ROOT, 'src/components/MobileBottomNav.tsx'), 'utf8');
+    const profileSrc = readFileSync(resolve(ROOT, 'src/pages/Profile.tsx'), 'utf8');
+    const homeSrc = readFileSync(resolve(ROOT, 'src/pages/Home.tsx'), 'utf8');
+    const footerSrc = readFileSync(resolve(ROOT, 'src/components/Footer.tsx'), 'utf8');
+    const storeCtxSrc = readFileSync(resolve(ROOT, 'src/context/StoreContext.tsx'), 'utf8');
+
+    assert.match(navSrc, /nav-categories-link/);
+    assert.match(navSrc, /navbar-wishlist-btn/);
+    assert.match(bottomSrc, /الرئيسية/);
+    assert.match(bottomSrc, /الأقسام/);
+    assert.match(bottomSrc, /السلة/);
+    assert.match(bottomSrc, /المفضلة/);
+    assert.match(bottomSrc, /حسابي/);
+    assert.doesNotMatch(bottomSrc, />الإدارة</);
+    assert.match(profileSrc, /profile-admin-btn/);
+    assert.match(profileSrc, /profile-logout-btn/);
+    assert.match(homeSrc, /AUTO_SLIDE_INTERVAL_MS/);
+    assert.match(homeSrc, /home-collections-mobile-track/);
+    assert.match(homeSrc, /onTouchStart/);
+    assert.match(homeSrc, /onTouchEnd/);
+    assert.match(footerSrc, /footer-phone-link/);
+    assert.match(footerSrc, /unicodeBidi:\s*'isolate'/);
+    assert.match(storeCtxSrc, /بخور فائق الجودة/);
+    assert.match(storeCtxSrc, /عطور في الباكينج الاوريجينال/);
+    assert.match(storeCtxSrc, /بادي سبلاش & بادي لوشن & بادي أويل \(زيت الجسم\)/);
   });
 });

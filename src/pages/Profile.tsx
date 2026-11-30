@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   LogOut, Package, ShieldCheck, User as UserIcon, MapPin, Pencil,
-  Trash2, Plus, X, AlertTriangle, CheckCircle2, RotateCcw, Monitor, Download, ShieldAlert
+  Trash2, Plus, X, AlertTriangle, CheckCircle2, RotateCcw, Monitor, Download, ShieldAlert, Heart
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useStore } from '../context/StoreContext';
@@ -36,7 +36,7 @@ export const Profile: React.FC = () => {
     addAddress,
     deleteAddress
   } = useAuth();
-  const { orders, settings, navigate } = useStore();
+  const { orders, wishlist, settings, navigate } = useStore();
 
   const [tab, setTab] = useState<ProfileTab>(() => {
     if (typeof window === 'undefined') return 'account';
@@ -232,19 +232,35 @@ export const Profile: React.FC = () => {
                 <MapPin className="w-4 h-4 shrink-0" />
                 <span>عناويني ({(user.addresses || []).length})</span>
               </button>
+              <button type="button" onClick={() => navigate('wishlist')} className={sidebarBtnClass(false)}>
+                <Heart className="w-4 h-4 shrink-0 text-[#fe9931]" />
+                <span>المفضلة ({wishlist.length})</span>
+              </button>
             </nav>
-          </div>
 
-          {canAccessAdmin && (
-            <button
-              type="button"
-              onClick={() => navigate('admin')}
-              className="w-full py-3 px-4 rounded-2xl bg-[#4f4335] text-white text-xs font-bold flex items-center justify-center gap-2 hover:bg-[#3a3126] transition"
-            >
-              <ShieldCheck className="w-4 h-4 text-[#fe9931]" />
-              <span>الانتقال إلى لوحة تحكم الإدارة</span>
-            </button>
-          )}
+            <div className="mt-4 pt-4 border-t border-gray-100 space-y-2">
+              {canAccessAdmin && (
+                <button
+                  type="button"
+                  data-testid="profile-admin-btn"
+                  onClick={() => navigate('admin')}
+                  className="w-full py-2.5 px-4 rounded-xl bg-[#4f4335] text-white text-xs font-bold flex items-center justify-center gap-2 hover:bg-[#3a3126] transition"
+                >
+                  <ShieldCheck className="w-4 h-4 text-[#fe9931]" />
+                  <span>الانتقال إلى لوحة تحكم الإدارة</span>
+                </button>
+              )}
+              <button
+                type="button"
+                data-testid="profile-logout-btn"
+                onClick={() => { logout(); navigate('home'); }}
+                className="w-full py-2.5 px-4 rounded-xl border border-red-200 bg-red-50/70 hover:bg-red-100 text-red-700 text-xs font-bold flex items-center justify-center gap-2 transition"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>تسجيل الخروج</span>
+              </button>
+            </div>
+          </div>
         </aside>
 
         {/* Left Main Content Area */}

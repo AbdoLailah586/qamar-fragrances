@@ -14,6 +14,8 @@ import { ContentProtection } from './components/ContentProtection';
 import { AdminTableSkeleton, PageRouteSkeleton, ProductDetailSkeleton } from './components/Skeletons';
 
 const Shop = lazy(() => import('./pages/Shop').then(m => ({ default: m.Shop })));
+const Categories = lazy(() => import('./pages/Categories').then(m => ({ default: m.Categories })));
+const WishlistPage = lazy(() => import('./pages/WishlistPage').then(m => ({ default: m.WishlistPage })));
 const ProductDetails = lazy(() => import('./pages/ProductDetails').then(m => ({ default: m.ProductDetails })));
 const ContactUs = lazy(() => import('./pages/ContactUs').then(m => ({ default: m.ContactUs })));
 const CartPage = lazy(() => import('./pages/CartPage').then(m => ({ default: m.CartPage })));
@@ -57,6 +59,8 @@ const StorefrontRouter: React.FC = () => {
         {currentTab === 'home' && <Home />}
         <Suspense fallback={currentTab === 'product' ? <ProductDetailSkeleton /> : <PageRouteSkeleton />}>
           {currentTab === 'shop' && <Shop />}
+          {currentTab === 'categories' && <Categories />}
+          {currentTab === 'wishlist' && <WishlistPage />}
           {currentTab === 'product' && <ProductDetails />}
           {currentTab === 'contact' && <ContactUs />}
           {currentTab === 'cart' && <CartPage />}

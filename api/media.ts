@@ -10,10 +10,25 @@ const ALLOWED_IMAGE_MIMES = new Set([
   'image/png',
   'image/webp',
   'image/gif',
-  'image/avif'
+  'image/avif',
+  'image/heic',
+  'image/heif',
+  'image/bmp',
+  'image/x-ms-bmp',
+  'image/tiff',
+  'image/x-icon',
+  'image/vnd.microsoft.icon'
 ]);
 
-const MAX_UPLOAD_BYTES = 3_500_000;
+const BLOCKED_ACTIVE_MIMES = new Set([
+  'image/svg+xml',
+  'text/html',
+  'application/xhtml+xml',
+  'text/javascript',
+  'application/javascript'
+]);
+
+const MAX_UPLOAD_BYTES = 4_000_000;
 
 export async function ensureMediaAssetsTable(sql: any) {
   await sql`
@@ -82,13 +97,13 @@ export default async function handler(req: any, res: any, deps?: any) {
     if (!sameOrigin(req)) {
       return res.status(403).json({ success: false, error: 'مصدر الطلب غير مسموح.' });
     }
-    if (!deps?.skipBotId) {
-      const botCheck = await verifyBotIdIfActive(req, 'basic', deps);
-      if (botCheck.blocked) return res.status(403).json({ success: false, error: 'تم حظر الطلب الآلي.' });
-    }
     const user = deps && 'user' in deps ? deps.user : await currentUser(req, sql);
     if (!user || (!canAccessSection(user, 'products') && !canAccessSection(user, 'inventory') && !canAccessSection(user, 'settings'))) {
       return res.status(403).json({ success: false, error: 'رفع الصور متاح لإدارة المنتجات والإعدادات فقط.' });
+    }
+    if (!deps?.skipBotId && deps?.checkBotId) {
+      const botCheck = await verifyBotIdIfActive(req, 'basic', deps);
+      if (botCheck.blocked) return res.status(403).json({ success: false, error: 'تم حظر الطلب الآلي.' });
     }
     if (!deps?.skipRateLimit) {
       const rl = await enforceRateLimitOr429(req, res, sql, {
@@ -107,16 +122,16 @@ export default async function handler(req: any, res: any, deps?: any) {
     let rawBase64 = String(body.dataBase64 || '').trim();
 
     if (typeof body.dataUrl === 'string' && body.dataUrl.startsWith('data:')) {
-      const m = body.dataUrl.match(/^data:([^;]+);base64,(.+)$/i);
+      const m = body.dataUrl.match(/^data:([^;]*);base64,(.+)$/i);
       if (m) {
-        mimeType = m[1].trim().toLowerCase();
+        mimeType = (m[1] || mimeType).trim().toLowerCase();
         rawBase64 = m[2].trim();
       }
     }
 
-    if (mimeType === 'image/jpg') mimeType = 'image/jpeg';
-    if (!ALLOWED_IMAGE_MIMES.has(mimeType)) {
-      return res.status(400).json({ success: false, error: 'صيغة الصورة غير مدعومة (يُسمح فقط بـ JPG, PNG, WebP, GIF, AVIF).' });
+    if (mimeType === 'image/jpg' || mimeType === 'image/pjpeg') mimeType = 'image/jpeg';
+    if (BLOCKED_ACTIVE_MIMES.has(mimeType)) {
+      return res.status(400).json({ success: false, error: 'صيغة الملف غير آمنة للرفع المباشر. حوّل الصورة لصيغة عادية أو ارفعها من لوحة التحكم.' });
     }
     if (!rawBase64 || !/^[A-Za-z0-9+/=\r\n]+$/.test(rawBase64)) {
       return res.status(400).json({ success: false, error: 'بيانات الصورة غير صالحة.' });
@@ -125,12 +140,13 @@ export default async function handler(req: any, res: any, deps?: any) {
     const cleanB64 = rawBase64.replace(/[\r\n\s]+/g, '');
     const buf = Buffer.from(cleanB64, 'base64');
     if (!buf.length || buf.length > MAX_UPLOAD_BYTES) {
-      return res.status(400).json({ success: false, error: 'حجم الصورة يتجاوز الحد المسموح (3.5 ميجابايت بعد الضغط).' });
+      return res.status(400).json({ success: false, error: 'حجم الصورة يتجاوز الحد المسموح (4 ميجابايت بعد المعالجة).' });
     }
     const magic = verifyImageMagicBytes(buf, mimeType);
-    if (!magic.valid) {
-      return res.status(400).json({ success: false, error: 'محتوى الملف الفعلي لا يطابق صيغة صورة صالحة وآمنة.' });
+    if (!magic.valid || !ALLOWED_IMAGE_MIMES.has(magic.detectedMime)) {
+      return res.status(400).json({ success: false, error: 'الملف المختار ليس صورة صالحة (تأكد أنه ملف صورة مثل JPG, PNG, WebP, GIF, AVIF, HEIC, BMP).' });
     }
+    const finalMime = magic.detectedMime;
 
     const hashId = `med-${createHash('sha256').update(buf).digest('hex').slice(0, 16)}`;
     const safeFilename = String(body.filename || 'qamar-image').replace(/[^\w.\-\u0600-\u06FF]/g, '_').slice(0, 120);
@@ -138,7 +154,7 @@ export default async function handler(req: any, res: any, deps?: any) {
     await ensureMediaAssetsTable(sql);
     await sql`
       INSERT INTO media_assets (id, mime_type, data_base64, filename, size_bytes, created_by)
-      VALUES (${hashId}, ${mimeType}, ${cleanB64}, ${safeFilename}, ${buf.length}, ${user.id || null})
+      VALUES (${hashId}, ${finalMime}, ${cleanB64}, ${safeFilename}, ${buf.length}, ${user.id || null})
       ON CONFLICT (id) DO NOTHING;
     `;
 
@@ -146,7 +162,7 @@ export default async function handler(req: any, res: any, deps?: any) {
       success: true,
       id: hashId,
       url: `/api/media?id=${hashId}`,
-      mimeType,
+      mimeType: finalMime,
       sizeBytes: buf.length
     });
   } catch (err: any) {

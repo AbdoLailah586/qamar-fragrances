@@ -19,6 +19,7 @@ try {
   initBotId({
     protect: [
       { path: '/api/store', method: 'POST' },
+      { path: '/api/media', method: 'POST' },
       { path: '/api/send-otp', method: 'POST' },
       { path: '/api/verify-otp', method: 'POST' },
       { path: '/api/google-auth', method: 'POST' }

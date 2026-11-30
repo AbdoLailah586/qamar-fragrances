@@ -37,6 +37,7 @@ export default async function handler(req, res) {
   const staticPaths = [
     { path: '/ar', priority: '1.0', changefreq: 'daily' },
     { path: '/ar/shop', priority: '0.9', changefreq: 'daily' },
+    { path: '/ar/categories', priority: '0.85', changefreq: 'weekly' },
     { path: '/ar/contact-us', priority: '0.6', changefreq: 'monthly' },
     { path: '/ar/terms', priority: '0.4', changefreq: 'monthly' },
     { path: '/ar/privacy-policy', priority: '0.4', changefreq: 'monthly' },

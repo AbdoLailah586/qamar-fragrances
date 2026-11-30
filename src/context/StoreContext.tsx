@@ -13,6 +13,8 @@ import { hasAnalyticsConsent, hasMarketingConsent } from '../components/CookieBa
 export type AppTab =
   | 'home'
   | 'shop'
+  | 'categories'
+  | 'wishlist'
   | 'product'
   | 'contact'
   | 'cart'
@@ -63,11 +65,13 @@ const defaultSettings: StoreSettings = {
 
 const defaultCollections: StoreCollection[] = [
   { id: 'ProductCollection_cmov7nblb05st01ye091yfvxs', handle: 'عطور-رجالى-ديزاينر', title: 'عطور رجالى ديزاينر', image: '/qamar-images/9fafdf14cb15c244.webp', sort_order: 0, products_count: 88 },
-  { id: 'ProductCollection_cmov7nblb05su01yeaa6ydqpa', handle: 'عطور-نيش-وعطور-عربية-للجنسين', title: 'عطور نيش وعطور عربية للجنسين', image: '/qamar-images/a752eeaaacea505d.webp', sort_order: 1, products_count: 188 },
+  { id: 'ProductCollection_cmov7nblb05su01yeaa6ydqpa', handle: 'عطور-نيش-وعطور-عربية-للجنسين', title: 'عطور نيش وعطور عربية للجنسين', image: '/qamar-images/a752eeaaacea505d.webp', sort_order: 1, products_count: 189 },
   { id: 'ProductCollection_cmov7nblb05sv01yeaeuyhoo1', handle: 'عطور-نسائى-ديزاينر', title: 'عطور نسائى ديزاينر', image: '/qamar-images/511670dfe402e0ad.webp', sort_order: 2, products_count: 81 },
   { id: 'ProductCollection_cmov7nblb05sw01ye9gqp3put', handle: 'مسك-الخام-زيوت-عطرية', title: 'مسك الخام & زيوت عطرية', image: '/qamar-images/5b5ed81b61260783.webp', sort_order: 3, products_count: 7 },
-  { id: 'ProductCollection_cmov7nblb05sx01ye9ehdhxtx', handle: 'بادى-سبلاش-لوشن-للجسم', title: 'بادى سبلاش & لوشن للجسم', image: '/qamar-images/2ad169d5e0b8b2aa.webp', sort_order: 4, products_count: 6 },
-  { id: 'ProductCollection_cmotqo4ws01th01m858luff1b', handle: 'عطور-نيش', title: 'فواحات & مباخر & بخور', image: '/qamar-images/d7a6fbf5d536e2fc.webp', sort_order: 5, products_count: 29 }
+  { id: 'ProductCollection_cmov7nblb05sx01ye9ehdhxtx', handle: 'بادى-سبلاش-لوشن-للجسم', title: 'بادي سبلاش & بادي لوشن & بادي أويل (زيت الجسم)', image: '/qamar-images/2ad169d5e0b8b2aa.webp', sort_order: 4, products_count: 6 },
+  { id: 'ProductCollection_cmotqo4ws01th01m858luff1b', handle: 'عطور-نيش', title: 'فواحات & مباخر', image: '/qamar-images/d7a6fbf5d536e2fc.webp', sort_order: 5, products_count: 29 },
+  { id: 'ProductCollection_qamar_bakhoor_hq', handle: 'بخور-فائق-الجودة', title: 'بخور فائق الجودة', image: '/qamar-images/d7a6fbf5d536e2fc.webp', sort_order: 6, products_count: 0 },
+  { id: 'ProductCollection_qamar_orig_packing', handle: 'عطور-في-الباكينج-الاوريجينال', title: 'عطور في الباكينج الاوريجينال', image: '/qamar-images/dual-a8878725f678bf13.webp', sort_order: 7, products_count: 0 }
 ];
 
 export type ShopSortBy = 'default' | 'name_asc' | 'price_asc' | 'price_desc';
@@ -150,6 +154,8 @@ export function parseUrlRoute(rawPathname?: string, rawSearch?: string): RouteSt
   };
 
   if (pathname === '/' || pathname === '') return { tab: 'home', category: 'all', search: '', page: 1, filters: { ...DEFAULT_SHOP_FILTERS } };
+  if (pathname === '/categories' || pathname === '/collections') return { tab: 'categories', category: 'all', search: '', page: 1, filters: { ...DEFAULT_SHOP_FILTERS } };
+  if (pathname === '/wishlist' || pathname === '/favorites') return { tab: 'wishlist', category: 'all', search: '', page: 1, filters: { ...DEFAULT_SHOP_FILTERS } };
   if (pathname === '/shop') {
     return { tab: 'shop', category: sp.get('category') || 'all', search: sp.get('q') || sp.get('search') || '', page, filters };
   }
@@ -522,6 +528,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const origin = window.location.origin;
     const titles: Record<string, string> = {
       home: `${settings.store_name_ar || 'قمر للعطور'} | Qamar Fragrances — عطور محاكاة فاخرة`,
+      categories: 'الأقسام | قمر للعطور',
+      wishlist: 'المفضلة | قمر للعطور',
       shop: `${selectedCategory && selectedCategory !== 'all' ? selectedCategory.replace(/-/g, ' ') : 'جميع العطور'} | قمر للعطور`,
       contact: 'تواصل معنا | قمر للعطور',
       cart: 'سلة التسوق | قمر للعطور',
@@ -685,6 +693,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } else if (tab === 'product') {
       const h = options?.product?.handle || options?.productHandle || selectedProduct?.handle || '';
       nextPath = `/ar/product/all/${encodeURIComponent(h)}`;
+    } else if (tab === 'categories') {
+      nextPath = '/ar/categories';
+    } else if (tab === 'wishlist') {
+      nextPath = '/ar/wishlist';
     } else if (tab === 'order-details') {
       const num = options?.orderNumber || selectedOrderNumber || '';
       nextPath = `/ar/orders/${encodeURIComponent(num)}`;

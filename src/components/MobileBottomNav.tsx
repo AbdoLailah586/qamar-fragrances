@@ -1,12 +1,12 @@
 import React from 'react';
-import { Home, ShoppingBag, ShoppingCart, Truck, User, ShieldCheck } from 'lucide-react';
+import { Home, LayoutGrid, ShoppingCart, Heart, User } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { useAuth } from '../context/AuthContext';
 import { toArabicDigits } from '../utils/arabicNumbers';
 
 export const MobileBottomNav: React.FC = () => {
-  const { currentTab, cartCount, setIsCartOpen, navigate } = useStore();
-  const { user, canAccessAdmin, openAuthModal } = useAuth();
+  const { currentTab, cartCount, wishlist, setIsCartOpen, navigate } = useStore();
+  const { user, openAuthModal } = useAuth();
 
   if (currentTab === 'admin') return null;
 
@@ -40,11 +40,11 @@ export const MobileBottomNav: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => navigate('shop', { category: 'all', search: '' })}
-            className={pillClass(currentTab === 'shop' || currentTab === 'product')}
+            onClick={() => navigate('categories')}
+            className={pillClass(currentTab === 'categories')}
           >
-            <ShoppingBag className={`w-[18px] h-[18px] ${currentTab === 'shop' || currentTab === 'product' ? 'stroke-[2.4]' : ''}`} />
-            <span>المتجر</span>
+            <LayoutGrid className={`w-[18px] h-[18px] ${currentTab === 'categories' ? 'stroke-[2.4]' : ''}`} />
+            <span>الأقسام</span>
           </button>
 
           <button
@@ -66,26 +66,26 @@ export const MobileBottomNav: React.FC = () => {
             </span>
           </button>
 
-          <button type="button" onClick={() => navigate('track-order')} className={pillClass(currentTab === 'track-order')}>
-            <Truck className={`w-[18px] h-[18px] ${currentTab === 'track-order' ? 'stroke-[2.4]' : ''}`} />
-            <span>طلباتي</span>
+          <button type="button" onClick={() => navigate('wishlist')} className={pillClass(currentTab === 'wishlist')}>
+            <div className="relative">
+              <Heart className={`w-[18px] h-[18px] ${currentTab === 'wishlist' ? 'stroke-[2.4] fill-[#fe9931]' : ''}`} />
+              {wishlist.length > 0 && (
+                <span className="absolute -top-1.5 -left-2 min-w-[15px] h-[15px] px-0.5 rounded-full bg-[#fe9931] text-white text-[9px] font-extrabold flex items-center justify-center">
+                  {toArabicDigits(wishlist.length)}
+                </span>
+              )}
+            </div>
+            <span>المفضلة</span>
           </button>
 
-          {canAccessAdmin ? (
-            <button type="button" onClick={() => navigate('admin')} className={pillClass(false)}>
-              <ShieldCheck className="w-[18px] h-[18px] text-[#fe9931]" />
-              <span>الإدارة</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => (user ? navigate('profile') : openAuthModal())}
-              className={pillClass(currentTab === 'profile')}
-            >
-              <User className={`w-[18px] h-[18px] ${currentTab === 'profile' ? 'stroke-[2.4]' : ''}`} />
-              <span>{user ? 'حسابي' : 'دخول'}</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => (user ? navigate('profile') : openAuthModal())}
+            className={pillClass(currentTab === 'profile')}
+          >
+            <User className={`w-[18px] h-[18px] ${currentTab === 'profile' ? 'stroke-[2.4]' : ''}`} />
+            <span>{user ? 'حسابي' : 'دخول'}</span>
+          </button>
         </div>
       </nav>
     </div>

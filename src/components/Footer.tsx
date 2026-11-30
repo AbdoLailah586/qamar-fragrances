@@ -2,6 +2,7 @@ import React from 'react';
 import { useStore } from '../context/StoreContext';
 import { InstallAppButton } from './PwaControls';
 import { SocialIconLinks } from './SocialIcons';
+import { formatPhoneDisplay, toTelHref } from '../utils/arabicNumbers';
 
 export const Footer: React.FC = () => {
   const { settings, navigate } = useStore();
@@ -17,12 +18,15 @@ export const Footer: React.FC = () => {
           />
         </button>
 
-        <div className="flex flex-wrap items-center justify-center gap-8 text-sm font-semibold text-[#252a31]">
+        <div className="flex flex-wrap items-center justify-center gap-6 sm:gap-8 text-sm font-semibold text-[#252a31]">
           <button type="button" onClick={() => navigate('home')} className="hover:text-[#fe9931] transition">
             الرئيسية
           </button>
           <button type="button" onClick={() => navigate('shop', { category: 'all', search: '' })} className="hover:text-[#fe9931] transition">
             تسوّق
+          </button>
+          <button type="button" onClick={() => navigate('categories')} className="hover:text-[#fe9931] transition">
+            الأقسام
           </button>
           <button type="button" onClick={() => navigate('contact')} className="hover:text-[#fe9931] transition">
             تواصل معنا
@@ -57,8 +61,24 @@ export const Footer: React.FC = () => {
 
         <InstallAppButton />
 
-        <div className="space-y-1 text-xs text-gray-500">
-          <p>{settings.address_ar} • {settings.phone}</p>
+        <div className="space-y-1.5 text-xs text-gray-500">
+          <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
+            <span>{settings.address_ar}</span>
+            {settings.phone && (
+              <>
+                <span aria-hidden="true">•</span>
+                <a
+                  href={toTelHref(settings.phone)}
+                  dir="ltr"
+                  style={{ unicodeBidi: 'isolate' }}
+                  data-testid="footer-phone-link"
+                  className="inline-block font-bold text-[#252a31] hover:text-[#fe9931] tracking-wide transition"
+                >
+                  {formatPhoneDisplay(settings.phone)}
+                </a>
+              </>
+            )}
+          </div>
           {(settings.legal_entity_name || settings.commercial_register || settings.tax_id) && (
             <p className="text-[11px] text-gray-500 font-semibold">
               {settings.legal_entity_name ? `${settings.legal_entity_name} • ` : ''}
