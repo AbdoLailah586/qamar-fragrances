@@ -8,6 +8,7 @@ import { applyPageSeo, buildProductJsonLd } from '../utils/seo';
 import { buildProductAdUrl } from '../utils/adLinks';
 import { ProductCard } from '../components/ProductCard';
 import { WatermarkOverlay } from '../components/WatermarkOverlay';
+import { handleProductImageError } from '../utils/imageFallback';
 import type { FragranceNotesEntry } from '../types';
 
 export const ProductDetails: React.FC = () => {
@@ -158,6 +159,7 @@ export const ProductDetails: React.FC = () => {
                   draggable={false}
                   onDragStart={e => e.preventDefault()}
                   onContextMenu={e => e.preventDefault()}
+                  onError={handleProductImageError}
                   style={{
                     transformOrigin: zoomOrigin,
                     transform: activeImgIdx === idx && isZooming ? 'scale(1.42)' : 'scale(1)'
@@ -204,7 +206,7 @@ export const ProductDetails: React.FC = () => {
                     activeImgIdx === idx ? 'border-[#fe9931] scale-105 shadow-xs' : 'border-gray-200 opacity-70 hover:opacity-100'
                   }`}
                 >
-                  <img src={src} alt="" className="w-full h-full object-cover" />
+                  <img src={src} alt="" onError={handleProductImageError} className="w-full h-full object-cover" />
                 </button>
               ))}
             </div>

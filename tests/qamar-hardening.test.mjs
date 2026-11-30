@@ -470,4 +470,30 @@ describe('Qamar Production Security, Integrity & Compliance Hardening', () => {
     assert.ok([200, 503].includes(resHealth.statusCode));
     assert.equal(typeof resHealth.body.timestamp, 'string');
   });
+
+  test('Static /qamar-images/ and Meta crawler image bursts never hit Edge 429 throttling', async () => {
+    const mwMod = await import(pathToFileURL(resolve(ROOT, 'middleware.ts')).href);
+    const mwSrc = readFileSync(resolve(ROOT, 'middleware.ts'), 'utf8');
+    assert.match(mwSrc, /qamar-images\/\|pwa\//);
+    const middleware = mwMod.default;
+    const edgeShield = await import(pathToFileURL(resolve(ROOT, 'lib/edgeShield.js')).href);
+    edgeShield.resetEdgeMemoryRatesForTest();
+
+    // Simulate Meta catalog fetching all 400 product images in a rapid burst
+    for (let i = 0; i < 400; i += 1) {
+      const res = await middleware(new Request(`https://qamar-fragrances.com/qamar-images/prod-${i}.webp`, {
+        headers: { 'user-agent': 'facebookexternalhit/1.1', 'x-forwarded-for': '198.51.100.77' }
+      }));
+      assert.notEqual(res.status, 429, `Meta crawler image fetch #${i + 1} must not be throttled`);
+    }
+
+    // Simulate shopper/admin browsing 400 catalog thumbnails in under 60s
+    const browserUa = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36';
+    for (let i = 0; i < 400; i += 1) {
+      const res = await middleware(new Request(`https://qamar-fragrances.com/qamar-images/shop-${i}.webp`, {
+        headers: { 'user-agent': browserUa, 'x-forwarded-for': '198.51.100.78' }
+      }));
+      assert.notEqual(res.status, 429, `Storefront image fetch #${i + 1} must not be throttled`);
+    }
+  });
 });

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 
 const swCode = `/* Qamar Fragrances Installable App Service Worker */
-const CACHE_NAME = 'qamar-app-v2';
+const CACHE_NAME = 'qamar-app-v3';
 const PRECACHE_URLS = [
   '/offline.html',
   '/manifest.webmanifest',
@@ -69,11 +69,14 @@ self.addEventListener('fetch', event => {
   ) {
     event.respondWith(
       caches.match(req).then(cached => {
+        const expectsImg = url.pathname.startsWith('/qamar-images/') || url.pathname.startsWith('/pwa/');
         const net = fetch(req).then(res => {
-          if (res.ok) {
+          const ct = (res.headers.get('content-type') || '').toLowerCase();
+          if (res.ok && (!expectsImg || ct.startsWith('image/'))) {
             const copy = res.clone();
             caches.open(CACHE_NAME).then(c => c.put(req, copy)).catch(() => {});
           }
+          if (!res.ok && cached) return cached;
           return res;
         }).catch(() => cached);
         return cached || net;

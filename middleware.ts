@@ -17,7 +17,7 @@ import {
 } from './lib/edgeShield.js';
 
 export const config = {
-  matcher: ['/((?!assets/|149e9513-|favicon\\.|sw\\.js$|manifest\\.webmanifest$|offline\\.html$).*)']
+  matcher: ['/((?!assets/|qamar-images/|pwa/|149e9513-|favicon\\.|sw\\.js$|manifest\\.webmanifest$|offline\\.html$).*)']
 };
 
 const SENSITIVE_PATH_RE =
@@ -134,7 +134,11 @@ export default async function middleware(request) {
 
   const isApi = path.startsWith('/api/');
   const isMediaGet = path === '/api/media' && (method === 'GET' || method === 'HEAD');
-  const isImage = path.startsWith('/qamar-images/') || path.startsWith('/pwa/') || isMediaGet;
+  const isStaticImage = path.startsWith('/qamar-images/') || path.startsWith('/pwa/');
+  const isImage = isStaticImage || isMediaGet;
+  if (isStaticImage && (method === 'GET' || method === 'HEAD')) {
+    return next();
+  }
   const cookieHeader = request.headers.get('cookie') || '';
   const shieldToken = request.headers.get(SHIELD_HEADER_NAME) || extractCookie(cookieHeader, SHIELD_COOKIE_NAME);
 
@@ -201,7 +205,7 @@ export default async function middleware(request) {
     if (!['GET', 'HEAD'].includes(method)) {
       return new Response('Method Not Allowed', { status: 405 });
     }
-    const botRate = checkEdgeMemoryRate(`goodbot:${ip}`, 120, 60_000);
+    const botRate = checkEdgeMemoryRate(`goodbot:${isImage ? 'img:' : ''}${ip}`, isImage ? 2000 : 120, 60_000);
     if (!botRate.allowed) return tooManyResponse(false, botRate.retryAfterSec);
     if (
       (path.startsWith('/ar/product/') || path.startsWith('/en/product/') || path.startsWith('/product/')) &&
@@ -233,7 +237,7 @@ export default async function middleware(request) {
     if (!apiRate.allowed) return tooManyResponse(true, apiRate.retryAfterSec);
     if (apiRate.count >= (isPost ? 25 : 45)) apiBurstTriggered = true;
   } else if (isImage) {
-    const imgRate = checkEdgeMemoryRate(`edgeimg:${ip}`, 220, 60_000);
+    const imgRate = checkEdgeMemoryRate(`edgeimg:${ip}`, 1200, 60_000);
     if (!imgRate.allowed) return tooManyResponse(false, imgRate.retryAfterSec);
     return next();
   } else {
