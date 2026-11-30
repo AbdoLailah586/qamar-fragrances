@@ -70,71 +70,133 @@ const defaultCollections: StoreCollection[] = [
   { id: 'ProductCollection_cmotqo4ws01th01m858luff1b', handle: 'عطور-نيش', title: 'فواحات & مباخر & بخور', image: '/qamar-images/d7a6fbf5d536e2fc.webp', sort_order: 5, products_count: 29 }
 ];
 
+export type ShopSortBy = 'default' | 'name_asc' | 'price_asc' | 'price_desc';
+
+export interface ShopFiltersState {
+  sortBy: ShopSortBy;
+  size: string;
+  minPrice: string;
+  maxPrice: string;
+}
+
+export const DEFAULT_SHOP_FILTERS: ShopFiltersState = {
+  sortBy: 'default',
+  size: '',
+  minPrice: '',
+  maxPrice: ''
+};
+
 interface RouteState {
   tab: AppTab;
   category: string;
   search: string;
+  page: number;
+  filters: ShopFiltersState;
   productHandle?: string;
   orderNumber?: string;
   adminSection?: string;
 }
 
-function parseUrlRoute(): RouteState {
-  if (typeof window === 'undefined') return { tab: 'home', category: 'all', search: '' };
-  let rawPath = window.location.pathname;
+function normalizeShopSort(raw: string | null): ShopSortBy {
+  return raw === 'name_asc' || raw === 'price_asc' || raw === 'price_desc' ? raw : 'default';
+}
+
+export function buildShopPath(params: {
+  category?: string;
+  search?: string;
+  page?: number;
+  filters?: Partial<ShopFiltersState>;
+}): string {
+  const cat = String(params.category || 'all').trim() || 'all';
+  const q = String(params.search || '').trim();
+  const page = Math.max(1, Math.floor(Number(params.page) || 1));
+  const filters = params.filters || {};
+  const qs = new URLSearchParams();
+  const useCategoryPath = cat !== 'all' && !q;
+  const basePath = useCategoryPath ? `/ar/product/${encodeURIComponent(cat)}` : '/ar/shop';
+
+  if (!useCategoryPath && cat !== 'all') qs.set('category', cat);
+  if (q) qs.set('q', q);
+  if (page > 1) qs.set('page', String(page));
+  if (filters.sortBy && filters.sortBy !== 'default') qs.set('sort', filters.sortBy);
+  if (filters.size) qs.set('size', filters.size);
+  if (filters.minPrice) qs.set('minPrice', filters.minPrice);
+  if (filters.maxPrice) qs.set('maxPrice', filters.maxPrice);
+
+  const queryStr = qs.toString();
+  return `${basePath}${queryStr ? `?${queryStr}` : ''}`;
+}
+
+export function parseUrlRoute(rawPathname?: string, rawSearch?: string): RouteState {
+  if (typeof window === 'undefined' && rawPathname === undefined) {
+    return { tab: 'home', category: 'all', search: '', page: 1, filters: { ...DEFAULT_SHOP_FILTERS } };
+  }
+  const sourcePathname = rawPathname ?? window.location.pathname;
+  const sourceSearch = rawSearch ?? window.location.search;
+  let rawPath = sourcePathname;
   try {
-    rawPath = decodeURIComponent(window.location.pathname);
+    rawPath = decodeURIComponent(sourcePathname);
   } catch {}
   let pathname = rawPath.replace(/^\/(ar|en)(?=\/|$)/, '') || '/';
   if (pathname !== '/' && pathname.endsWith('/')) pathname = pathname.slice(0, -1);
-  const sp = new URLSearchParams(window.location.search);
+  const sp = new URLSearchParams(sourceSearch);
+  const rawPage = Number(sp.get('page'));
+  const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
+  const filters: ShopFiltersState = {
+    sortBy: normalizeShopSort(sp.get('sort')),
+    size: sp.get('size') || '',
+    minPrice: sp.get('minPrice') || '',
+    maxPrice: sp.get('maxPrice') || ''
+  };
 
-  if (pathname === '/' || pathname === '') return { tab: 'home', category: 'all', search: '' };
+  if (pathname === '/' || pathname === '') return { tab: 'home', category: 'all', search: '', page: 1, filters: { ...DEFAULT_SHOP_FILTERS } };
   if (pathname === '/shop') {
-    return { tab: 'shop', category: sp.get('category') || 'all', search: sp.get('q') || sp.get('search') || '' };
+    return { tab: 'shop', category: sp.get('category') || 'all', search: sp.get('q') || sp.get('search') || '', page, filters };
   }
   if (pathname.startsWith('/product/all/')) {
     const handle = pathname.slice('/product/all/'.length);
-    return { tab: 'product', category: 'all', search: '', productHandle: handle };
+    return { tab: 'product', category: 'all', search: '', page: 1, filters: { ...DEFAULT_SHOP_FILTERS }, productHandle: handle };
   }
   if (pathname.startsWith('/product/')) {
     const col = pathname.slice('/product/'.length);
-    if (col && col !== 'all') return { tab: 'shop', category: col, search: '' };
+    if (col && col !== 'all') return { tab: 'shop', category: col, search: '', page, filters };
   }
-  if (pathname === '/contact-us' || pathname === '/contact') return { tab: 'contact', category: 'all', search: '' };
-  if (pathname === '/cart') return { tab: 'cart', category: 'all', search: '' };
-  if (pathname === '/checkout') return { tab: 'checkout', category: 'all', search: '' };
-  if (pathname === '/order-success') return { tab: 'order-success', category: 'all', search: '' };
+  if (pathname === '/contact-us' || pathname === '/contact') return { tab: 'contact', category: 'all', search: '', page: 1, filters: { ...DEFAULT_SHOP_FILTERS } };
+  if (pathname === '/cart') return { tab: 'cart', category: 'all', search: '', page: 1, filters: { ...DEFAULT_SHOP_FILTERS } };
+  if (pathname === '/checkout') return { tab: 'checkout', category: 'all', search: '', page: 1, filters: { ...DEFAULT_SHOP_FILTERS } };
+  if (pathname === '/order-success') return { tab: 'order-success', category: 'all', search: '', page: 1, filters: { ...DEFAULT_SHOP_FILTERS } };
   if (pathname.startsWith('/orders/') || pathname.startsWith('/order/')) {
     const rawNum = pathname.startsWith('/orders/')
       ? pathname.slice('/orders/'.length)
       : pathname.slice('/order/'.length);
-    if (rawNum) return { tab: 'order-details', category: 'all', search: '', orderNumber: rawNum.split('/')[0] };
+    if (rawNum) return { tab: 'order-details', category: 'all', search: '', page: 1, filters: { ...DEFAULT_SHOP_FILTERS }, orderNumber: rawNum.split('/')[0] };
   }
-  if (pathname === '/track-order' || pathname === '/tracking') return { tab: 'track-order', category: 'all', search: '' };
-  if (pathname === '/profile' || pathname === '/account') return { tab: 'profile', category: 'all', search: '' };
-  if (pathname === '/terms' || pathname === '/terms-of-use' || pathname === '/policies') return { tab: 'terms', category: 'all', search: '' };
-  if (pathname === '/privacy' || pathname === '/privacy-policy') return { tab: 'privacy', category: 'all', search: '' };
-  if (pathname === '/refund' || pathname === '/return-policy' || pathname === '/returns') return { tab: 'refund', category: 'all', search: '' };
-  if (pathname === '/shipping' || pathname === '/shipping-policy') return { tab: 'shipping', category: 'all', search: '' };
-  if (pathname === '/reset-password') return { tab: 'reset-password', category: 'all', search: '' };
-  if (pathname === '/unsubscribe') return { tab: 'unsubscribe', category: 'all', search: '' };
-  if (pathname === '/report-breach') return { tab: 'report-breach', category: 'all', search: '' };
+  if (pathname === '/track-order' || pathname === '/tracking') return { tab: 'track-order', category: 'all', search: '', page: 1, filters: { ...DEFAULT_SHOP_FILTERS } };
+  if (pathname === '/profile' || pathname === '/account') return { tab: 'profile', category: 'all', search: '', page: 1, filters: { ...DEFAULT_SHOP_FILTERS } };
+  if (pathname === '/terms' || pathname === '/terms-of-use' || pathname === '/policies') return { tab: 'terms', category: 'all', search: '', page: 1, filters: { ...DEFAULT_SHOP_FILTERS } };
+  if (pathname === '/privacy' || pathname === '/privacy-policy') return { tab: 'privacy', category: 'all', search: '', page: 1, filters: { ...DEFAULT_SHOP_FILTERS } };
+  if (pathname === '/refund' || pathname === '/return-policy' || pathname === '/returns') return { tab: 'refund', category: 'all', search: '', page: 1, filters: { ...DEFAULT_SHOP_FILTERS } };
+  if (pathname === '/shipping' || pathname === '/shipping-policy') return { tab: 'shipping', category: 'all', search: '', page: 1, filters: { ...DEFAULT_SHOP_FILTERS } };
+  if (pathname === '/reset-password') return { tab: 'reset-password', category: 'all', search: '', page: 1, filters: { ...DEFAULT_SHOP_FILTERS } };
+  if (pathname === '/unsubscribe') return { tab: 'unsubscribe', category: 'all', search: '', page: 1, filters: { ...DEFAULT_SHOP_FILTERS } };
+  if (pathname === '/report-breach') return { tab: 'report-breach', category: 'all', search: '', page: 1, filters: { ...DEFAULT_SHOP_FILTERS } };
   if (pathname.startsWith('/admin/orders/')) {
     const rawNum = pathname.slice('/admin/orders/'.length).split('/')[0];
-    return { tab: 'admin', category: 'all', search: '', adminSection: 'orders', orderNumber: rawNum || undefined };
+    return { tab: 'admin', category: 'all', search: '', page: 1, filters: { ...DEFAULT_SHOP_FILTERS }, adminSection: 'orders', orderNumber: rawNum || undefined };
   }
   if (pathname === '/admin') {
     return {
       tab: 'admin',
       category: 'all',
       search: '',
+      page: 1,
+      filters: { ...DEFAULT_SHOP_FILTERS },
       adminSection: sp.get('section') || undefined,
       orderNumber: sp.get('order') || undefined
     };
   }
 
-  return { tab: 'home', category: 'all', search: '' };
+  return { tab: 'home', category: 'all', search: '', page: 1, filters: { ...DEFAULT_SHOP_FILTERS } };
 }
 
 interface StoreContextType {
@@ -182,10 +244,17 @@ interface StoreContextType {
   setSelectedCategory: (cat: string) => void;
   searchQuery: string;
   setSearchQuery: (q: string) => void;
+  shopPage: number;
+  setShopPage: (page: number) => void;
+  shopFilters: ShopFiltersState;
+  updateShopFilters: (patch: Partial<ShopFiltersState>) => void;
+  selectShopCategory: (cat: string) => void;
+  clearShopFilters: () => void;
   selectedProduct: Product | null;
   selectedOrderNumber: string;
   adminSectionParam?: string;
-  navigate: (tab: AppTab, options?: { category?: string; search?: string; product?: Product; productHandle?: string; orderNumber?: string; adminSection?: string }) => void;
+  navigate: (tab: AppTab, options?: { category?: string; search?: string; page?: number; filters?: Partial<ShopFiltersState>; product?: Product; productHandle?: string; orderNumber?: string; adminSection?: string }) => void;
+  goBackToShop: () => void;
   openProduct: (product: Product) => void;
   sessionId: string;
   visitorAttribution: VisitorAttribution;
@@ -239,10 +308,19 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [currentTab, setCurrentTab] = useState<AppTab>(initialRoute.tab);
   const [selectedCategory, setSelectedCategory] = useState<string>(initialRoute.category);
   const [searchQuery, setSearchQuery] = useState<string>(initialRoute.search);
+  const [shopPage, setShopPageState] = useState<number>(initialRoute.page || 1);
+  const [shopFilters, setShopFilters] = useState<ShopFiltersState>(initialRoute.filters);
   const [pendingHandle, setPendingHandle] = useState<string | undefined>(initialRoute.productHandle);
   const [selectedOrderNumber, setSelectedOrderNumber] = useState<string>(initialRoute.orderNumber || '');
   const [adminSectionParam, setAdminSectionParam] = useState<string | undefined>(initialRoute.adminSection);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const shopScrollYRef = React.useRef<number>(0);
+  const lastShopRouteRef = React.useRef<{ category: string; search: string; page: number; filters: ShopFiltersState }>({
+    category: initialRoute.category,
+    search: initialRoute.search,
+    page: initialRoute.page || 1,
+    filters: initialRoute.filters
+  });
 
   // Sync URL popstate
   useEffect(() => {
@@ -251,9 +329,18 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setCurrentTab(r.tab);
       setSelectedCategory(r.category);
       setSearchQuery(r.search);
+      setShopPageState(r.page || 1);
+      setShopFilters(r.filters);
       setPendingHandle(r.productHandle);
       setSelectedOrderNumber(r.orderNumber || '');
       setAdminSectionParam(r.adminSection);
+      if (r.tab === 'shop' && shopScrollYRef.current > 0 && typeof window !== 'undefined') {
+        const savedY = shopScrollYRef.current;
+        shopScrollYRef.current = 0;
+        window.requestAnimationFrame(() => {
+          window.scrollTo({ top: savedY, behavior: 'auto' });
+        });
+      }
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
@@ -499,7 +586,76 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   useEffect(() => { writeStoredJson('qamar_wishlist', wishlist); }, [wishlist]);
 
-  const navigate = (tab: AppTab, options?: { category?: string; search?: string; product?: Product; productHandle?: string; orderNumber?: string; adminSection?: string }) => {
+  const syncShopHistory = (
+    params: { category: string; search: string; page: number; filters: ShopFiltersState },
+    mode: 'push' | 'replace' = 'push'
+  ) => {
+    if (typeof window === 'undefined') return;
+    const nextPath = buildShopPath(params);
+    if (window.location.pathname + window.location.search !== nextPath) {
+      if (mode === 'replace') window.history.replaceState({}, '', nextPath);
+      else window.history.pushState({}, '', nextPath);
+    }
+  };
+
+  const setShopPage = (nextPage: number) => {
+    const safe = Math.max(1, Math.floor(Number(nextPage) || 1));
+    setShopPageState(safe);
+    lastShopRouteRef.current = {
+      category: selectedCategory,
+      search: searchQuery,
+      page: safe,
+      filters: shopFilters
+    };
+    if (currentTab === 'shop') {
+      syncShopHistory({ category: selectedCategory, search: searchQuery, page: safe, filters: shopFilters }, 'push');
+    }
+  };
+
+  const updateShopFilters = (patch: Partial<ShopFiltersState>) => {
+    const nextFilters = { ...shopFilters, ...patch };
+    setShopFilters(nextFilters);
+    setShopPageState(1);
+    lastShopRouteRef.current = { category: selectedCategory, search: searchQuery, page: 1, filters: nextFilters };
+    if (currentTab === 'shop') {
+      syncShopHistory({ category: selectedCategory, search: searchQuery, page: 1, filters: nextFilters }, 'replace');
+    }
+  };
+
+  const selectShopCategory = (cat: string) => {
+    setSelectedCategory(cat);
+    setShopPageState(1);
+    lastShopRouteRef.current = { category: cat, search: searchQuery, page: 1, filters: shopFilters };
+    if (currentTab === 'shop') {
+      syncShopHistory({ category: cat, search: searchQuery, page: 1, filters: shopFilters }, 'push');
+    }
+  };
+
+  const clearShopFilters = () => {
+    const resetFilters = { ...DEFAULT_SHOP_FILTERS };
+    setSelectedCategory('all');
+    setSearchQuery('');
+    setShopFilters(resetFilters);
+    setShopPageState(1);
+    lastShopRouteRef.current = { category: 'all', search: '', page: 1, filters: resetFilters };
+    if (currentTab === 'shop') {
+      syncShopHistory({ category: 'all', search: '', page: 1, filters: resetFilters }, 'replace');
+    }
+  };
+
+  const navigate = (
+    tab: AppTab,
+    options?: {
+      category?: string;
+      search?: string;
+      page?: number;
+      filters?: Partial<ShopFiltersState>;
+      product?: Product;
+      productHandle?: string;
+      orderNumber?: string;
+      adminSection?: string;
+    }
+  ) => {
     setCurrentTab(tab);
     if (options?.category !== undefined) setSelectedCategory(options.category);
     if (options?.search !== undefined) setSearchQuery(options.search);
@@ -516,14 +672,16 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const cat = options?.category ?? selectedCategory;
     const q = options?.search ?? searchQuery;
     if (tab === 'shop') {
-      if (cat && cat !== 'all' && !q) {
-        nextPath = `/ar/product/${encodeURIComponent(cat)}`;
-      } else {
-        const qs = new URLSearchParams();
-        if (cat && cat !== 'all') qs.set('category', cat);
-        if (q) qs.set('q', q);
-        nextPath = `/ar/shop${qs.toString() ? `?${qs.toString()}` : ''}`;
-      }
+      const nextFilters: ShopFiltersState = options?.filters
+        ? { ...DEFAULT_SHOP_FILTERS, ...options.filters }
+        : options?.page !== undefined
+          ? shopFilters
+          : { ...DEFAULT_SHOP_FILTERS };
+      const nextPage = options?.page !== undefined ? Math.max(1, Math.floor(Number(options.page) || 1)) : 1;
+      setShopFilters(nextFilters);
+      setShopPageState(nextPage);
+      lastShopRouteRef.current = { category: cat, search: q, page: nextPage, filters: nextFilters };
+      nextPath = buildShopPath({ category: cat, search: q, page: nextPage, filters: nextFilters });
     } else if (tab === 'product') {
       const h = options?.product?.handle || options?.productHandle || selectedProduct?.handle || '';
       nextPath = `/ar/product/all/${encodeURIComponent(h)}`;
@@ -557,7 +715,36 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const openProduct = (product: Product) => {
+    if (currentTab === 'shop') {
+      if (typeof window !== 'undefined') shopScrollYRef.current = window.scrollY || 0;
+      lastShopRouteRef.current = {
+        category: selectedCategory,
+        search: searchQuery,
+        page: shopPage,
+        filters: shopFilters
+      };
+    } else {
+      shopScrollYRef.current = 0;
+      lastShopRouteRef.current = { category: 'all', search: '', page: 1, filters: { ...DEFAULT_SHOP_FILTERS } };
+    }
     navigate('product', { product });
+  };
+
+  const goBackToShop = () => {
+    const saved = lastShopRouteRef.current;
+    const savedY = shopScrollYRef.current;
+    shopScrollYRef.current = 0;
+    navigate('shop', {
+      category: saved.category,
+      search: saved.search,
+      page: saved.page,
+      filters: saved.filters
+    });
+    if (savedY > 0 && typeof window !== 'undefined') {
+      window.requestAnimationFrame(() => {
+        window.scrollTo({ top: savedY, behavior: 'auto' });
+      });
+    }
   };
 
   const addToCart = (product: Product, quantity = 1, variant?: ProductVariant | null) => {
@@ -845,10 +1032,17 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setSelectedCategory,
     searchQuery,
     setSearchQuery,
+    shopPage,
+    setShopPage,
+    shopFilters,
+    updateShopFilters,
+    selectShopCategory,
+    clearShopFilters,
     selectedProduct,
     selectedOrderNumber,
     adminSectionParam,
     navigate,
+    goBackToShop,
     openProduct,
     sessionId,
     visitorAttribution,
@@ -874,6 +1068,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     currentTab,
     selectedCategory,
     searchQuery,
+    shopPage,
+    shopFilters,
     selectedProduct,
     selectedOrderNumber,
     adminSectionParam,

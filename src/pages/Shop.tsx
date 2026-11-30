@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { SlidersHorizontal, X, ChevronLeft, ChevronRight, ChevronDown } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { ProductCard } from '../components/ProductCard';
@@ -13,22 +13,28 @@ export const Shop: React.FC = () => {
     products,
     collections,
     selectedCategory,
-    setSelectedCategory,
     searchQuery,
-    setSearchQuery,
+    shopPage,
+    setShopPage,
+    shopFilters,
+    updateShopFilters,
+    selectShopCategory,
+    clearShopFilters,
     isCatalogLoading
   } = useStore();
 
-  const [sortBy, setSortBy] = useState<'default' | 'name_asc' | 'price_asc' | 'price_desc'>('default');
-  const [selectedSize, setSelectedSize] = useState<string>('');
-  const [minPrice, setMinPrice] = useState<string>('');
-  const [maxPrice, setMaxPrice] = useState<string>('');
-  const [page, setPage] = useState<number>(1);
+  const { sortBy, size: selectedSize, minPrice, maxPrice } = shopFilters;
   const [isFilterOpen, setIsFilterOpen] = useState<boolean>(false);
   const [openAcc, setOpenAcc] = useState<'collections' | 'size' | 'price' | null>('collections');
   const debouncedSearch = useDebounce(searchQuery, 180);
+  const prevSearchRef = useRef(debouncedSearch);
 
-  useEffect(() => { setPage(1); }, [selectedCategory, debouncedSearch, selectedSize, minPrice, maxPrice, sortBy]);
+  useEffect(() => {
+    if (prevSearchRef.current !== debouncedSearch) {
+      prevSearchRef.current = debouncedSearch;
+      setShopPage(1);
+    }
+  }, [debouncedSearch]);
 
   const allSizes = useMemo(() => {
     const set = new Set<string>();
@@ -69,17 +75,14 @@ export const Shop: React.FC = () => {
   }, [products, selectedCategory, debouncedSearch, selectedSize, minPrice, maxPrice, sortBy]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PER_PAGE));
-  const safePage = Math.min(page, totalPages);
+  const safePage = Math.min(shopPage, totalPages);
   const pageProducts = filtered.slice((safePage - 1) * PER_PAGE, safePage * PER_PAGE);
 
   const activeCollectionObj = collections.find(c => c.handle === selectedCategory);
 
-  const clearFilters = () => {
-    setSelectedCategory('all');
-    setSearchQuery('');
-    setSelectedSize('');
-    setMinPrice('');
-    setMaxPrice('');
+  const goToPage = (nextPage: number) => {
+    setShopPage(nextPage);
+    if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const pageNumbers = useMemo(() => {
@@ -100,7 +103,7 @@ export const Shop: React.FC = () => {
       <div className="md:hidden flex items-center gap-2 overflow-x-auto no-scrollbar pb-3 mb-3 border-b border-gray-100">
         <button
           type="button"
-          onClick={() => setSelectedCategory('all')}
+          onClick={() => selectShopCategory('all')}
           className={`shrink-0 px-3.5 py-1.5 rounded-full text-xs font-bold border transition ${
             selectedCategory === 'all' || !selectedCategory
               ? 'bg-[#fe9931] text-white border-[#fe9931]'
@@ -113,7 +116,7 @@ export const Shop: React.FC = () => {
           <button
             key={col.id}
             type="button"
-            onClick={() => setSelectedCategory(col.handle)}
+            onClick={() => selectShopCategory(col.handle)}
             className={`shrink-0 px-3.5 py-1.5 rounded-full text-xs font-bold border transition ${
               selectedCategory === col.handle
                 ? 'bg-[#fe9931] text-white border-[#fe9931]'
@@ -133,7 +136,7 @@ export const Shop: React.FC = () => {
           </div>
           <button
             type="button"
-            onClick={() => setSelectedCategory('all')}
+            onClick={() => selectShopCategory('all')}
             className="text-xs font-bold text-[#fe9931] hover:underline"
           >
             عرض كل المنتجات
@@ -162,7 +165,7 @@ export const Shop: React.FC = () => {
           <span className="text-xs text-gray-500 font-medium">الترتيب حسب</span>
           <select
             value={sortBy}
-            onChange={e => setSortBy(e.target.value as any)}
+            onChange={e => updateShopFilters({ sortBy: e.target.value as any })}
             className="px-4 py-2 rounded-full border border-gray-200 bg-white text-sm text-[#252a31] focus:outline-none focus:border-[#fe9931]"
           >
             <option value="default">الافتراضي</option>
@@ -181,7 +184,7 @@ export const Shop: React.FC = () => {
           <p className="text-gray-500 mb-4">لا توجد منتجات مطابقة لخيارات التصفية الحالية.</p>
           <button
             type="button"
-            onClick={clearFilters}
+            onClick={clearShopFilters}
             className="px-6 py-2.5 rounded-full bg-[#fe9931] text-white text-sm font-bold"
           >
             مسح التصفية
@@ -201,7 +204,7 @@ export const Shop: React.FC = () => {
           <button
             type="button"
             disabled={safePage <= 1}
-            onClick={() => { setPage(safePage - 1); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+            onClick={() => goToPage(safePage - 1)}
             className="w-9 h-9 rounded-lg border border-gray-200 flex items-center justify-center text-[#fe9931] hover:border-[#fe9931] disabled:opacity-35"
             aria-label="الصفحة السابقة"
           >
@@ -215,7 +218,7 @@ export const Shop: React.FC = () => {
               <button
                 key={num}
                 type="button"
-                onClick={() => { setPage(num); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+                onClick={() => goToPage(num)}
                 className={`w-9 h-9 rounded-lg text-sm font-bold transition ${
                   safePage === num
                     ? 'bg-[#fe9931] text-white shadow-xs'
@@ -230,7 +233,7 @@ export const Shop: React.FC = () => {
           <button
             type="button"
             disabled={safePage >= totalPages}
-            onClick={() => { setPage(safePage + 1); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+            onClick={() => goToPage(safePage + 1)}
             className="w-9 h-9 rounded-lg border border-gray-200 flex items-center justify-center text-[#fe9931] hover:border-[#fe9931] disabled:opacity-35"
             aria-label="الصفحة التالية"
           >
@@ -273,7 +276,7 @@ export const Shop: React.FC = () => {
                           type="radio"
                           name="cat"
                           checked={selectedCategory === 'all'}
-                          onChange={() => setSelectedCategory('all')}
+                          onChange={() => selectShopCategory('all')}
                           className="accent-[#fe9931]"
                         />
                         كل المنتجات
@@ -287,7 +290,7 @@ export const Shop: React.FC = () => {
                             type="radio"
                             name="cat"
                             checked={selectedCategory === c.handle}
-                            onChange={() => setSelectedCategory(c.handle)}
+                            onChange={() => selectShopCategory(c.handle)}
                             className="accent-[#fe9931]"
                           />
                           {c.title}
@@ -315,7 +318,7 @@ export const Shop: React.FC = () => {
                       <button
                         key={sz}
                         type="button"
-                        onClick={() => setSelectedSize(selectedSize === sz ? '' : sz)}
+                        onClick={() => updateShopFilters({ size: selectedSize === sz ? '' : sz })}
                         className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition ${
                           selectedSize === sz
                             ? 'border-[#fe9931] text-[#fe9931] bg-[#fe9931]/10'
@@ -345,14 +348,14 @@ export const Shop: React.FC = () => {
                       type="number"
                       placeholder="من (ج.م)"
                       value={minPrice}
-                      onChange={e => setMinPrice(e.target.value)}
+                      onChange={e => updateShopFilters({ minPrice: e.target.value })}
                       className="px-3 py-2 rounded-xl border border-gray-200 text-sm focus:outline-none focus:border-[#fe9931]"
                     />
                     <input
                       type="number"
                       placeholder="إلى (ج.م)"
                       value={maxPrice}
-                      onChange={e => setMaxPrice(e.target.value)}
+                      onChange={e => updateShopFilters({ maxPrice: e.target.value })}
                       className="px-3 py-2 rounded-xl border border-gray-200 text-sm focus:outline-none focus:border-[#fe9931]"
                     />
                   </div>
@@ -367,7 +370,7 @@ export const Shop: React.FC = () => {
               <div className="grid grid-cols-2 gap-3">
                 <button
                   type="button"
-                  onClick={clearFilters}
+                  onClick={clearShopFilters}
                   className="py-2.5 rounded-full border border-gray-300 text-sm font-bold text-[#252a31]"
                 >
                   مسح

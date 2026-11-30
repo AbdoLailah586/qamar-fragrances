@@ -18,6 +18,7 @@ export const ProductDetails: React.FC = () => {
     addToCart,
     buyNow,
     navigate,
+    goBackToShop,
     isInWishlist,
     toggleWishlist,
     sessionId
@@ -119,7 +120,7 @@ export const ProductDetails: React.FC = () => {
     <main className="max-w-[1320px] mx-auto px-4 md:px-8 py-5 md:py-6 pb-36 md:pb-24">
       {/* Breadcrumb */}
       <div className="flex items-center gap-1.5 text-sm text-gray-500 mb-6">
-        <button type="button" onClick={() => navigate('shop', { category: 'all', search: '' })} className="hover:text-[#fe9931] flex items-center gap-1">
+        <button type="button" onClick={goBackToShop} className="hover:text-[#fe9931] flex items-center gap-1">
           <ChevronRight className="w-4 h-4" />
           <span>متجر</span>
         </button>

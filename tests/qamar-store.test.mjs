@@ -3029,4 +3029,54 @@ describe('Strict Order Links, Admin Corporate Email OTP, Categories & Media Uplo
     assert.equal(stored.custom_governorates.length, 2);
     assert.equal(stored.governorate_shipping_rules.length, 3);
   });
+
+  test('Shop pagination & filters persist in URL across product detail navigation and back', async () => {
+    const ts = (await import('typescript')).default;
+    const { createRequire } = await import('node:module');
+    const req = createRequire(import.meta.url);
+    const React = req('react');
+    const noopMod = new Proxy({}, { get: (_, k) => (k === '__esModule' ? true : () => {}) });
+    const src = readFileSync(resolve(ROOT, 'src/context/StoreContext.tsx'), 'utf8');
+    const code = ts.transpileModule(src, {
+      compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true }
+    }).outputText;
+    const mod = { exports: {} };
+    const mocks = {
+      react: React,
+      '../services/neonDb': { neonDb: {} },
+      './AuthContext': { useAuth: () => ({ user: null, sessionReady: true, adminSections: [] }) },
+      '../services/offlineCatalog': noopMod,
+      '../utils/browserStorage': noopMod,
+      '../utils/visitorAttribution': noopMod,
+      '../utils/seo': noopMod,
+      '../utils/metaPixel': noopMod,
+      '../utils/analytics': noopMod,
+      '../components/CookieBanner': noopMod
+    };
+    new Function('require', 'module', 'exports', code)(id => mocks[id] || req(id), mod, mod.exports);
+
+    const urlAllP2 = mod.exports.buildShopPath({ category: 'all', page: 2 });
+    assert.equal(urlAllP2, '/ar/shop?page=2');
+    assert.equal(mod.exports.parseUrlRoute('/ar/shop', '?page=2').page, 2);
+
+    const urlCatP3 = mod.exports.buildShopPath({
+      category: 'عطور-نيش',
+      page: 3,
+      filters: { sortBy: 'price_asc', size: '50ml', minPrice: '200' }
+    });
+    assert.equal(urlCatP3, '/ar/product/%D8%B9%D8%B7%D9%88%D8%B1-%D9%86%D9%8A%D8%B4?page=3&sort=price_asc&size=50ml&minPrice=200');
+    const parsedCat = mod.exports.parseUrlRoute('/ar/product/%D8%B9%D8%B7%D9%88%D8%B1-%D9%86%D9%8A%D8%B4', '?page=3&sort=price_asc&size=50ml&minPrice=200');
+    assert.equal(parsedCat.tab, 'shop');
+    assert.equal(parsedCat.category, 'عطور-نيش');
+    assert.equal(parsedCat.page, 3);
+    assert.equal(parsedCat.filters.sortBy, 'price_asc');
+    assert.equal(parsedCat.filters.size, '50ml');
+    assert.equal(parsedCat.filters.minPrice, '200');
+
+    const shopSrc = readFileSync(resolve(ROOT, 'src/pages/Shop.tsx'), 'utf8');
+    const detailsSrc = readFileSync(resolve(ROOT, 'src/pages/ProductDetails.tsx'), 'utf8');
+    assert.match(shopSrc, /shopPage/);
+    assert.match(shopSrc, /setShopPage/);
+    assert.match(detailsSrc, /goBackToShop/);
+  });
 });
