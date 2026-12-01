@@ -112,7 +112,13 @@ export function buildStoreJsonLd(origin: string, settings: Partial<StoreSettings
   ];
 }
 
-export function buildProductJsonLd(origin: string, product: Product, settings: Partial<StoreSettings>, reviews: any[] = []) {
+export function buildProductJsonLd(
+  origin: string,
+  product: Product,
+  settings: Partial<StoreSettings>,
+  reviews: any[] = [],
+  selectedVariant?: { label?: string; size?: string; price?: number } | null
+) {
   const imgs = (product.images?.length ? product.images : ['/qamar-images/626c06f2fe557fd9.webp']).map(img =>
     img.startsWith('http') ? img : `${origin}${img}`
   );
@@ -120,6 +126,8 @@ export function buildProductJsonLd(origin: string, product: Product, settings: P
   const prices = (product.variants || []).map(v => Number(v.price)).filter(n => Number.isFinite(n) && n > 0);
   const lowPrice = prices.length ? Math.min(...prices) : Number(product.price || 0);
   const highPrice = prices.length ? Math.max(...prices) : Number(product.price || 0);
+  const selectedPrice = selectedVariant && Number(selectedVariant.price) > 0 ? Number(selectedVariant.price) : null;
+  const selectedSize = String(selectedVariant?.label || selectedVariant?.size || '').trim();
   const approvedReviews = reviews.filter(r => r.status === 'approved' && Number(r.rating) >= 1 && Number(r.rating) <= 5);
 
   const schema: Record<string, any> = {
@@ -136,7 +144,7 @@ export function buildProductJsonLd(origin: string, product: Product, settings: P
     },
     category: product.category,
     offers:
-      prices.length > 1 && lowPrice !== highPrice
+      !selectedPrice && prices.length > 1 && lowPrice !== highPrice
         ? {
             '@type': 'AggregateOffer',
             url: productUrl,
@@ -149,9 +157,9 @@ export function buildProductJsonLd(origin: string, product: Product, settings: P
           }
         : {
             '@type': 'Offer',
-            url: productUrl,
+            url: selectedPrice && selectedSize ? `${productUrl}?size=${encodeURIComponent(selectedSize)}` : productUrl,
             priceCurrency: 'EGP',
-            price: lowPrice,
+            price: selectedPrice ?? lowPrice,
             availability: product.in_stock ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
             seller: { '@type': 'Organization', name: settings.store_name_ar || 'قمر للعطور' }
           }

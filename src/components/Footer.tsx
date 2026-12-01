@@ -19,42 +19,42 @@ export const Footer: React.FC = () => {
         </button>
 
         <div className="flex flex-wrap items-center justify-center gap-6 sm:gap-8 text-sm font-semibold text-[#252a31]">
-          <button type="button" onClick={() => navigate('home')} className="hover:text-[#fe9931] transition">
+          <a href="/ar" onClick={e => { e.preventDefault(); navigate('home'); }} className="hover:text-[#fe9931] transition">
             الرئيسية
-          </button>
-          <button type="button" onClick={() => navigate('shop', { category: 'all', search: '' })} className="hover:text-[#fe9931] transition">
+          </a>
+          <a href="/ar/shop" onClick={e => { e.preventDefault(); navigate('shop', { category: 'all', search: '' }); }} className="hover:text-[#fe9931] transition">
             تسوّق
-          </button>
-          <button type="button" onClick={() => navigate('categories')} className="hover:text-[#fe9931] transition">
+          </a>
+          <a href="/ar/categories" onClick={e => { e.preventDefault(); navigate('categories'); }} className="hover:text-[#fe9931] transition">
             الأقسام
-          </button>
-          <button type="button" onClick={() => navigate('contact')} className="hover:text-[#fe9931] transition">
+          </a>
+          <a href="/ar/contact-us" onClick={e => { e.preventDefault(); navigate('contact'); }} className="hover:text-[#fe9931] transition">
             تواصل معنا
-          </button>
-          <button type="button" onClick={() => navigate('track-order')} className="hover:text-[#fe9931] transition">
+          </a>
+          <a href="/ar/track-order" onClick={e => { e.preventDefault(); navigate('track-order'); }} className="hover:text-[#fe9931] transition">
             تتبع طلبك
-          </button>
+          </a>
         </div>
 
         <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs font-semibold text-gray-600">
-          <button type="button" onClick={() => navigate('terms')} className="hover:text-[#b45309] transition">
+          <a href="/ar/terms" onClick={e => { e.preventDefault(); navigate('terms'); }} className="hover:text-[#b45309] transition">
             شروط الاستخدام
-          </button>
-          <button type="button" onClick={() => navigate('privacy')} className="hover:text-[#b45309] transition">
+          </a>
+          <a href="/ar/privacy" onClick={e => { e.preventDefault(); navigate('privacy'); }} className="hover:text-[#b45309] transition">
             سياسة الخصوصية
-          </button>
-          <button type="button" onClick={() => navigate('refund')} className="hover:text-[#b45309] transition">
+          </a>
+          <a href="/ar/refund" onClick={e => { e.preventDefault(); navigate('refund'); }} className="hover:text-[#b45309] transition">
             الاستبدال والاسترجاع
-          </button>
-          <button type="button" onClick={() => navigate('shipping')} className="hover:text-[#b45309] transition">
+          </a>
+          <a href="/ar/shipping" onClick={e => { e.preventDefault(); navigate('shipping'); }} className="hover:text-[#b45309] transition">
             الشحن والتوصيل
-          </button>
-          <button type="button" onClick={() => navigate('report-breach')} className="hover:text-red-700 transition">
+          </a>
+          <a href="/ar/report-breach" onClick={e => { e.preventDefault(); navigate('report-breach'); }} className="hover:text-red-700 transition">
             الإبلاغ عن حادث أمني
-          </button>
-          <button type="button" onClick={() => navigate('unsubscribe')} className="hover:text-[#b45309] transition">
+          </a>
+          <a href="/ar/unsubscribe" onClick={e => { e.preventDefault(); navigate('unsubscribe'); }} className="hover:text-[#b45309] transition">
             إلغاء الاشتراك التسويقي
-          </button>
+          </a>
         </div>
 
         <SocialIconLinks variant="footer" />
@@ -75,6 +75,18 @@ export const Footer: React.FC = () => {
                   className="inline-block font-bold text-[#252a31] hover:text-[#fe9931] tracking-wide transition"
                 >
                   {formatPhoneDisplay(settings.phone)}
+                </a>
+              </>
+            )}
+            {settings.email && (
+              <>
+                <span aria-hidden="true">•</span>
+                <a
+                  href={`mailto:${settings.email}`}
+                  dir="ltr"
+                  className="inline-block font-semibold text-[#252a31] hover:text-[#fe9931] transition"
+                >
+                  {settings.email}
                 </a>
               </>
             )}

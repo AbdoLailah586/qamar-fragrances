@@ -83,7 +83,7 @@ function upsertHeadTag(html, regex, replacement) {
   return html.replace(/<\/head>/i, `    ${replacement}\n  </head>`);
 }
 
-function buildProductSeoData(baseUrl, product, settings, approvedReviews) {
+function buildProductSeoData(baseUrl, product, settings, approvedReviews, requestedSize = '') {
   const imgs = (Array.isArray(product.images) && product.images.length
     ? product.images
     : ['/qamar-images/626c06f2fe557fd9.webp']
@@ -93,6 +93,17 @@ function buildProductSeoData(baseUrl, product, settings, approvedReviews) {
   const prices = variants.map(v => Number(v?.price)).filter(n => Number.isFinite(n) && n > 0);
   const lowPrice = prices.length ? Math.min(...prices) : Number(product.price || 0);
   const highPrice = prices.length ? Math.max(...prices) : Number(product.price || 0);
+  const normalizedReqSize = String(requestedSize || '').trim().toLowerCase();
+  const matchedVariant = normalizedReqSize
+    ? variants.find(v => {
+        const lbl = String(v?.label || v?.size || '').trim().toLowerCase();
+        const vid = String(v?.id || '').trim().toLowerCase();
+        return (lbl && lbl === normalizedReqSize) || (vid && vid === normalizedReqSize);
+      }) || null
+    : null;
+  const matchedLabel = matchedVariant ? String(matchedVariant.label || matchedVariant.size || requestedSize).trim() : '';
+  const selectedPrice = matchedVariant && Number(matchedVariant.price) > 0 ? Number(matchedVariant.price) : lowPrice;
+  const offerUrl = matchedLabel ? `${canonicalUrl}?size=${encodeURIComponent(matchedLabel)}` : canonicalUrl;
   const inStock = Number(product.stock_quantity ?? product.stock ?? 1) > 0;
   const storeName = settings?.store_name_ar || 'قمر للعطور';
   const specsObj = product.specs && typeof product.specs === 'object' ? product.specs : {};
@@ -116,7 +127,7 @@ function buildProductSeoData(baseUrl, product, settings, approvedReviews) {
     brand: { '@type': 'Brand', name: product.brand || 'Qamar Fragrances' },
     category: product.category,
     offers:
-      prices.length > 1 && lowPrice !== highPrice
+      !matchedLabel && prices.length > 1 && lowPrice !== highPrice
         ? {
             '@type': 'AggregateOffer',
             url: canonicalUrl,
@@ -129,9 +140,9 @@ function buildProductSeoData(baseUrl, product, settings, approvedReviews) {
           }
         : {
             '@type': 'Offer',
-            url: canonicalUrl,
+            url: offerUrl,
             priceCurrency: 'EGP',
-            price: lowPrice,
+            price: selectedPrice,
             availability: inStock ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
             seller: { '@type': 'Organization', name: storeName }
           }
@@ -159,7 +170,20 @@ function buildProductSeoData(baseUrl, product, settings, approvedReviews) {
     ]
   };
 
-  return { imgs, canonicalUrl, lowPrice, highPrice, sizeLabels, inStock, desc, storeName, schemas: [productSchema, breadcrumbSchema] };
+  return {
+    imgs,
+    canonicalUrl,
+    offerUrl,
+    lowPrice,
+    highPrice,
+    selectedPrice,
+    matchedLabel,
+    sizeLabels,
+    inStock,
+    desc,
+    storeName,
+    schemas: [productSchema, breadcrumbSchema]
+  };
 }
 
 export default async function handler(req, res, deps) {
@@ -171,6 +195,7 @@ export default async function handler(req, res, deps) {
   const baseUrl = resolveSafeBaseUrl(req);
   const ua = String(req?.headers?.['user-agent'] || '');
   const rawMode = String(req?.query?.mode || '').trim().toLowerCase();
+  const requestedSize = String(req?.query?.size || '').trim();
   const isSearchCrawler = isSearchEngineCrawlerUa(ua);
   const isPureSocialPreview = isSocialOgPreviewCrawlerUa(ua) && !isSearchCrawler;
   const useSsrAppShell =
@@ -193,7 +218,7 @@ export default async function handler(req, res, deps) {
             AND is_active = true
           LIMIT 1
         `,
-        sql`SELECT settings->>'store_name_ar' AS store_name_ar, settings->>'gsc_verification_token' AS gsc_verification_token FROM store_settings WHERE id = 'main' LIMIT 1`.catch(
+        sql`SELECT settings->>'store_name_ar' AS store_name_ar, settings->>'gsc_verification_token' AS gsc_verification_token, settings->>'email' AS email, settings->>'phone' AS phone, settings->>'address_ar' AS address_ar FROM store_settings WHERE id = 'main' LIMIT 1`.catch(
           () => []
         )
       ]);
@@ -213,7 +238,7 @@ export default async function handler(req, res, deps) {
 
   if (!useSsrAppShell) {
     const title = product ? `${product.name_ar} | قمر للعطور Qamar Fragrances` : 'قمر للعطور | Qamar Fragrances';
-    const seo = product ? buildProductSeoData(baseUrl, product, settings, approvedReviews) : null;
+    const seo = product ? buildProductSeoData(baseUrl, product, settings, approvedReviews, requestedSize) : null;
     const desc = seo ? seo.desc : 'نؤمن أن العطر ليس مجرد رائحة، بل أثر يدوم مع كل حضور.';
     const firstImg = seo ? seo.imgs[0] : `${baseUrl}/qamar-images/626c06f2fe557fd9.webp`;
     const canonicalUrl = seo ? seo.canonicalUrl : `${baseUrl}/ar`;
@@ -231,14 +256,14 @@ export default async function handler(req, res, deps) {
   <meta property="og:locale" content="ar_EG" />
   <meta property="og:title" content="${esc(title)}" />
   <meta property="og:description" content="${esc(desc)}" />
-  <meta property="og:url" content="${esc(canonicalUrl)}" />
+  <meta property="og:url" content="${esc(seo ? seo.offerUrl : canonicalUrl)}" />
   <meta property="og:image" content="${esc(firstImg)}" />
   <meta property="og:image:secure_url" content="${esc(firstImg)}" />
   <meta property="og:image:alt" content="${esc(title)}" />
   ${product && seo ? `<meta property="product:brand" content="${esc(product.brand || 'Qamar Fragrances')}" />
   <meta property="product:availability" content="${seo.inStock ? 'in stock' : 'out of stock'}" />
   <meta property="product:condition" content="new" />
-  <meta property="product:price:amount" content="${seo.lowPrice}" />
+  <meta property="product:price:amount" content="${seo.selectedPrice}" />
   <meta property="product:price:currency" content="EGP" />
   <meta property="product:retailer_item_id" content="${esc(product.id)}" />` : ''}
   <meta name="twitter:card" content="summary_large_image" />
@@ -262,7 +287,7 @@ export default async function handler(req, res, deps) {
     return res.status(200).send(baseHtml);
   }
 
-  const seoData = buildProductSeoData(baseUrl, product, settings, approvedReviews);
+  const seoData = buildProductSeoData(baseUrl, product, settings, approvedReviews, requestedSize);
   const altTitle = product.name_en && product.name_en !== product.name_ar ? product.name_en : '';
   const pageTitle = `${product.name_ar} | قمر للعطور Qamar Fragrances`;
   const imgAlt = `${product.name_ar}${product.brand ? ` — ${product.brand}` : ''} | قمر للعطور Qamar Fragrances`;
@@ -274,10 +299,10 @@ export default async function handler(req, res, deps) {
   html = upsertHeadTag(html, /<meta\s+property="og:type"[^>]*>/i, `<meta property="og:type" content="product" />`);
   html = upsertHeadTag(html, /<meta\s+property="og:title"[^>]*>/i, `<meta property="og:title" content="${esc(pageTitle)}" />`);
   html = upsertHeadTag(html, /<meta\s+property="og:description"[^>]*>/i, `<meta property="og:description" content="${esc(seoData.desc)}" />`);
-  html = upsertHeadTag(html, /<meta\s+property="og:url"[^>]*>/i, `<meta property="og:url" content="${esc(seoData.canonicalUrl)}" />`);
+  html = upsertHeadTag(html, /<meta\s+property="og:url"[^>]*>/i, `<meta property="og:url" content="${esc(seoData.offerUrl)}" />`);
   html = upsertHeadTag(html, /<meta\s+property="og:image"[^>]*>/i, `<meta property="og:image" content="${esc(seoData.imgs[0])}" />`);
   html = upsertHeadTag(html, /<meta\s+property="og:image:alt"[^>]*>/i, `<meta property="og:image:alt" content="${esc(imgAlt)}" />`);
-  html = upsertHeadTag(html, /<meta\s+property="product:price:amount"[^>]*>/i, `<meta property="product:price:amount" content="${seoData.lowPrice}" />`);
+  html = upsertHeadTag(html, /<meta\s+property="product:price:amount"[^>]*>/i, `<meta property="product:price:amount" content="${seoData.selectedPrice}" />`);
   html = upsertHeadTag(html, /<meta\s+property="product:price:currency"[^>]*>/i, `<meta property="product:price:currency" content="EGP" />`);
   html = upsertHeadTag(html, /<meta\s+name="twitter:title"[^>]*>/i, `<meta name="twitter:title" content="${esc(pageTitle)}" />`);
   html = upsertHeadTag(html, /<meta\s+name="twitter:description"[^>]*>/i, `<meta name="twitter:description" content="${esc(seoData.desc)}" />`);
@@ -295,12 +320,16 @@ export default async function handler(req, res, deps) {
     `<script id="qamar-dynamic-jsonld" type="application/ld+json">${safeJsonLd(seoData.schemas)}</script>`
   );
 
+  const priceDisplay = seoData.matchedLabel
+    ? `${seoData.selectedPrice} ج.م. (${esc(seoData.matchedLabel)})`
+    : `${seoData.lowPrice} ج.م.${seoData.highPrice > seoData.lowPrice ? ` — ${seoData.highPrice} ج.م.` : ''}`;
+  const contactSnippet = [settings?.address_ar, settings?.phone, settings?.email].filter(Boolean).map(esc).join(' • ');
   const ssrRootHtml = `<div id="root"><header style="max-width:1320px;margin:0 auto;padding:16px 24px;display:flex;gap:16px;align-items:center;border-bottom:1px solid #f1f5f9;"><a href="/ar" style="font-weight:700;color:#252a31;text-decoration:none;">قمر للعطور | Qamar Fragrances</a><a href="/ar/shop" style="color:#fe9931;text-decoration:none;font-weight:600;">المتجر</a></header><main dir="rtl" style="max-width:1320px;margin:0 auto;padding:24px 16px;font-family:sans-serif;color:#252a31;"><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:32px;align-items:start;"><div>${seoData.imgs
     .map(
       (imgUrl, idx) =>
         `<img src="${esc(imgUrl)}" alt="${esc(idx === 0 ? imgAlt : `${product.name_ar} — صورة ${idx + 1} | قمر للعطور`)}" width="600" height="600" style="width:100%;max-width:520px;height:auto;border-radius:16px;object-fit:cover;display:${idx === 0 ? 'block' : 'inline-block'};margin-bottom:8px;" />`
     )
-    .join('')}</div><div>${product.brand ? `<p style="color:#fe9931;font-weight:700;font-size:13px;margin:0 0 6px;">${esc(product.brand)}</p>` : ''}<h1 style="font-size:28px;font-weight:700;margin:0 0 12px;">${esc(product.name_ar)}</h1>${altTitle ? `<p style="color:#6b7280;margin:0 0 12px;">${esc(altTitle)}</p>` : ''}<p style="font-size:24px;font-weight:800;color:#252a31;margin:0 0 16px;">${seoData.lowPrice} ج.م.${seoData.highPrice > seoData.lowPrice ? ` — ${seoData.highPrice} ج.م.` : ''}</p>${seoData.sizeLabels.length ? `<p style="margin:0 0 12px;color:#4f4335;">الأحجام المتوفرة: ${esc(seoData.sizeLabels.join(' • '))}</p>` : ''}<p style="line-height:1.7;color:#4b5563;">${esc(seoData.desc)}</p></div></div></main></div>`;
+    .join('')}</div><div>${product.brand ? `<p style="color:#fe9931;font-weight:700;font-size:13px;margin:0 0 6px;">${esc(product.brand)}</p>` : ''}<h1 style="font-size:28px;font-weight:700;margin:0 0 12px;">${esc(product.name_ar)}</h1>${altTitle ? `<p style="color:#6b7280;margin:0 0 12px;">${esc(altTitle)}</p>` : ''}<p style="font-size:24px;font-weight:800;color:#252a31;margin:0 0 16px;">${priceDisplay}</p>${seoData.sizeLabels.length ? `<p style="margin:0 0 12px;color:#4f4335;">الأحجام المتوفرة: ${esc(seoData.sizeLabels.join(' • '))}</p>` : ''}<p style="line-height:1.7;color:#4b5563;">${esc(seoData.desc)}</p></div></div></main><footer style="max-width:1320px;margin:24px auto 0;padding:16px 24px;border-top:1px solid #f1f5f9;font-size:12px;color:#6b7280;display:flex;flex-wrap:wrap;gap:12px;justify-content:center;"><a href="/ar/contact-us">تواصل معنا</a><a href="/ar/terms">شروط الاستخدام</a><a href="/ar/privacy">سياسة الخصوصية</a><a href="/ar/refund">الاستبدال والاسترجاع</a><a href="/ar/shipping">الشحن والتوصيل</a>${contactSnippet ? `<span>${contactSnippet}</span>` : ''}</footer></div>`;
 
   html = html.replace(/<div\s+id="root"\s*><\/div>/i, ssrRootHtml);
 

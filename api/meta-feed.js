@@ -1,6 +1,29 @@
 import { neon } from '@neondatabase/serverless';
-import { timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { enforceRateLimitOr429 } from '../lib/rateLimit.js';
+
+function buildCompactGoogleId(productId, variant, idx, usedIds) {
+  const base = String(productId || 'p').replace(/[^a-zA-Z0-9_-]/g, '') || 'p';
+  const rawLabel = variant ? String(variant.label || variant.size || '').trim() : '';
+  const labelSlug = rawLabel.replace(/[^a-zA-Z0-9_-]/g, '');
+  const varIdTail = variant
+    ? String(variant.id || '')
+        .replace(/^ProductVariant_/i, '')
+        .replace(/[^a-zA-Z0-9_-]/g, '')
+    : '';
+  const suffix = variant ? labelSlug || varIdTail || `v${idx + 1}` : '';
+  let candidate = suffix ? `${base}_${suffix}` : base;
+  if (candidate.length > 50 || (usedIds && usedIds.has(candidate))) {
+    const shortHash = createHash('sha256')
+      .update(`${productId}:${rawLabel}:${variant?.id || ''}:${idx}`)
+      .digest('hex')
+      .slice(0, 8);
+    const trimmedBase = base.slice(0, Math.max(12, 50 - 1 - shortHash.length));
+    candidate = `${trimmedBase}_${shortHash}`;
+  }
+  if (usedIds) usedIds.add(candidate);
+  return candidate;
+}
 
 function tokensEqual(a, b) {
   const sa = String(a || '');
@@ -89,6 +112,7 @@ export default async function handler(req, res, deps) {
     }
   }
 
+  const usedGoogleIds = new Set();
   const normalized = [];
   for (const p of products || []) {
     const specsObj = p.specs && typeof p.specs === 'object' ? p.specs : {};
@@ -98,8 +122,9 @@ export default async function handler(req, res, deps) {
       .map(src => toFullUrl(baseUrl, src))
       .filter(Boolean);
     const inStock = Number(p.stock_quantity ?? p.stock ?? 1) > 0;
+    const vars = Array.isArray(p.variants) ? p.variants.filter(v => Number(v?.price) > 0) : [];
     const baseItem = {
-      item_group_id: Array.isArray(p.variants) && p.variants.length > 1 ? p.id : '',
+      item_group_id: vars.length > 1 ? (format === 'google' ? String(p.id).slice(0, 50) : p.id) : '',
       description: String(rawDesc).slice(0, 1000),
       availability: inStock ? 'in stock' : 'out of stock',
       condition: 'new',
@@ -110,13 +135,22 @@ export default async function handler(req, res, deps) {
       google_product_category: 'Health & Beauty > Personal Care > Cosmetics > Perfume & Cologne',
       shipping_price: `${defaultShippingFee.toFixed(2)} EGP`
     };
-    const vars = Array.isArray(p.variants) ? p.variants.filter(v => Number(v?.price) > 0) : [];
     if ((format === 'google' || format === 'xml') && vars.length > 1) {
-      for (const v of vars) {
+      for (let idx = 0; idx < vars.length; idx++) {
+        const v = vars[idx];
         const label = String(v.label || v.size || '').trim();
+        const itemId =
+          format === 'google'
+            ? buildCompactGoogleId(p.id, v, idx, usedGoogleIds)
+            : `${p.id}_${String(v.id || label || 'v').replace(/[^a-zA-Z0-9_-]/g, '')}`;
+        const itemLink =
+          format === 'google' && label
+            ? `${baseItem.link}?size=${encodeURIComponent(label)}`
+            : baseItem.link;
         normalized.push({
           ...baseItem,
-          id: `${p.id}_${String(v.id || label || 'v').replace(/[^a-zA-Z0-9_-]/g, '')}`,
+          id: itemId,
+          link: itemLink,
           title: `${String(p.name_ar || p.name_en || p.handle || p.id).slice(0, 125)}${label ? ` - ${label}` : ''}`,
           size: label,
           price: `${Number(v.price || p.price || 0).toFixed(2)} EGP`
@@ -124,12 +158,13 @@ export default async function handler(req, res, deps) {
       }
     } else {
       const firstLabel = String(vars[0]?.label || vars[0]?.size || '').trim();
+      const singleId = format === 'google' ? buildCompactGoogleId(p.id, null, 0, usedGoogleIds) : p.id;
       normalized.push({
         ...baseItem,
-        id: p.id,
+        id: singleId,
         title: String(p.name_ar || p.name_en || p.handle || p.id).slice(0, 150),
         size: firstLabel,
-        price: `${Number(p.price || 0).toFixed(2)} EGP`
+        price: `${Number(vars[0]?.price || p.price || 0).toFixed(2)} EGP`
       });
     }
   }

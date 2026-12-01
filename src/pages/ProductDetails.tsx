@@ -45,7 +45,15 @@ export const ProductDetails: React.FC = () => {
 
   useEffect(() => {
     setActiveImgIdx(0);
-    setSelectedVariantIdx(0);
+    let initialVariantIdx = 0;
+    if (product && typeof window !== 'undefined') {
+      const urlSize = new URLSearchParams(window.location.search).get('size')?.trim().toLowerCase();
+      if (urlSize && Array.isArray(product.variants)) {
+        const matchedIdx = product.variants.findIndex(v => String(v?.label || '').trim().toLowerCase() === urlSize);
+        if (matchedIdx >= 0) initialVariantIdx = matchedIdx;
+      }
+    }
+    setSelectedVariantIdx(initialVariantIdx);
     setQty(1);
     setRevMsg('');
     if (!product) return;
@@ -64,18 +72,23 @@ export const ProductDetails: React.FC = () => {
   useEffect(() => {
     if (!product || typeof window === 'undefined') return;
     const origin = window.location.origin;
+    const urlSize = new URLSearchParams(window.location.search).get('size')?.trim();
+    const matchedVariant =
+      urlSize && Array.isArray(product.variants)
+        ? product.variants[selectedVariantIdx] || null
+        : null;
     const desc =
       product.description_ar?.trim() ||
-      `اطلب عطر ${product.name_ar} بسعر ${product.price} ج.م. من متجر ${settings.store_name_ar || 'قمر للعطور'} بثبات وفوحان فائق.`;
+      `اطلب عطر ${product.name_ar} بسعر ${Number(matchedVariant?.price ?? product.price)} ج.م. من متجر ${settings.store_name_ar || 'قمر للعطور'} بثبات وفوحان فائق.`;
     applyPageSeo({
       title: `${product.name_ar} | قمر للعطور Qamar Fragrances`,
       description: desc.slice(0, 160),
       path: `/ar/product/all/${encodeURIComponent(product.handle)}`,
       image: product.images?.[0],
       type: 'product',
-      jsonLd: buildProductJsonLd(origin, product, settings, reviews)
+      jsonLd: buildProductJsonLd(origin, product, settings, reviews, matchedVariant)
     });
-  }, [product, settings, reviews]);
+  }, [product, settings, reviews, selectedVariantIdx]);
 
   const related = useMemo(() => {
     if (!product) return [];

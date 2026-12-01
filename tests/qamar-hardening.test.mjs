@@ -441,10 +441,14 @@ describe('Qamar Production Security, Integrity & Compliance Hardening', () => {
         feedToken: 'tok123',
         shippingFee: 60,
         products: [{
-          id: 'p-1',
+          id: 'Product_cmov7p4q806pm01yeaxy00zll',
+          handle: 'Gris Charnel',
           name_ar: 'مسك قمر',
           price: 250,
-          variants: [{ id: 'v1', label: '30ml', price: 250 }, { id: 'v2', label: '50ml', price: 400 }],
+          variants: [
+            { id: 'ProductVariant_cmov7p4q806pr01ye0r8p372s', label: '30ml', price: 250 },
+            { id: 'ProductVariant_cmov7p4q806pr01ye0r8p9999', label: '50ml', price: 400 }
+          ],
           images: ['/qamar-images/a.webp'],
           specs: {}
         }]
@@ -454,6 +458,15 @@ describe('Qamar Production Security, Integrity & Compliance Hardening', () => {
     assert.match(resFeed.body, /<g:identifier_exists>false<\/g:identifier_exists>/);
     assert.match(resFeed.body, /<g:size>50ml<\/g:size>/);
     assert.match(resFeed.body, /<g:country>EG<\/g:country>/);
+    assert.match(resFeed.body, /\?size=50ml<\/g:link>/);
+    const idMatches = [...resFeed.body.matchAll(/<g:id>([^<]+)<\/g:id>/g)].map(m => m[1]);
+    assert.equal(idMatches.length, 2);
+    for (const gid of idMatches) {
+      assert.ok(gid.length <= 50, `Google Merchant <g:id> must be <= 50 chars, got ${gid.length}: ${gid}`);
+    }
+    const footerSrc = readFileSync(resolve(ROOT, 'src/components/Footer.tsx'), 'utf8');
+    assert.match(footerSrc, /<a\s+href="\/ar\/refund"/);
+    assert.match(footerSrc, /<a\s+href="\/ar\/privacy"/);
 
     // 2. /api/cron/jobs rejects unauthenticated calls
     const resCron401 = createMockRes();
@@ -591,6 +604,42 @@ describe('Qamar Production Security, Integrity & Compliance Hardening', () => {
     assert.match(resSsr.body, /"@type":"BreadcrumbList"/);
     assert.match(resSsr.body, /"ratingValue":4\.5/);
     assert.match(resSsr.body, /src="\/assets\/app\.js"/);
+    assert.match(resSsr.body, /href="\/ar\/refund"/);
+
+    // 5b. Variant ?size=100ml renders single exact Offer price for Google Merchant Center price match while keeping clean canonical
+    const resSsrVariant = createMockRes();
+    await ssrMod.default(
+      {
+        query: { id: 'Stronger%20With%20You%20Tobacco%20Armani', mode: 'ssr', size: '100ml' },
+        headers: {
+          host: 'qamar-fragrances.com',
+          'x-forwarded-proto': 'https',
+          'user-agent': 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)'
+        }
+      },
+      resSsrVariant,
+      {
+        templateHtml,
+        skipTemplateFetch: true,
+        settings: { store_name_ar: 'قمر للعطور' },
+        product: {
+          id: 'Product_swy',
+          handle: 'Stronger With You Tobacco Armani',
+          name_ar: 'Stronger With You Tobacco Armani',
+          brand: 'Armani',
+          category: 'عطور-رجالى-ديزاينر',
+          price: 60,
+          stock_quantity: 50,
+          variants: [{ label: '5ml', price: 60 }, { label: '100ml', price: 900 }],
+          images: ['/qamar-images/dual-549c3f7f17a78a66.webp'],
+          specs: {}
+        }
+      }
+    );
+    assert.equal(resSsrVariant.statusCode, 200);
+    assert.match(resSsrVariant.body, /<link rel="canonical" href="https:\/\/qamar-fragrances\.com\/ar\/product\/all\/Stronger%20With%20You%20Tobacco%20Armani" \/>/);
+    assert.match(resSsrVariant.body, /property="product:price:amount" content="900"/);
+    assert.match(resSsrVariant.body, /"@type":"Offer"[^}]*"price":900/);
 
     // 6. api/sitemap.js emits <image:caption> for Google Images
     const sitemapSrc = readFileSync(resolve(ROOT, 'api/sitemap.js'), 'utf8');
