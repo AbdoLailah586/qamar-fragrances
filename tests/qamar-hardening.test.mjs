@@ -459,6 +459,8 @@ describe('Qamar Production Security, Integrity & Compliance Hardening', () => {
     assert.match(resFeed.body, /<g:size>50ml<\/g:size>/);
     assert.match(resFeed.body, /<g:country>EG<\/g:country>/);
     assert.match(resFeed.body, /\?size=50ml<\/g:link>/);
+    assert.match(resFeed.body, /<g:product_type>[^<]*Perfumes &amp; Eau de Parfum<\/g:product_type>/);
+    assert.match(resFeed.body, /Perfume/);
     const idMatches = [...resFeed.body.matchAll(/<g:id>([^<]+)<\/g:id>/g)].map(m => m[1]);
     assert.equal(idMatches.length, 2);
     for (const gid of idMatches) {

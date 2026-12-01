@@ -2,6 +2,36 @@ import { neon } from '@neondatabase/serverless';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { enforceRateLimitOr429 } from '../lib/rateLimit.js';
 
+function resolveGoogleProductType(category) {
+  const cat = String(category || '');
+  if (/فواحات|مباخر/i.test(cat)) return 'معطرات منزلية وفواحات | Home & Garden > Home Fragrances > Reed Diffusers';
+  if (/سبلاش|لوشن|بادي/i.test(cat)) return 'سبلاش ولوشن معطر للجسم | Health & Beauty > Personal Care > Cosmetics > Body Mist & Lotion';
+  if (/بخور/i.test(cat)) return 'بخور وعود | Home & Garden > Home Fragrances > Incense';
+  return 'عطور ومستحضرات تجميل | Health & Beauty > Personal Care > Cosmetics > Perfumes & Eau de Parfum';
+}
+
+function formatGooglePerfumeTitle(rawTitle, category, sizeLabel) {
+  const base = String(rawTitle || '').trim();
+  const isNonBottleCat = /فواحات|مباخر|سبلاش|لوشن|بخور/i.test(String(category || ''));
+  const hasFragranceWord = /(?:عطر|برفيوم|perfume|parfum|cologne|فواح|مبخر|سبلاش|لوشن|مسك|بخور|زيت)/i.test(base);
+  const enriched = hasFragranceWord || isNonBottleCat ? base : `عطر ${base} Perfume`;
+  const maxBaseLen = sizeLabel ? 150 - (` - ${sizeLabel}`).length : 150;
+  return `${enriched.slice(0, Math.max(20, maxBaseLen))}${sizeLabel ? ` - ${sizeLabel}` : ''}`;
+}
+
+function formatGooglePerfumeDescription(rawDesc, productName, category) {
+  const desc = String(rawDesc || '').trim();
+  const isNonBottleCat = /فواحات|مباخر|سبلاش|لوشن|بخور/i.test(String(category || ''));
+  const hasFragranceContext = /(?:عطر|برفيوم|perfume|eau de parfum|فواح|مبخر|سبلاش|لوشن|مسك|بخور)/i.test(desc);
+  if (hasFragranceContext) {
+    return `${desc}${/perfume|eau de parfum/i.test(desc) ? '' : ' — Perfume Fragrance'}`.slice(0, 1000);
+  }
+  const prefix = isNonBottleCat
+    ? `منتج تعطير ${productName} للاستخدام المنزلي أو الشخصي — `
+    : `عطر ${productName} (Eau de Parfum Perfume Spray للتعطير الشخصي على الملابس والبشرة) — `;
+  return `${prefix}${desc}`.slice(0, 1000);
+}
+
 function buildCompactGoogleId(productId, variant, idx, usedIds) {
   const base = String(productId || 'p').replace(/[^a-zA-Z0-9_-]/g, '') || 'p';
   const rawLabel = variant ? String(variant.label || variant.size || '').trim() : '';
@@ -123,9 +153,13 @@ export default async function handler(req, res, deps) {
       .filter(Boolean);
     const inStock = Number(p.stock_quantity ?? p.stock ?? 1) > 0;
     const vars = Array.isArray(p.variants) ? p.variants.filter(v => Number(v?.price) > 0) : [];
+    const baseName = String(p.name_ar || p.name_en || p.handle || p.id);
     const baseItem = {
       item_group_id: vars.length > 1 ? (format === 'google' ? String(p.id).slice(0, 50) : p.id) : '',
-      description: String(rawDesc).slice(0, 1000),
+      description:
+        format === 'google'
+          ? formatGooglePerfumeDescription(rawDesc, baseName, p.category)
+          : String(rawDesc).slice(0, 1000),
       availability: inStock ? 'in stock' : 'out of stock',
       condition: 'new',
       link: `${baseUrl}/ar/product/all/${encodeURIComponent(p.handle || p.id)}`,
@@ -133,6 +167,7 @@ export default async function handler(req, res, deps) {
       additional_images: imgs.slice(1, 5),
       brand: String(p.brand || 'Qamar Fragrances').slice(0, 100),
       google_product_category: 'Health & Beauty > Personal Care > Cosmetics > Perfume & Cologne',
+      product_type: format === 'google' ? resolveGoogleProductType(p.category) : '',
       shipping_price: `${defaultShippingFee.toFixed(2)} EGP`
     };
     if ((format === 'google' || format === 'xml') && vars.length > 1) {
@@ -147,11 +182,15 @@ export default async function handler(req, res, deps) {
           format === 'google' && label
             ? `${baseItem.link}?size=${encodeURIComponent(label)}`
             : baseItem.link;
+        const itemTitle =
+          format === 'google'
+            ? formatGooglePerfumeTitle(baseName, p.category, label)
+            : `${baseName.slice(0, 125)}${label ? ` - ${label}` : ''}`;
         normalized.push({
           ...baseItem,
           id: itemId,
           link: itemLink,
-          title: `${String(p.name_ar || p.name_en || p.handle || p.id).slice(0, 125)}${label ? ` - ${label}` : ''}`,
+          title: itemTitle,
           size: label,
           price: `${Number(v.price || p.price || 0).toFixed(2)} EGP`
         });
@@ -159,10 +198,14 @@ export default async function handler(req, res, deps) {
     } else {
       const firstLabel = String(vars[0]?.label || vars[0]?.size || '').trim();
       const singleId = format === 'google' ? buildCompactGoogleId(p.id, null, 0, usedGoogleIds) : p.id;
+      const singleTitle =
+        format === 'google'
+          ? formatGooglePerfumeTitle(baseName, p.category, '')
+          : baseName.slice(0, 150);
       normalized.push({
         ...baseItem,
         id: singleId,
-        title: String(p.name_ar || p.name_en || p.handle || p.id).slice(0, 150),
+        title: singleTitle,
         size: firstLabel,
         price: `${Number(vars[0]?.price || p.price || 0).toFixed(2)} EGP`
       });
@@ -194,7 +237,7 @@ export default async function handler(req, res, deps) {
         <g:country>EG</g:country>
         <g:price>${escXml(item.shipping_price)}</g:price>
       </g:shipping>
-      <g:google_product_category>${escXml(item.google_product_category)}</g:google_product_category>
+      <g:google_product_category>${escXml(item.google_product_category)}</g:google_product_category>${item.product_type ? `\n      <g:product_type>${escXml(item.product_type)}</g:product_type>` : ''}
     </item>`
       )
       .join('\n');
