@@ -34,17 +34,27 @@
         var shown = false;
 
         function resetAndReload() {
+          var urls = [window.location.href];
+          var tags = document.querySelectorAll('script[src], link[rel="stylesheet"][href], link[rel="modulepreload"][href]');
+          for (var i = 0; i < tags.length; i++) {
+            var assetUrl = tags[i].getAttribute('src') || tags[i].getAttribute('href');
+            if (assetUrl) urls.push(assetUrl);
+          }
+          var tasks = urls.map(function (u) {
+            return fetch(u, { cache: 'reload' }).catch(function () {});
+          });
           try {
             if ('caches' in window) {
-              caches.keys().then(function (keys) {
-                return Promise.all(keys.map(function (k) { return caches.delete(k); }));
-              }).catch(function () {}).finally(function () {
-                window.location.reload();
-              });
-              return;
+              tasks.push(
+                caches.keys().then(function (keys) {
+                  return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+                }).catch(function () {})
+              );
             }
           } catch (_) {}
-          window.location.reload();
+          Promise.all(tasks).finally(function () {
+            window.location.reload();
+          });
         }
 
         function showRecoveryFallback(isScriptError) {
@@ -57,7 +67,7 @@
             try {
               if (!sessionStorage.getItem(RETRY_KEY) && navigator.onLine !== false) {
                 sessionStorage.setItem(RETRY_KEY, '1');
-                fetch(window.location.href, { cache: 'reload' }).catch(function () {}).finally(resetAndReload);
+                resetAndReload();
                 return;
               }
             } catch (_) {}

@@ -63,10 +63,20 @@ if (typeof window !== 'undefined') {
       const last = Number(window.sessionStorage?.getItem('qamar_chunk_reload') || 0);
       if (Date.now() - last < 15_000) return;
       window.sessionStorage?.setItem('qamar_chunk_reload', String(Date.now()));
+      const refreshTasks: Promise<unknown>[] = [
+        fetch(window.location.href, { cache: 'reload' }).catch(() => {})
+      ];
+      document.querySelectorAll('script[src], link[rel="modulepreload"][href]').forEach(el => {
+        const assetUrl = el.getAttribute('src') || el.getAttribute('href');
+        if (assetUrl) refreshTasks.push(fetch(assetUrl, { cache: 'reload' }).catch(() => {}));
+      });
       if ('caches' in window) {
-        void caches.keys().then(keys => Promise.all(keys.map(k => caches.delete(k)))).finally(() => window.location.reload());
-        return;
+        refreshTasks.push(
+          caches.keys().then(keys => Promise.all(keys.map(k => caches.delete(k)))).catch(() => {})
+        );
       }
+      void Promise.all(refreshTasks).finally(() => window.location.reload());
+      return;
     } catch {}
     window.location.reload();
   });
