@@ -212,7 +212,6 @@ export default async function middleware(request) {
     if (
       isApi &&
       !path.startsWith('/api/og-product') &&
-      !path.startsWith('/api/ssr-product') &&
       !isMediaGet &&
       !isAllowedPublicStoreGet
     ) {

@@ -32,7 +32,7 @@
           "value": ".*(facebookexternalhit|Facebot|Meta-ExternalFetcher|Meta-ExternalAgent|Twitterbot|LinkedInBot|TelegramBot|Slackbot|Discordbot|Pinterestbot).*|^WhatsApp/.*"
         }
       ],
-      "destination": "/api/og-product?id=:id"
+      "destination": "/api/og-product?id=:id&mode=og"
     },
     {
       "source": "/en/product/all/:id",
@@ -43,7 +43,7 @@
           "value": ".*(facebookexternalhit|Facebot|Meta-ExternalFetcher|Meta-ExternalAgent|Twitterbot|LinkedInBot|TelegramBot|Slackbot|Discordbot|Pinterestbot).*|^WhatsApp/.*"
         }
       ],
-      "destination": "/api/og-product?id=:id"
+      "destination": "/api/og-product?id=:id&mode=og"
     },
     {
       "source": "/product/all/:id",
@@ -54,19 +54,19 @@
           "value": ".*(facebookexternalhit|Facebot|Meta-ExternalFetcher|Meta-ExternalAgent|Twitterbot|LinkedInBot|TelegramBot|Slackbot|Discordbot|Pinterestbot).*|^WhatsApp/.*"
         }
       ],
-      "destination": "/api/og-product?id=:id"
+      "destination": "/api/og-product?id=:id&mode=og"
     },
     {
       "source": "/ar/product/all/:id",
-      "destination": "/api/ssr-product?id=:id"
+      "destination": "/api/og-product?id=:id&mode=ssr"
     },
     {
       "source": "/en/product/all/:id",
-      "destination": "/api/ssr-product?id=:id"
+      "destination": "/api/og-product?id=:id&mode=ssr"
     },
     {
       "source": "/product/all/:id",
-      "destination": "/api/ssr-product?id=:id"
+      "destination": "/api/og-product?id=:id&mode=ssr"
     },
     {
       "source": "/((?!api/|assets/|qamar-images/|pwa/|sw\\.js$|manifest\\.webmanifest$|offline\\.html$|robots\\.txt$|sitemap\\.xml$|meta-feed\\.csv$|meta-feed\\.xml$|google-merchant-feed\\.xml$).*)",

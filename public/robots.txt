@@ -2,7 +2,7 @@ User-agent: *
 Allow: /
 Allow: /api/store
 Allow: /api/media
-Allow: /api/ssr-product
+Allow: /api/og-product
 Allow: /qamar-images/
 Disallow: /ar/admin
 Disallow: /ar/reset-password

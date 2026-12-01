@@ -539,19 +539,25 @@ describe('Qamar Production Security, Integrity & Compliance Hardening', () => {
     assert.match(robots, /Disallow:\s*\/ar\/admin/);
     assert.match(robots, /Disallow:\s*\/api\/send-otp/);
 
-    // 4. vercel.json routes product paths to /api/ssr-product after social OG rewrites
+    // 4. vercel.json routes product paths to /api/og-product?id=:id&mode=ssr after social OG rewrites
     const vercelCfg = JSON.parse(readFileSync(resolve(ROOT, 'vercel.json'), 'utf8'));
-    const ssrRewrites = (vercelCfg.rewrites || []).filter(r => String(r.destination || '').includes('/api/ssr-product'));
+    const ssrRewrites = (vercelCfg.rewrites || []).filter(r =>
+      String(r.destination || '').includes('/api/og-product') && String(r.destination || '').includes('mode=ssr')
+    );
     assert.equal(ssrRewrites.length, 3);
 
-    // 5. api/ssr-product.js renders complete Product SEO metadata, JSON-LD, and product <img> tags inside #root
-    const ssrMod = await import(pathToFileURL(resolve(ROOT, 'api/ssr-product.js')).href);
+    // 5. api/og-product.js renders complete Product SEO metadata, JSON-LD, and product <img> tags inside #root in mode=ssr
+    const ssrMod = await import(pathToFileURL(resolve(ROOT, 'api/og-product.js')).href);
     const resSsr = createMockRes();
     const templateHtml = '<!doctype html><html lang="ar" dir="rtl"><head><title>Default</title><meta name="description" content="Default" /><meta property="og:image" content="/qamar-images/logo.webp" /></head><body><div id="root"></div><script type="module" src="/assets/app.js"></script></body></html>';
     await ssrMod.default(
       {
-        query: { id: 'Stronger%20With%20You%20Tobacco%20Armani' },
-        headers: { host: 'qamar-fragrances.com', 'x-forwarded-proto': 'https' }
+        query: { id: 'Stronger%20With%20You%20Tobacco%20Armani', mode: 'ssr' },
+        headers: {
+          host: 'qamar-fragrances.com',
+          'x-forwarded-proto': 'https',
+          'user-agent': 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)'
+        }
       },
       resSsr,
       {
