@@ -1,10 +1,11 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { Megaphone, Copy, Check, Link2, ExternalLink, RefreshCw, ShieldCheck } from 'lucide-react';
+import { Megaphone, Copy, Check, Link2, ExternalLink, RefreshCw, ShieldCheck, QrCode, Download, Printer } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { neonDb } from '../../services/neonDb';
 import { buildProductAdUrl, buildStoreAdUrl, type AdPlatformSource } from '../../utils/adLinks';
 import { normalizeMetaPixelId } from '../../utils/metaPixel';
 import { normalizeGa4Id } from '../../utils/analytics';
+import { buildQrSvgData, buildQrSvgMarkup } from '../../utils/qrSvg';
 import type { StoreSettings } from '../../types';
 
 interface Props {
@@ -77,6 +78,8 @@ export const MarketingAdToolsCard: React.FC<Props> = ({ formSettings, setFormSet
   const xmlFeedUrl = `${origin}/meta-feed.xml${tokenQuery}`;
   const googleFeedUrl = `${origin}/google-merchant-feed.xml${tokenQuery}`;
   const sitemapUrl = `${origin}/sitemap.xml`;
+  const storeQrUrl = origin.startsWith('http') ? origin : 'https://qamar-fragrances.com';
+  const storeQrSvgData = useMemo(() => buildQrSvgData(storeQrUrl, 'H', 4), [storeQrUrl]);
   const pixelRaw = String(formSettings.meta_pixel_id || '');
   const pixelValid = !pixelRaw.trim() || Boolean(normalizeMetaPixelId(pixelRaw));
   const ga4Raw = String(formSettings.ga4_measurement_id || '');
@@ -352,6 +355,109 @@ export const MarketingAdToolsCard: React.FC<Props> = ({ formSettings, setFormSet
                 <span>معاينة صورة فيسبوك</span>
               </a>
             )}
+          </div>
+        </div>
+      </div>
+
+      {/* 3. Printable Store Website QR Code */}
+      <div className="bg-white border rounded-2xl p-6 space-y-4 text-xs">
+        <div className="border-b pb-3">
+          <h2 className="font-extrabold text-sm text-[#252a31] flex items-center gap-2">
+            <QrCode className="w-4 h-4 text-[#fe9931]" />
+            <span>رمز QR رابط المتجر (للطباعة في المحل)</span>
+          </h2>
+          <p className="text-[11px] text-gray-500 mt-0.5">
+            رمز استجابة سريع مباشر لرابط الموقع فقط (<span dir="ltr" className="font-mono">{storeQrUrl}</span>) جاهز للتحميل أو الطباعة ولصقه داخل المحل.
+          </p>
+        </div>
+
+        <div className="flex flex-col sm:flex-row items-center gap-5">
+          {storeQrSvgData && (
+            <div className="p-3 bg-white border border-gray-200 rounded-2xl shadow-xs shrink-0">
+              <svg
+                viewBox={storeQrSvgData.viewBox}
+                className="w-36 h-36"
+                role="img"
+                aria-label="رمز QR لزيارة موقع قمر للعطور"
+                shapeRendering="crispEdges"
+              >
+                <rect width="100%" height="100%" fill="#ffffff" />
+                <path d={storeQrSvgData.path} fill="#111111" />
+              </svg>
+            </div>
+          )}
+
+          <div className="flex-1 space-y-3 text-center sm:text-right">
+            <div>
+              <p className="font-extrabold text-sm text-[#252a31]">{formSettings.store_name_ar || 'قمر للعطور'}</p>
+              <p dir="ltr" className="font-mono text-xs text-gray-500 mt-0.5">{storeQrUrl}</p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const svg = buildQrSvgMarkup(storeQrUrl, 1200, 'H', 4);
+                  if (!svg) return;
+                  const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = 'qamar-store-qr.svg';
+                  a.click();
+                  URL.revokeObjectURL(url);
+                }}
+                className="px-4 py-2 rounded-xl border border-gray-300 bg-white hover:border-[#fe9931] text-[#252a31] font-bold flex items-center gap-1.5"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>تحميل SVG</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const svg = buildQrSvgMarkup(storeQrUrl, 1200, 'H', 4);
+                  if (!svg) return;
+                  const img = new Image();
+                  const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+                  const svgUrl = URL.createObjectURL(blob);
+                  img.onload = () => {
+                    const canvas = document.createElement('canvas');
+                    canvas.width = 1200;
+                    canvas.height = 1200;
+                    const ctx = canvas.getContext('2d');
+                    if (ctx) {
+                      ctx.fillStyle = '#ffffff';
+                      ctx.fillRect(0, 0, 1200, 1200);
+                      ctx.drawImage(img, 0, 0, 1200, 1200);
+                      const a = document.createElement('a');
+                      a.href = canvas.toDataURL('image/png');
+                      a.download = 'qamar-store-qr.png';
+                      a.click();
+                    }
+                    URL.revokeObjectURL(svgUrl);
+                  };
+                  img.src = svgUrl;
+                }}
+                className="px-4 py-2 rounded-xl bg-[#fe9931] hover:bg-[#e88520] text-white font-bold flex items-center gap-1.5"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>تحميل PNG للطباعة</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const svg = buildQrSvgMarkup(storeQrUrl, 900, 'H', 4);
+                  if (!svg) return;
+                  const w = window.open('', '_blank', 'width=720,height=900');
+                  if (!w) return;
+                  w.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>QR متجر قمر للعطور</title><style>body{font-family:Cairo,Tahoma,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;background:#fff;color:#181b20}.card{border:3px solid #181b20;border-radius:28px;padding:36px 40px;text-align:center;max-width:440px}h1{margin:0 0 8px;font-size:28px}p{margin:0 0 20px;font-size:16px;color:#4f4335}.qr svg{width:300px;height:300px;display:block;margin:0 auto}.url{margin-top:16px;font-family:monospace;font-size:15px;font-weight:700;color:#b45309}@media print{body{padding:0}}</style></head><body><div class="card"><h1>قمر للعطور</h1><p>امسح الكود لزيارة موقعنا الإلكتروني</p><div class="qr">${svg}</div><div class="url" dir="ltr">${storeQrUrl}</div></div><script>window.onload=function(){setTimeout(function(){window.print();},150);};</script></body></html>`);
+                  w.document.close();
+                }}
+                className="px-4 py-2 rounded-xl bg-[#252a31] hover:bg-black text-white font-bold flex items-center gap-1.5"
+              >
+                <Printer className="w-3.5 h-3.5 text-[#fe9931]" />
+                <span>طباعة ملصق المحل</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>

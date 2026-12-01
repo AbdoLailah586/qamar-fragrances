@@ -262,6 +262,17 @@ export function resolveShippingDetails(
 ): ResolvedShippingDetails {
   const effective = getEffectiveGovernorates(settings);
   const normalizedName = String(governorateName || '').trim();
+  if (!normalizedName) {
+    return {
+      shippingFee: 0,
+      etaDays: '',
+      matchedRule: null,
+      availableZones: [],
+      hasCityRulesForGovernorate: false,
+      cityMissingForRules: false,
+      isFreeShippingByThreshold: false,
+    };
+  }
   const normGov = normalizeLocationMatchText(normalizedName);
   const selNorm = normalizeLocationMatchText(selectedZoneIdOrName);
 

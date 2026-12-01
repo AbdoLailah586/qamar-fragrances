@@ -117,7 +117,7 @@ export const CartDrawer: React.FC = () => {
               onClick={() => { setIsCartOpen(false); navigate('checkout'); }}
               className="w-full py-3 rounded-full bg-[#fe9931] hover:bg-[#e88722] text-white font-bold text-sm transition"
             >
-              الدفع
+              تأكيد الأوردر
             </button>
             <button
               type="button"

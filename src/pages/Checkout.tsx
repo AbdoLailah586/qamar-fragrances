@@ -1,6 +1,6 @@
-import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import confetti from 'canvas-confetti';
-import { Truck, CreditCard, ShieldCheck, CheckCircle2, Navigation, MapPin, Loader2, ExternalLink, X } from 'lucide-react';
+import { Truck, CreditCard, ShieldCheck, CheckCircle2 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -10,12 +10,9 @@ import {
   resolveShippingDetails
 } from '../data/governorates';
 import { formatEGP } from '../utils/arabicNumbers';
-import { coordsToGoogleMapsUrl, isGoogleMapsUrl, normalizePhone } from '../utils/deliveryAddress';
-import { reverseGeocodeCoords } from '../utils/egyptLocation';
+import { normalizePhone } from '../utils/deliveryAddress';
 import { neonDb } from '../services/neonDb';
 import type { PaymentMethod } from '../types';
-
-const LocationPickerMap = React.lazy(() => import('../components/LocationPickerMap'));
 
 export const Checkout: React.FC = () => {
   const { cart, cartSubtotal, settings, createOrder, navigate, sessionId, visitorAttribution } = useStore();
@@ -23,25 +20,14 @@ export const Checkout: React.FC = () => {
 
   const [customerName, setCustomerName] = useState(user?.name || '');
   const [customerPhone, setCustomerPhone] = useState(user?.phone || '');
-  const [customerWhatsapp, setCustomerWhatsapp] = useState(user?.phone || '');
-  const [governorate, setGovernorate] = useState('الدقهلية - المنصورة');
+  const [governorate, setGovernorate] = useState('');
   const [selectedZoneId, setSelectedZoneId] = useState('');
-  const [city, setCity] = useState('');
   const [addressDetails, setAddressDetails] = useState('');
   const [notes, setNotes] = useState('');
-  const [googleMapsUrl, setGoogleMapsUrl] = useState('');
-  const [latitude, setLatitude] = useState<number | undefined>(undefined);
-  const [longitude, setLongitude] = useState<number | undefined>(undefined);
-  const [showMapPicker, setShowMapPicker] = useState(false);
-  const [locatingGps, setLocatingGps] = useState(false);
-  const [locationHint, setLocationHint] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
-  const lastAutoFillRef = useRef<{ city: string; address: string }>({ city: '', address: '' });
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cod');
   const [paymentReference, setPaymentReference] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
-  const [acceptedPolicies, setAcceptedPolicies] = useState(false);
-  const [policyError, setPolicyError] = useState(false);
 
   // Early capture of guest name/phone into active_carts & visitor_sessions for CRM abandoned-cart follow-up
   useEffect(() => {
@@ -64,75 +50,10 @@ export const Checkout: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [user, cart, cartSubtotal, customerName, customerPhone, sessionId, visitorAttribution]);
 
-  const applyCoordinates = async (lat: number, lng: number, source: 'gps' | 'map') => {
-    const cleanLat = Number(lat.toFixed(6));
-    const cleanLng = Number(lng.toFixed(6));
-    setLatitude(cleanLat);
-    setLongitude(cleanLng);
-    setGoogleMapsUrl(coordsToGoogleMapsUrl(cleanLat, cleanLng));
-    setLocationHint({
-      tone: 'ok',
-      text: source === 'gps' ? '✓ تم التقاط موقعك عبر GPS وجاري قراءة العنوان...' : '✓ تم تثبيت الدبوس على الخريطة بنجاح.'
-    });
-
-    const geo = await reverseGeocodeCoords(cleanLat, cleanLng);
-    // Keep governorate and shipping zone selection 100% manual — GPS must not auto-change shipping pricing
-    if (geo.city) {
-      const prevAutoCity = lastAutoFillRef.current.city;
-      setCity(prev => (!prev.trim() || prev === prevAutoCity ? geo.city! : prev));
-      lastAutoFillRef.current.city = geo.city;
-    }
-    if (geo.address_details) {
-      const prevAutoAddr = lastAutoFillRef.current.address;
-      setAddressDetails(prev => (!prev.trim() || prev === prevAutoAddr ? geo.address_details! : prev));
-      lastAutoFillRef.current.address = geo.address_details;
-    }
-    setLocationHint({
-      tone: 'ok',
-      text: source === 'gps'
-        ? '✓ تم تحديد إحداثيات موقعك على الخريطة بنجاح (اختيار المحافظة وسعر التوصيل يظل يدوياً كما حددته).'
-        : '✓ تم تثبيت موقع التوصيل يدوياً من الخريطة.'
-    });
-  };
-
-  const handleAutoGps = () => {
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setLocationHint({ tone: 'err', text: 'المتصفح لا يدعم تحديد الموقع التلقائي. يمكنك تحديد موقعك يدوياً من الخريطة.' });
-      setShowMapPicker(true);
-      return;
-    }
-    setLocatingGps(true);
-    setLocationHint(null);
-    navigator.geolocation.getCurrentPosition(
-      async pos => {
-        setShowMapPicker(true);
-        await applyCoordinates(pos.coords.latitude, pos.coords.longitude, 'gps');
-        setLocatingGps(false);
-      },
-      err => {
-        setLocatingGps(false);
-        setShowMapPicker(true);
-        setLocationHint({
-          tone: 'err',
-          text:
-            err?.code === 1
-              ? 'تم رفض إذن الوصول للموقع. يمكنك تفعيل GPS من إعدادات المتصفح أو الضغط على الخريطة لتحديد مكانك يدوياً.'
-              : 'تعذر قراءة موقعك تلقائياً الآن. حدد مكانك يدوياً بالضغط على الخريطة بالأسفل.'
-        });
-      },
-      { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }
-    );
-  };
-
-  const handleClearLocation = () => {
-    setLatitude(undefined);
-    setLongitude(undefined);
-    setGoogleMapsUrl('');
-    setLocationHint(null);
-  };
-
   const effectiveGovernorates = useMemo(() => getEffectiveGovernorates(settings), [settings]);
-  const selectedGov = effectiveGovernorates.find(g => g.name_ar === governorate) || effectiveGovernorates[0];
+  const selectedGov = governorate
+    ? effectiveGovernorates.find(g => g.name_ar === governorate) || null
+    : null;
   const activeShippingRules = useMemo(
     () => normalizeShippingConditionRules(settings.governorate_shipping_rules).filter(r => r.is_active),
     [settings.governorate_shipping_rules]
@@ -141,7 +62,7 @@ export const Checkout: React.FC = () => {
     () => resolveShippingDetails(governorate, cartSubtotal, settings, selectedZoneId),
     [governorate, cartSubtotal, settings, selectedZoneId]
   );
-  const shippingFee = shippingDetails.shippingFee;
+  const shippingFee = selectedGov ? shippingDetails.shippingFee : 0;
   const vatRate = Math.max(0, Number(settings.vat_rate || 0) || 0);
   const vatAmount = vatRate > 0 ? Math.round(cartSubtotal * (vatRate / 100) * 100) / 100 : 0;
   const total = Math.round((cartSubtotal + shippingFee + vatAmount) * 100) / 100;
@@ -170,25 +91,20 @@ export const Checkout: React.FC = () => {
     e.preventDefault();
     setError('');
     const phone = normalizePhone(customerPhone);
-    if (phone.length !== 11) {
-      setError('أدخل رقم هاتف مصري صحيح مكون من 11 رقم.');
-      return;
-    }
     if (!customerName.trim() || !addressDetails.trim()) {
       setError('الاسم والعنوان بالتفصيل مطلوبان.');
       return;
     }
+    if (phone.length !== 11) {
+      setError('أدخل رقم هاتف مصري صحيح مكون من 11 رقم.');
+      return;
+    }
+    if (!governorate.trim()) {
+      setError('يرجى اختيار منطقة التوصيل.');
+      return;
+    }
     if (shippingDetails.cityMissingForRules) {
       setError(`يرجى اختيار نطاق أو مدينة التوصيل يدوياً لمحافظة ${governorate}.`);
-      return;
-    }
-    if (googleMapsUrl.trim() && !isGoogleMapsUrl(googleMapsUrl)) {
-      setError('أدخل رابط خرائط جوجل (Google Maps) صحيح يبدأ بـ https:// أو حدد الموقع من الخريطة.');
-      return;
-    }
-    if (!acceptedPolicies) {
-      setPolicyError(true);
-      setError('يجب الموافقة على شروط الاستخدام وسياسة الخصوصية والاستبدال والشحن وملفات تعريف الارتباط (Cookies) قبل تأكيد الطلب.');
       return;
     }
     if (paymentMethod === 'instapay') {
@@ -198,23 +114,18 @@ export const Checkout: React.FC = () => {
     const zoneLabel = shippingDetails.matchedRule
       ? shippingDetails.matchedRule.zone_name || shippingDetails.matchedRule.label || shippingDetails.matchedRule.city_keywords
       : '';
-    const finalCity = [zoneLabel, city.trim()].filter(Boolean).join(' — ');
     setSubmitting(true);
     try {
       const created = await createOrder({
         idempotency_key: idemRef.current.key,
         customer_name: customerName.trim(),
         customer_phone: phone,
-        customer_whatsapp: normalizePhone(customerWhatsapp) || phone,
         customer_email: user?.email,
         governorate,
         selected_zone_id: selectedZoneId || undefined,
-        city: finalCity,
+        city: zoneLabel,
         address_details: addressDetails.trim(),
         notes: notes.trim(),
-        google_maps_url: googleMapsUrl.trim() || undefined,
-        latitude,
-        longitude,
         items: cart,
         subtotal: cartSubtotal,
         shipping_fee: shippingFee,
@@ -265,13 +176,9 @@ export const Checkout: React.FC = () => {
                       key={addr.id}
                       type="button"
                       onClick={() => {
-                        setGovernorate(addr.governorate || 'الدقهلية - المنصورة');
+                        setGovernorate(addr.governorate || '');
                         setSelectedZoneId('');
-                        setCity(addr.city || '');
-                        setAddressDetails(addr.address_details || addr.details || '');
-                        setGoogleMapsUrl(addr.google_maps_url || '');
-                        setLatitude(addr.latitude);
-                        setLongitude(addr.longitude);
+                        setAddressDetails([addr.city, addr.address_details || addr.details].filter(Boolean).join(' - '));
                       }}
                       className="px-3 py-1.5 rounded-full bg-white border border-gray-200 hover:border-[#fe9931] text-xs font-bold text-[#252a31] transition-colors"
                     >
@@ -284,51 +191,42 @@ export const Checkout: React.FC = () => {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">الاسم الكامل</label>
+                <label className="block text-xs font-bold text-gray-700 mb-1">الاسم الكامل <span className="text-[#fe9931]">*</span></label>
                 <input type="text" required value={customerName} onChange={e => setCustomerName(e.target.value)}
                   className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm focus:outline-none focus:border-[#fe9931]" />
               </div>
               <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">رقم الهاتف</label>
+                <label className="block text-xs font-bold text-gray-700 mb-1">رقم الهاتف <span className="text-[#fe9931]">*</span></label>
                 <input type="tel" required value={customerPhone} onChange={e => setCustomerPhone(e.target.value)} placeholder="01xxxxxxxxx"
                   className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm focus:outline-none focus:border-[#fe9931]" />
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">المحافظة / منطقة التوصيل</label>
-                <select
-                  value={governorate}
-                  onChange={e => {
-                    setGovernorate(e.target.value);
-                    setSelectedZoneId('');
-                  }}
-                  className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm bg-white focus:outline-none focus:border-[#fe9931]"
-                >
-                  {effectiveGovernorates.map(g => {
-                    const hasZones = activeShippingRules.some(
-                      r => normalizeLocationMatchText(r.governorate) === normalizeLocationMatchText(g.name_ar)
-                    );
-                    const feeLabel = g.shipping_fee === 0 ? 'توصيل مجاني' : `${g.shipping_fee} ج.م`;
-                    return (
-                      <option key={g.name_ar} value={g.name_ar}>
-                        {g.name_ar} ({hasZones ? `اختر النطاق يدوياً · ${feeLabel}` : `${feeLabel} — ${g.eta_days}`})
-                      </option>
-                    );
-                  })}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">المدينة / الحي / المنطقة</label>
-                <input
-                  type="text"
-                  value={city}
-                  onChange={e => setCity(e.target.value)}
-                  placeholder="مثال: توريل / حي الجامعة / ميت غمر"
-                  className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm focus:outline-none focus:border-[#fe9931]"
-                />
-              </div>
+            <div>
+              <label className="block text-xs font-bold text-gray-700 mb-1">منطقة التوصيل <span className="text-[#fe9931]">*</span></label>
+              <select
+                required
+                data-testid="select-governorate"
+                value={governorate}
+                onChange={e => {
+                  setGovernorate(e.target.value);
+                  setSelectedZoneId('');
+                }}
+                className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm bg-white focus:outline-none focus:border-[#fe9931]"
+              >
+                <option value="">اختر منطقة التوصيل...</option>
+                {effectiveGovernorates.map(g => {
+                  const hasZones = activeShippingRules.some(
+                    r => normalizeLocationMatchText(r.governorate) === normalizeLocationMatchText(g.name_ar)
+                  );
+                  const feeLabel = g.shipping_fee === 0 ? 'توصيل مجاني' : `${g.shipping_fee} ج.م`;
+                  return (
+                    <option key={g.name_ar} value={g.name_ar}>
+                      {g.name_ar} ({hasZones ? `اختر النطاق يدوياً · ${feeLabel}` : `${feeLabel} — ${g.eta_days}`})
+                    </option>
+                  );
+                })}
+              </select>
             </div>
 
             {shippingDetails.availableZones.length > 0 && (
@@ -375,145 +273,17 @@ export const Checkout: React.FC = () => {
               </div>
             )}
 
-            <div className="rounded-2xl border border-orange-100 bg-[#fff9f2] p-4 space-y-3">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div>
-                  <h3 className="text-xs font-extrabold text-[#252a31] flex items-center gap-1.5">
-                    <MapPin className="w-4 h-4 text-[#fe9931]" />
-                    <span>تحديد موقع التوصيل بدقة (GPS أو الخريطة)</span>
-                  </h3>
-                  <p className="text-[11px] text-gray-500 mt-0.5">
-                    حدد موقعك الحالي بضغطة زر أو اختر مكانك يدوياً من الخريطة لتسهيل وصول المندوب.
-                  </p>
-                </div>
-                {(googleMapsUrl || (latitude !== undefined && longitude !== undefined)) && (
-                  <button
-                    type="button"
-                    onClick={handleClearLocation}
-                    className="text-[11px] font-bold text-gray-500 hover:text-red-600 flex items-center gap-1 px-2.5 py-1 rounded-full bg-white border border-gray-200"
-                  >
-                    <X className="w-3 h-3" /> مسح الموقع
-                  </button>
-                )}
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  data-testid="btn-auto-gps"
-                  onClick={handleAutoGps}
-                  disabled={locatingGps}
-                  className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#fe9931] hover:bg-[#e88520] disabled:opacity-70 text-white text-xs font-bold flex items-center justify-center gap-2 transition-colors shadow-sm"
-                >
-                  {locatingGps ? <Loader2 className="w-4 h-4 animate-spin" /> : <Navigation className="w-4 h-4" />}
-                  <span>{locatingGps ? 'جاري تحديد موقعك...' : 'تحديد موقعي تلقائياً (GPS)'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  data-testid="btn-manual-map"
-                  onClick={() => setShowMapPicker(prev => !prev)}
-                  className={`min-h-[44px] px-4 py-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-colors ${
-                    showMapPicker
-                      ? 'bg-[#252a31] text-white border-[#252a31]'
-                      : 'bg-white text-[#252a31] border-gray-300 hover:border-[#fe9931]'
-                  }`}
-                >
-                  <MapPin className="w-4 h-4 text-[#fe9931]" />
-                  <span>{showMapPicker ? 'إخفاء الخريطة التفاعلية' : 'تحديد الموقع يدوياً من الخريطة'}</span>
-                </button>
-              </div>
-
-              {locationHint && (
-                <div
-                  className={`px-3 py-2 rounded-xl text-xs font-semibold border ${
-                    locationHint.tone === 'ok'
-                      ? 'bg-green-50 text-green-800 border-green-200'
-                      : 'bg-amber-50 text-amber-800 border-amber-200'
-                  }`}
-                >
-                  {locationHint.text}
-                </div>
-              )}
-
-              {showMapPicker && (
-                <Suspense
-                  fallback={
-                    <div className="h-64 sm:h-72 rounded-2xl border border-orange-200 bg-white flex flex-col items-center justify-center gap-2 text-xs font-bold text-gray-500">
-                      <Loader2 className="w-5 h-5 animate-spin text-[#fe9931]" />
-                      <span>جاري تحميل الخريطة التفاعلية...</span>
-                    </div>
-                  }
-                >
-                  <LocationPickerMap
-                    governorate={governorate}
-                    latitude={latitude}
-                    longitude={longitude}
-                    onSelectCoords={(lat, lng) => {
-                      void applyCoordinates(lat, lng, 'map');
-                    }}
-                  />
-                </Suspense>
-              )}
-
-              <div>
-                <div className="flex items-center justify-between gap-2 flex-wrap mb-1.5">
-                  <label className="text-[11px] font-bold text-gray-600">رابط الموقع على خرائط جوجل</label>
-                  {googleMapsUrl && isGoogleMapsUrl(googleMapsUrl) && (
-                    <a
-                      href={googleMapsUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="shrink-0 whitespace-nowrap text-[11px] font-bold text-[#fe9931] hover:underline inline-flex items-center gap-1"
-                    >
-                      <span>معاينة الموقع</span>
-                      <ExternalLink className="w-3 h-3 shrink-0" />
-                    </a>
-                  )}
-                </div>
-                <input
-                  type="url"
-                  dir="ltr"
-                  data-testid="input-google-maps-url"
-                  value={googleMapsUrl}
-                  onChange={e => {
-                    setGoogleMapsUrl(e.target.value);
-                    setLatitude(undefined);
-                    setLongitude(undefined);
-                  }}
-                  placeholder="https://www.google.com/maps?q=..."
-                  className={`w-full px-3.5 py-2 rounded-xl border text-xs bg-white focus:outline-none ${
-                    googleMapsUrl && !isGoogleMapsUrl(googleMapsUrl)
-                      ? 'border-red-400 focus:border-red-500'
-                      : 'border-gray-200 focus:border-[#fe9931]'
-                  }`}
-                />
-                {googleMapsUrl && !isGoogleMapsUrl(googleMapsUrl) && (
-                  <p className="text-[11px] text-red-600 font-semibold mt-1">
-                    يرجى إدخال رابط خرائط جوجل (Google Maps) صحيح يبدأ بـ https://
-                  </p>
-                )}
-              </div>
-            </div>
-
             <div>
-              <label className="block text-xs font-bold text-gray-700 mb-1">العنوان بالتفصيل</label>
+              <label className="block text-xs font-bold text-gray-700 mb-1">العنوان بالتفصيل <span className="text-[#fe9931]">*</span></label>
               <input type="text" required value={addressDetails} onChange={e => setAddressDetails(e.target.value)}
-                placeholder="اسم الشارع، رقم العمارة، الدور، علامة مميزة"
+                placeholder="المدينة / الحي، اسم الشارع، رقم العمارة، الدور، علامة مميزة"
                 className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm focus:outline-none focus:border-[#fe9931]" />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">رقم واتساب (اختياري)</label>
-                <input type="tel" value={customerWhatsapp} onChange={e => setCustomerWhatsapp(e.target.value)}
-                  className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm focus:outline-none focus:border-[#fe9931]" />
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">ملاحظات للبائع / التغليف</label>
-                <input type="text" value={notes} onChange={e => setNotes(e.target.value)} placeholder="تغليف هدية أو ملاحظات التوصيل"
-                  className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm focus:outline-none focus:border-[#fe9931]" />
-              </div>
+            <div>
+              <label className="block text-xs font-bold text-gray-700 mb-1">ملاحظات للمندوب (اختياري)</label>
+              <input type="text" value={notes} onChange={e => setNotes(e.target.value)} placeholder="اكتب أي ملاحظات لمندوب التوصيل (اختياري)"
+                className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm focus:outline-none focus:border-[#fe9931]" />
             </div>
           </div>
 
@@ -536,11 +306,11 @@ export const Checkout: React.FC = () => {
               const options: Array<{
                 id: PaymentMethod;
                 title: string;
-                sub: string;
+                sub?: string;
                 badge?: string;
                 disabled?: boolean;
               }> = [
-                { id: 'cod', title: 'الدفع عند الاستلام', sub: 'معاينة الطلب عند الاستلام' },
+                { id: 'cod', title: 'الدفع عند الاستلام' },
                 {
                   id: 'card',
                   title: 'بطاقة بنكية (Visa / Mastercard / ميزة)',
@@ -603,7 +373,7 @@ export const Checkout: React.FC = () => {
                             paymentMethod === m.id && <CheckCircle2 className="w-4 h-4 text-[#fe9931] shrink-0" />
                           )}
                         </p>
-                        <p className="text-xs text-gray-500 mt-1">{m.sub}</p>
+                        {m.sub && <p className="text-xs text-gray-500 mt-1">{m.sub}</p>}
                       </button>
                     ))}
                   </div>
@@ -656,13 +426,25 @@ export const Checkout: React.FC = () => {
             </div>
             <div className="flex justify-between">
               <span className="text-gray-500">
-                مصاريف الشحن ({selectedGov?.name_ar}
-                {shippingDetails.matchedRule
-                  ? ` — ${shippingDetails.matchedRule.zone_name || shippingDetails.matchedRule.label || shippingDetails.matchedRule.city_keywords}`
-                  : ''}
-                )
+                {selectedGov ? (
+                  <>
+                    مصاريف الشحن ({selectedGov.name_ar}
+                    {shippingDetails.matchedRule
+                      ? ` — ${shippingDetails.matchedRule.zone_name || shippingDetails.matchedRule.label || shippingDetails.matchedRule.city_keywords}`
+                      : ''}
+                    )
+                  </>
+                ) : (
+                  'مصاريف الشحن'
+                )}
               </span>
-              <span className="font-bold">{shippingFee === 0 ? 'شحن مجاني' : formatEGP(shippingFee)}</span>
+              <span className="font-bold">
+                {!selectedGov
+                  ? 'اختر منطقة التوصيل'
+                  : shippingFee === 0
+                    ? 'شحن مجاني'
+                    : formatEGP(shippingFee)}
+              </span>
             </div>
             {vatRate > 0 && (
               <div className="flex justify-between">
@@ -674,52 +456,6 @@ export const Checkout: React.FC = () => {
               <span>الإجمالي</span>
               <span className="text-[#fe9931]">{formatEGP(total)}</span>
             </div>
-          </div>
-
-          <div
-            data-testid="checkout-policy-consent"
-            className={`p-3.5 rounded-2xl border text-xs leading-relaxed transition-colors ${
-              policyError && !acceptedPolicies
-                ? 'bg-red-50 border-red-400 ring-2 ring-red-200 text-[#252a31]'
-                : acceptedPolicies
-                  ? 'bg-emerald-50/70 border-emerald-300 text-[#252a31]'
-                  : 'bg-orange-50/70 border-orange-200 text-[#252a31]'
-            }`}
-          >
-            <label className="flex items-start gap-2.5 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                data-testid="checkout-policy-checkbox"
-                checked={acceptedPolicies}
-                onChange={e => {
-                  setAcceptedPolicies(e.target.checked);
-                  if (e.target.checked) {
-                    setPolicyError(false);
-                    if (error.includes('الموافقة')) setError('');
-                  }
-                }}
-                className="mt-0.5 w-4 h-4 accent-[#fe9931] shrink-0"
-              />
-              <span>
-                أوافق على جميع{' '}
-                <button type="button" onClick={() => navigate('terms')} className="text-[#fe9931] font-bold underline">
-                  شروط الاستخدام
-                </button>
-                ، و{' '}
-                <button type="button" onClick={() => navigate('privacy')} className="text-[#fe9931] font-bold underline">
-                  سياسة الخصوصية
-                </button>
-                ، و{' '}
-                <button type="button" onClick={() => navigate('refund')} className="text-[#fe9931] font-bold underline">
-                  الاستبدال والاسترجاع
-                </button>
-                ، و{' '}
-                <button type="button" onClick={() => navigate('shipping')} className="text-[#fe9931] font-bold underline">
-                  الشحن والتوصيل
-                </button>
-                ، وجمع واستخدام ملفات تعريف الارتباط (<strong className="font-bold">Cookies</strong>) لإتمام الطلب.
-              </span>
-            </label>
           </div>
 
           <button

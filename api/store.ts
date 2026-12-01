@@ -1388,14 +1388,14 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
     const safeName = sanitizeText(String(order.customer_name || ''), 160);
     const safeAddressDetails = sanitizeText(String(order.address_details || ''), 400);
     const safeCity = sanitizeText(String(order.city || ''), 120);
-    const safeGov = sanitizeText(String(order.governorate || 'الدقهلية - المنصورة'), 120);
+    const safeGov = sanitizeText(String(order.governorate || ''), 120);
     const safeNotes = sanitizeText(String(order.notes || ''), 500);
     const safeMapsUrl = order.google_maps_url ? sanitizeGoogleMapsUrl(order.google_maps_url) : '';
     if (order.google_maps_url && !safeMapsUrl) {
       throw fail(400, 'رابط الخريطة المرفق غير صالح.');
     }
-    if (phone.length !== 11 || !safeName || !safeAddressDetails || !['cod', 'instapay', 'vodafone_cash', 'card', 'credit_card'].includes(order.payment_method)) {
-      throw fail(400, 'راجع اسم العميل والهاتف والعنوان وطريقة الدفع.');
+    if (phone.length !== 11 || !safeName || !safeGov || !safeAddressDetails || !['cod', 'instapay', 'vodafone_cash', 'card', 'credit_card'].includes(order.payment_method)) {
+      throw fail(400, 'راجع اسم العميل والهاتف ومنطقة التوصيل والعنوان وطريقة الدفع.');
     }
     const orderSettings = (typeof store?.getStoreSettings === 'function' ? await store.getStoreSettings().catch(() => ({})) : {}) || {};
     const useGateway = shouldRouteOrderToGateway(order.payment_method, orderSettings);

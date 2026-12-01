@@ -66,7 +66,7 @@ export const CartPage: React.FC = () => {
               onClick={() => navigate('checkout')}
               className="w-full py-3 rounded-full bg-[#fe9931] hover:bg-[#e88722] text-white font-bold text-sm transition"
             >
-              إتمام الدفع
+              تأكيد الأوردر
             </button>
           </div>
         </div>

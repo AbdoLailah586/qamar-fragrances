@@ -691,7 +691,7 @@ describe('Checkout GPS & Manual Map Location Picker', () => {
     assert.equal(egyptLocation.matchGovernorateFromText('Alexandria, Egypt'), 'الإسكندرية');
   });
 
-  test('includes delivery map URL in WhatsApp confirmation when provided and permits geolocation on Vercel', () => {
+  test('includes delivery map URL in WhatsApp confirmation for legacy orders while Checkout omits GPS/location prompts', () => {
     const mapUrl = 'https://www.google.com/maps?q=31.040900,31.378500';
     const withMap = whatsappCrm.buildServerOrderWhatsAppMessage('order_confirmed', {
       order_number: 'QMR-2026-999111',
@@ -705,13 +705,12 @@ describe('Checkout GPS & Manual Map Location Picker', () => {
     });
     assert.match(withMap, /https:\/\/www\.google\.com\/maps\?q=31\.040900,31\.378500/);
 
-    const vercelCfg = readFileSync(resolve(ROOT, 'vercel.json'), 'utf8');
     const checkoutSrc = readFileSync(resolve(ROOT, 'src/pages/Checkout.tsx'), 'utf8');
     const adminOrdersSrc = readFileSync(resolve(ROOT, 'src/pages/admin/OrdersCrmSupportPanel.tsx'), 'utf8');
-    assert.match(vercelCfg, /geolocation=\(self\)/);
-    assert.doesNotMatch(vercelCfg, /geolocation=\(\)/);
-    assert.match(checkoutSrc, /navigator\.geolocation\.getCurrentPosition/);
-    assert.match(checkoutSrc, /LocationPickerMap/);
+    assert.doesNotMatch(checkoutSrc, /navigator\.geolocation\.getCurrentPosition/);
+    assert.doesNotMatch(checkoutSrc, /LocationPickerMap/);
+    assert.doesNotMatch(checkoutSrc, /input-google-maps-url/);
+    assert.doesNotMatch(checkoutSrc, /customerWhatsapp/);
     assert.match(adminOrdersSrc, /google_maps_url/);
   });
 });
@@ -1413,18 +1412,57 @@ describe('Online Payment Gateway Infrastructure (Kashier / Paymob) & Liquid Glas
     assert.deepEqual(dispatched, ['order_confirmed', 'shipped']);
   });
 
-  test('AuthModal and Checkout require explicit acceptance of Store Policies, Terms, Privacy, and Cookies', () => {
+  test('AuthModal requires policy acceptance while Checkout stays frictionless without policy checkbox, COD inspection, or preselected zone', async () => {
     const authSrc = readFileSync(resolve(ROOT, 'src/components/AuthModal.tsx'), 'utf8');
     assert.match(authSrc, /auth-policy-checkbox/);
     assert.match(authSrc, /Cookies/);
     assert.match(authSrc, /!acceptedPolicies/);
 
     const checkoutSrc = readFileSync(resolve(ROOT, 'src/pages/Checkout.tsx'), 'utf8');
-    assert.match(checkoutSrc, /checkout-policy-checkbox/);
-    assert.match(checkoutSrc, /Cookies/);
-    assert.match(checkoutSrc, /if \(!acceptedPolicies\)/);
-    assert.match(checkoutSrc, /navigate\('terms'\)/);
-    assert.match(checkoutSrc, /navigate\('privacy'\)/);
+    const cartDrawerSrc = readFileSync(resolve(ROOT, 'src/components/CartDrawer.tsx'), 'utf8');
+    const cartPageSrc = readFileSync(resolve(ROOT, 'src/pages/CartPage.tsx'), 'utf8');
+    assert.doesNotMatch(checkoutSrc, /checkout-policy-checkbox/);
+    assert.doesNotMatch(checkoutSrc, /معاينة الطلب عند الاستلام/);
+    assert.doesNotMatch(checkoutSrc, /useState\('الدقهلية - المنصورة'\)/);
+    assert.match(checkoutSrc, /useState\(''\)/);
+    assert.match(checkoutSrc, /<option value="">اختر منطقة التوصيل\.\.\.<\/option>/);
+    assert.match(cartDrawerSrc, /تأكيد الأوردر/);
+    assert.doesNotMatch(cartDrawerSrc, />\s*الدفع\s*</);
+    assert.match(cartPageSrc, /تأكيد الأوردر/);
+
+    const blankShip = governoratesMod.resolveShippingDetails('', 500, { shipping_fee: 60 });
+    assert.equal(blankShip.shippingFee, 0);
+    assert.equal(blankShip.availableZones.length, 0);
+
+    // Server createOrder rejects blank governorate instead of silently defaulting to Dakahlia
+    const resMissingGov = createMockRes();
+    await storeApi.default(
+      createMockReq({
+        method: 'POST',
+        headers: { origin: 'https://qamar-fragrances.com' },
+        body: {
+          method: 'createOrder',
+          args: [{
+            customer_name: 'عميل جديد',
+            customer_phone: '01012345678',
+            governorate: '',
+            address_details: 'شارع الجمهورية',
+            subtotal: 300,
+            shipping_fee: 0,
+            total: 300,
+            payment_method: 'cod',
+            items: [{ product: { id: 'p-1', price: 300 }, quantity: 1, unitPrice: 300 }]
+          }]
+        }
+      }),
+      resMissingGov,
+      { sql: Object.assign(async () => [], { query: async () => [] }), store: {}, user: null }
+    );
+    assert.equal(resMissingGov.statusCode, 400);
+
+    const qrMod = await import(pathToFileURL(resolve(ROOT, 'src/utils/qrSvg.ts')).href);
+    const svg = qrMod.buildQrSvgMarkup('https://qamar-fragrances.com', 1200, 'H', 4);
+    assert.ok(svg && svg.includes('<svg') && svg.includes('width="1200"'));
   });
 
   test('CookieBanner auto-accepts consent on link open without displaying a popup banner', async () => {

@@ -1,8 +1,8 @@
 import React, { useMemo } from 'react';
-import qrcode from 'qrcode-generator';
 import { Printer, X, FileText, ShieldCheck } from 'lucide-react';
 import type { Order, StoreSettings } from '../types';
 import { formatEGP } from '../utils/arabicNumbers';
+import { buildQrSvgData } from '../utils/qrSvg';
 
 interface Props {
   order: Order;
@@ -37,23 +37,7 @@ export const EInvoiceModal: React.FC<Props> = ({ order, settings, onClose }) => 
       .filter(Boolean)
       .join(' | ');
 
-    try {
-      const qr = qrcode(0, 'M');
-      qr.addData(qrPayload);
-      qr.make();
-      const count = qr.getModuleCount();
-      const cells: string[] = [];
-      for (let r = 0; r < count; r += 1) {
-        for (let c = 0; c < count; c += 1) {
-          if (qr.isDark(r, c)) {
-            cells.push(`M${c},${r}h1v1h-1z`);
-          }
-        }
-      }
-      return { viewBox: `0 0 ${count} ${count}`, path: cells.join('') };
-    } catch {
-      return null;
-    }
+    return buildQrSvgData(qrPayload, 'M', 0);
   }, [origin, order.order_number, order.total, invoiceNumber, issuedDate, vatAmount, settings]);
 
   return (
