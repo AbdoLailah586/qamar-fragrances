@@ -516,10 +516,11 @@ describe('Qamar Production Security, Integrity & Compliance Hardening', () => {
     const edgeShield = await import(pathToFileURL(resolve(ROOT, 'lib/edgeShield.js')).href);
     edgeShield.resetEdgeMemoryRatesForTest();
 
-    // 1. Googlebot & Google-InspectionTool allowed read-only public catalog GET methods
+    // 1. Googlebot, Google-InspectionTool & Storebot-Google allowed read-only public catalog GET methods
     for (const botUa of [
       'Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.6478.182 Mobile Safari/537.36 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
-      'Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 Chrome/126.0.6478.182 Mobile Safari/537.36 Google-InspectionTool'
+      'Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 Chrome/126.0.6478.182 Mobile Safari/537.36 Google-InspectionTool',
+      'Mozilla/5.0 (Linux; Android 8.0; Pixel 2 Build/OPD3.170816.012) AppleWebKit/537.36 Chrome/126.0.6478.182 Mobile Safari/537.36 Storebot-Google/1.0'
     ]) {
       for (const m of ['getProducts', 'getCollections', 'getStoreSettings', 'getFragranceNotes']) {
         const res = await middleware(new Request(`https://qamar-fragrances.com/api/store?method=${m}`, {
