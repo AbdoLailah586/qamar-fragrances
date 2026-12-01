@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 
 const swCode = `/* Qamar Fragrances Installable App Service Worker */
-const CACHE_NAME = 'qamar-app-v3';
+const CACHE_NAME = 'qamar-app-v4';
 const PRECACHE_URLS = [
   '/offline.html',
   '/manifest.webmanifest',
@@ -42,43 +42,32 @@ self.addEventListener('fetch', event => {
   // Never serve stale API responses from Service Worker
   if (url.pathname.startsWith('/api/')) return;
 
-  // App navigation: Network first with offline shell fallback
+  // App navigation: always fetch fresh HTML so hashed Vite bundles never mismatch after deploys
   if (req.mode === 'navigate') {
     event.respondWith(
-      fetch(req)
-        .then(res => {
-          if (res.ok) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then(c => c.put('/index.html', copy)).catch(() => {});
-          }
-          return res;
-        })
-        .catch(async () => {
-          const cachedShell = await caches.match('/index.html');
-          return cachedShell || (await caches.match('/offline.html')) || Response.error();
-        })
+      fetch(req).catch(async () => {
+        return (await caches.match('/offline.html')) || Response.error();
+      })
     );
     return;
   }
 
-  // Static images, PWA icons, and hashed Vite assets: Cache first with background refresh
+  // Static images & PWA icons: Cache first with background refresh (never intercept /assets/ hashed JS/CSS)
   if (
     url.pathname.startsWith('/qamar-images/') ||
-    url.pathname.startsWith('/assets/') ||
     url.pathname.startsWith('/pwa/')
   ) {
     event.respondWith(
       caches.match(req).then(cached => {
-        const expectsImg = url.pathname.startsWith('/qamar-images/') || url.pathname.startsWith('/pwa/');
         const net = fetch(req).then(res => {
           const ct = (res.headers.get('content-type') || '').toLowerCase();
-          if (res.ok && (!expectsImg || ct.startsWith('image/'))) {
+          if (res.ok && ct.startsWith('image/')) {
             const copy = res.clone();
             caches.open(CACHE_NAME).then(c => c.put(req, copy)).catch(() => {});
           }
           if (!res.ok && cached) return cached;
           return res;
-        }).catch(() => cached);
+        }).catch(() => cached || Response.error());
         return cached || net;
       })
     );

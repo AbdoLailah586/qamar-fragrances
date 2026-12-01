@@ -1,7 +1,7 @@
 import { neon } from '@neondatabase/serverless';
 import { isSearchEngineCrawlerUa, isSocialOgPreviewCrawlerUa } from '../lib/edgeShield.js';
 
-const TEMPLATE_CACHE_TTL_MS = 60 * 1000;
+const TEMPLATE_CACHE_TTL_MS = 15 * 1000;
 let cachedIndexTemplate = '';
 let cachedIndexFetchedAt = 0;
 
@@ -282,7 +282,7 @@ export default async function handler(req, res, deps) {
 </html>`);
   }
 
-  const { html: baseHtml, fromRealTemplate } = await loadIndexHtmlTemplate(baseUrl, deps);
+  const { html: baseHtml } = await loadIndexHtmlTemplate(baseUrl, deps);
   if (!product) {
     res.setHeader('Cache-Control', 'no-cache, max-age=0, must-revalidate');
     return res.status(200).send(baseHtml);
@@ -334,6 +334,6 @@ export default async function handler(req, res, deps) {
 
   html = html.replace(/<div\s+id="root"\s*><\/div>/i, ssrRootHtml);
 
-  res.setHeader('Cache-Control', fromRealTemplate ? 'public, s-maxage=300, stale-while-revalidate=1800' : 'no-store');
+  res.setHeader('Cache-Control', 'no-cache, max-age=0, must-revalidate');
   return res.status(200).send(html);
 }

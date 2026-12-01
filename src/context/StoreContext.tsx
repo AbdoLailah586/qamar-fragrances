@@ -416,7 +416,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // Resolve product URL handle once products arrive
   useEffect(() => {
     if (!pendingHandle || !products.length) return;
-    const decoded = decodeURIComponent(pendingHandle).trim().toLowerCase();
+    let decoded = pendingHandle.trim().toLowerCase();
+    try {
+      decoded = decodeURIComponent(pendingHandle).trim().toLowerCase();
+    } catch {}
     const match = products.find(p =>
       p.handle.trim().toLowerCase() === decoded ||
       p.name_ar.trim().toLowerCase() === decoded ||

@@ -43,7 +43,8 @@ function BrandGlyph({ kind, className = 'w-3.5 h-3.5' }: { kind: SocialKey; clas
 
 export const SocialIconLinks: React.FC<{ variant: 'header' | 'footer' }> = ({ variant }) => {
   const { settings } = useStore();
-  const socialHref = (name: string) => settings.social_links.find(s => s.name === name)?.link || '#';
+  const links = Array.isArray(settings.social_links) ? settings.social_links : [];
+  const socialHref = (name: string) => links.find(s => s.name === name)?.link || '#';
 
   if (variant === 'header') {
     return (

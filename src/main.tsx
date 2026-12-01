@@ -56,6 +56,22 @@ if (typeof window !== 'undefined' && nativeFetch && window.fetch !== nativeFetch
 initPwa(true);
 if (!isSearchEngineCrawler) initWebVitalsRum();
 
+if (typeof window !== 'undefined') {
+  window.addEventListener('vite:preloadError', event => {
+    event.preventDefault();
+    try {
+      const last = Number(window.sessionStorage?.getItem('qamar_chunk_reload') || 0);
+      if (Date.now() - last < 15_000) return;
+      window.sessionStorage?.setItem('qamar_chunk_reload', String(Date.now()));
+      if ('caches' in window) {
+        void caches.keys().then(keys => Promise.all(keys.map(k => caches.delete(k)))).finally(() => window.location.reload());
+        return;
+      }
+    } catch {}
+    window.location.reload();
+  });
+}
+
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <App />

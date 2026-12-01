@@ -87,13 +87,62 @@ const StorefrontRouter: React.FC = () => {
   );
 };
 
+export class StoreErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { hasError: boolean }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  private handleRecover = async () => {
+    try {
+      if (typeof window !== 'undefined' && 'caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map(k => caches.delete(k)));
+      }
+    } catch {}
+    if (typeof window !== 'undefined') window.location.reload();
+  };
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div dir="rtl" className="min-h-screen flex items-center justify-center bg-[#fcfcfd] px-4 text-center">
+          <div className="max-w-sm w-full bg-white border border-gray-200 rounded-3xl p-7 shadow-sm space-y-4">
+            <h1 className="text-lg font-extrabold text-[#252a31]">يتوفر تحديث جديد للمتجر</h1>
+            <p className="text-xs text-gray-600 leading-relaxed">
+              يرجى إعادة تحميل الصفحة لتنظيف الكاش القديم وعرض أحدث نسخة من قمر للعطور.
+            </p>
+            <button
+              type="button"
+              onClick={this.handleRecover}
+              className="w-full py-3 rounded-full bg-[#fe9931] hover:bg-[#e88722] text-white font-bold text-sm transition"
+            >
+              تحديث الصفحة الآن
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export function App() {
   return (
-    <AuthProvider>
-      <StoreProvider>
-        <StorefrontRouter />
-      </StoreProvider>
-    </AuthProvider>
+    <StoreErrorBoundary>
+      <AuthProvider>
+        <StoreProvider>
+          <StorefrontRouter />
+        </StoreProvider>
+      </AuthProvider>
+    </StoreErrorBoundary>
   );
 }
 

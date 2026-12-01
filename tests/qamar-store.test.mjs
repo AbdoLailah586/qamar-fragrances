@@ -548,11 +548,18 @@ describe('Installable PWA & Mobile/Desktop Responsive Contracts', () => {
     assert.ok(existsSync(resolve(ROOT, 'public/pwa/apple-touch-icon.png')));
   });
 
-  test('Service Worker builder keeps /api/ network-only and provides fetch + SKIP_WAITING', () => {
+  test('Service Worker builder keeps /api/ network-only, never caches stale /index.html or /assets/, and provides SKIP_WAITING', () => {
     const buildPwaSrc = readFileSync(resolve(ROOT, 'scripts/build_pwa.mjs'), 'utf8');
+    const appSrc = readFileSync(resolve(ROOT, 'src/App.tsx'), 'utf8');
+    const mainSrc = readFileSync(resolve(ROOT, 'src/main.tsx'), 'utf8');
     assert.match(buildPwaSrc, /url\.pathname\.startsWith\('\/api\/'\)\) return/);
+    assert.match(buildPwaSrc, /qamar-app-v4/);
+    assert.doesNotMatch(buildPwaSrc, /c\.put\('\/index\.html'/);
+    assert.doesNotMatch(buildPwaSrc, /url\.pathname\.startsWith\('\/assets\/'\)/);
     assert.match(buildPwaSrc, /SKIP_WAITING/);
     assert.match(buildPwaSrc, /\/offline\.html/);
+    assert.match(appSrc, /StoreErrorBoundary/);
+    assert.match(mainSrc, /vite:preloadError/);
   });
 
   test('App renders PwaStatus and dedicated MobileBottomNav shell', () => {
