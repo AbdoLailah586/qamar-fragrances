@@ -3201,4 +3201,69 @@ describe('Strict Order Links, Admin Corporate Email OTP, Categories & Media Uplo
     assert.match(storeCtxSrc, /عطور في الباكينج الاوريجينال/);
     assert.match(storeCtxSrc, /بادي سبلاش & بادي لوشن & بادي أويل \(زيت الجسم\)/);
   });
+
+  test('ProductDetails renders uncropped object-contain gallery and opens accessible ProductImageLightbox popup', async () => {
+    const detailsSrc = readFileSync(resolve(ROOT, 'src/pages/ProductDetails.tsx'), 'utf8');
+    const lightboxSrc = readFileSync(resolve(ROOT, 'src/components/ProductImageLightbox.tsx'), 'utf8');
+
+    assert.match(detailsSrc, /ProductImageLightbox/);
+    assert.match(detailsSrc, /open-image-lightbox-btn/);
+    assert.match(detailsSrc, /object-contain/);
+    assert.match(detailsSrc, /اضغط لعرض الصورة كاملة/);
+
+    assert.match(lightboxSrc, /role="dialog"/);
+    assert.match(lightboxSrc, /aria-modal="true"/);
+    assert.match(lightboxSrc, /lightbox-close-btn/);
+    assert.match(lightboxSrc, /lightbox-zoom-btn/);
+    assert.match(lightboxSrc, /WatermarkOverlay/);
+
+    const ts = (await import('typescript')).default;
+    const { createRequire } = await import('node:module');
+    const req = createRequire(import.meta.url);
+    const React = req('react');
+    const { renderToStaticMarkup } = req('react-dom/server');
+    const iconsMod = new Proxy({}, { get: (_, name) => (name === '__esModule' ? true : () => React.createElement('svg')) });
+    const arabicMod = await import(pathToFileURL(resolve(ROOT, 'src/utils/arabicNumbers.ts')).href);
+    const code = ts.transpileModule(lightboxSrc, {
+      compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true }
+    }).outputText;
+    const mod = { exports: {} };
+    const mocks = {
+      react: React,
+      'lucide-react': iconsMod,
+      './WatermarkOverlay': { WatermarkOverlay: () => React.createElement('div', { 'data-testid': 'qamar-watermark-overlay' }) },
+      '../utils/imageFallback': { handleProductImageError: () => {} },
+      '../utils/arabicNumbers': arabicMod
+    };
+    new Function('require', 'module', 'exports', code)(id => mocks[id] || req(id), mod, mod.exports);
+
+    const Lightbox = mod.exports.ProductImageLightbox;
+    const closedHtml = renderToStaticMarkup(
+      React.createElement(Lightbox, {
+        isOpen: false,
+        images: ['/img1.webp', '/img2.webp'],
+        activeIndex: 1,
+        productName: 'عطر قمر',
+        onChangeIndex: () => {},
+        onClose: () => {}
+      })
+    );
+    assert.equal(closedHtml, '');
+
+    const openHtml = renderToStaticMarkup(
+      React.createElement(Lightbox, {
+        isOpen: true,
+        images: ['/img1.webp', '/img2.webp'],
+        activeIndex: 1,
+        productName: 'عطر قمر',
+        onChangeIndex: () => {},
+        onClose: () => {}
+      })
+    );
+    assert.match(openHtml, /role="dialog"/);
+    assert.match(openHtml, /aria-modal="true"/);
+    assert.match(openHtml, /src="\/img2\.webp"/);
+    assert.match(openHtml, /object-contain/);
+    assert.match(openHtml, /تكبير التفاصيل/);
+  });
 });

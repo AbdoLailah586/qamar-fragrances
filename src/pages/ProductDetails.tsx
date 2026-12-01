@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { ChevronRight, ChevronLeft, Plus, Minus, ShoppingCart, Star, Heart, Share2, Check } from 'lucide-react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { ChevronRight, ChevronLeft, Plus, Minus, ShoppingCart, Star, Heart, Share2, Check, Maximize2 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { useAuth } from '../context/AuthContext';
 import { neonDb } from '../services/neonDb';
@@ -8,6 +8,7 @@ import { applyPageSeo, buildProductJsonLd } from '../utils/seo';
 import { buildProductAdUrl } from '../utils/adLinks';
 import { ProductCard } from '../components/ProductCard';
 import { WatermarkOverlay } from '../components/WatermarkOverlay';
+import { ProductImageLightbox } from '../components/ProductImageLightbox';
 import { handleProductImageError } from '../utils/imageFallback';
 import type { FragranceNotesEntry } from '../types';
 
@@ -29,8 +30,11 @@ export const ProductDetails: React.FC = () => {
   const product = selectedProduct || products[0] || null;
 
   const [activeImgIdx, setActiveImgIdx] = useState(0);
+  const [isLightboxOpen, setIsLightboxOpen] = useState(false);
   const [zoomOrigin, setZoomOrigin] = useState('50% 50%');
   const [isZooming, setIsZooming] = useState(false);
+  const galleryTouchStartX = useRef<number | null>(null);
+  const gallerySwipedRef = useRef(false);
   const [selectedVariantIdx, setSelectedVariantIdx] = useState(0);
   const [qty, setQty] = useState(1);
   const [activeTab, setActiveTab] = useState<'desc' | 'reviews'>('desc');
@@ -45,6 +49,7 @@ export const ProductDetails: React.FC = () => {
 
   useEffect(() => {
     setActiveImgIdx(0);
+    setIsLightboxOpen(false);
     let initialVariantIdx = 0;
     if (product && typeof window !== 'undefined') {
       const urlSize = new URLSearchParams(window.location.search).get('size')?.trim().toLowerCase();
@@ -150,7 +155,7 @@ export const ProductDetails: React.FC = () => {
 
       {/* Main 2-column Product Showcase */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 md:gap-12 items-start">
-        {/* Image Gallery with silky cross-fade & interactive cursor zoom */}
+        {/* Image Gallery with silky cross-fade, uncropped view & click-to-enlarge lightbox */}
         <div className="lg:col-span-5 space-y-3">
           <div
             onMouseEnter={() => setIsZooming(true)}
@@ -160,6 +165,22 @@ export const ProductDetails: React.FC = () => {
               const x = ((e.clientX - rect.left) / rect.width) * 100;
               const y = ((e.clientY - rect.top) / rect.height) * 100;
               setZoomOrigin(`${x.toFixed(1)}% ${y.toFixed(1)}%`);
+            }}
+            onTouchStart={e => {
+              gallerySwipedRef.current = false;
+              if (e.touches.length === 1) {
+                galleryTouchStartX.current = e.touches[0].clientX;
+              }
+            }}
+            onTouchEnd={e => {
+              if (galleryTouchStartX.current === null || images.length <= 1) return;
+              const dx = e.changedTouches[0].clientX - galleryTouchStartX.current;
+              galleryTouchStartX.current = null;
+              if (Math.abs(dx) > 45) {
+                gallerySwipedRef.current = true;
+                if (dx > 0) setActiveImgIdx(i => (i + 1) % images.length);
+                else setActiveImgIdx(i => (i - 1 + images.length) % images.length);
+              }
             }}
             className="relative aspect-square rounded-2xl overflow-hidden bg-[#f8f9fa] border border-gray-100 cursor-zoom-in group"
           >
@@ -189,14 +210,32 @@ export const ProductDetails: React.FC = () => {
                     transformOrigin: zoomOrigin,
                     transform: activeImgIdx === idx && isZooming ? 'scale(1.42)' : 'scale(1)'
                   }}
-                  className="w-full h-full object-cover will-change-transform transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                  className="w-full h-full object-contain will-change-transform transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
                 />
               </div>
             ))}
             <WatermarkOverlay />
-            <span className="hidden md:inline-block pointer-events-none absolute bottom-3 left-3 px-2.5 py-1 rounded-full bg-white/85 backdrop-blur-sm text-[11px] font-bold text-[#4f4335] opacity-80 group-hover:opacity-0 transition-opacity duration-300 shadow-xs z-10">
-              مرّر للتكبير ✨
-            </span>
+            <button
+              type="button"
+              data-testid="open-image-lightbox-btn"
+              aria-label="اضغط لعرض الصورة كاملة"
+              onClick={() => {
+                if (gallerySwipedRef.current) {
+                  gallerySwipedRef.current = false;
+                  return;
+                }
+                setIsLightboxOpen(true);
+              }}
+              className="absolute inset-0 z-[3] cursor-zoom-in focus:outline-none focus-visible:ring-2 focus-visible:ring-[#fe9931]"
+            />
+            <button
+              type="button"
+              onClick={e => { e.stopPropagation(); setIsLightboxOpen(true); }}
+              className="absolute bottom-3 left-3 px-3 py-1.5 rounded-full bg-white/90 hover:bg-white backdrop-blur-sm text-[11px] font-bold text-[#4f4335] shadow-sm z-10 inline-flex items-center gap-1.5 transition"
+            >
+              <Maximize2 className="w-3.5 h-3.5 text-[#fe9931]" />
+              <span>اضغط لعرض الصورة كاملة</span>
+            </button>
             {images.length > 1 && (
               <>
                 <button
@@ -227,11 +266,11 @@ export const ProductDetails: React.FC = () => {
                   type="button"
                   onClick={() => setActiveImgIdx(idx)}
                   onMouseEnter={() => setActiveImgIdx(idx)}
-                  className={`w-16 h-16 rounded-xl overflow-hidden border-2 shrink-0 transition-all duration-300 ${
+                  className={`w-16 h-16 rounded-xl overflow-hidden border-2 bg-[#f8f9fa] shrink-0 transition-all duration-300 ${
                     activeImgIdx === idx ? 'border-[#fe9931] scale-105 shadow-xs' : 'border-gray-200 opacity-70 hover:opacity-100'
                   }`}
                 >
-                  <img src={src} alt="" onError={handleProductImageError} className="w-full h-full object-cover" />
+                  <img src={src} alt="" onError={handleProductImageError} className="w-full h-full object-contain" />
                 </button>
               ))}
             </div>
@@ -508,6 +547,14 @@ export const ProductDetails: React.FC = () => {
           </div>
         </div>
       )}
+      <ProductImageLightbox
+        isOpen={isLightboxOpen}
+        images={images}
+        activeIndex={activeImgIdx}
+        productName={product.name_ar}
+        onChangeIndex={setActiveImgIdx}
+        onClose={() => setIsLightboxOpen(false)}
+      />
     </main>
   );
 };
