@@ -119,7 +119,11 @@ export const PerfumeOperationsPanels: React.FC<{ section: 'pricing' | 'labels' |
               <div key={p.id} className="bg-white border-2 border-dashed border-[#4f4335] rounded-xl p-3 text-center space-y-1">
                 <p className="text-[10px] font-extrabold tracking-widest uppercase text-[#fe9931]">QAMAR FRAGRANCES</p>
                 <p className="text-xs font-extrabold text-[#252a31] line-clamp-2">{p.name_ar}</p>
-                <p className="text-[11px] text-gray-500">{v?.label || labelSize} • {p.concentration || 'Extrait'}</p>
+                <p className="text-[11px] text-gray-500">
+                  {p.variants && p.variants.length > 0
+                    ? `${v?.label || labelSize} • ${p.concentration || 'Extrait'}`
+                    : p.brand || 'Qamar Home'}
+                </p>
                 <p className="text-sm font-black text-[#252a31]">{formatEGP(v?.price ?? p.price)}</p>
               </div>
             );

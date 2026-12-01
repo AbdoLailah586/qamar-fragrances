@@ -5,7 +5,99 @@ import { neonDb } from '../../services/neonDb';
 import { formatEGP } from '../../utils/arabicNumbers';
 import { buildProductAdUrl } from '../../utils/adLinks';
 import { uploadProductMediaFile, formatImageSize, getImageFormatLabel, type UploadedImageMeta } from '../../utils/imageUpload';
-import type { Product, StoreCollection } from '../../types';
+import type { Product, ProductVariant, StoreCollection } from '../../types';
+
+const STANDARD_PERFUME_SIZES = [
+  '5ml',
+  '10ml',
+  '30ml',
+  '50ml',
+  '100ml',
+  '55ml',
+  '110ml',
+  '125ml',
+  '250ml',
+  'ربع تولا',
+  'نصف تولا',
+  'تولا'
+] as const;
+
+const STANDARD_SIZE_SORT_ORDER = [
+  'ربع تولا',
+  'نصف تولا',
+  'تولا',
+  '5ml',
+  '10ml',
+  '30ml',
+  '50ml',
+  '55ml',
+  '100ml',
+  '110ml',
+  '125ml',
+  '250ml'
+];
+
+const DEFAULT_VARIANT_PRICES: Record<string, number> = {
+  '5ml': 95,
+  '10ml': 175,
+  '30ml': 400,
+  '50ml': 650,
+  '100ml': 1200,
+  '55ml': 700,
+  '110ml': 1300,
+  '125ml': 1400,
+  '250ml': 2200,
+  'ربع تولا': 150,
+  'نصف تولا': 280,
+  'تولا': 500
+};
+
+function createDefaultPerfumeVariants(now = Date.now()): ProductVariant[] {
+  return (['5ml', '10ml', '30ml', '50ml', '100ml'] as const).map(label => ({
+    id: `var-${label}-${now}`,
+    label,
+    price: DEFAULT_VARIANT_PRICES[label]
+  }));
+}
+
+function sortVariantsByOrder(variants: ProductVariant[]): ProductVariant[] {
+  return [...variants].sort((a, b) => {
+    const ia = STANDARD_SIZE_SORT_ORDER.indexOf(a.label);
+    const ib = STANDARD_SIZE_SORT_ORDER.indexOf(b.label);
+    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+  });
+}
+
+function isSinglePriceProduct(product: Product): boolean {
+  if (product.specs?.product_kind === 'single') return true;
+  if (!Array.isArray(product.variants) || product.variants.length === 0) return true;
+  if (
+    product.variants.length === 1 &&
+    String(product.variants[0]?.label || '').trim() === 'العبوة الكاملة'
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function buildProductHandle(nameAr: string, existingHandle?: string): string {
+  if (
+    existingHandle &&
+    !existingHandle.startsWith('new-perfume-') &&
+    !existingHandle.startsWith('new-product-')
+  ) {
+    return existingHandle;
+  }
+  const slug = nameAr
+    .trim()
+    .replace(/\s+/g, '-')
+    .replace(/[^\u0600-\u06FFa-zA-Z0-9-]/g, '')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 60);
+  const suffix = Date.now().toString().slice(-5);
+  return slug ? `${slug}-${suffix}` : `product-${Date.now()}`;
+}
 
 function safeCsvCell(val: unknown): string {
   const s = String(val ?? '').replace(/"/g, '""');
@@ -18,6 +110,10 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
   const [search, setSearch] = useState('');
   const [catFilter, setCatFilter] = useState('all');
   const [editing, setEditing] = useState<Product | null>(null);
+  const [productMode, setProductMode] = useState<'perfume' | 'single'>('perfume');
+  const [draftVariants, setDraftVariants] = useState<ProductVariant[]>([]);
+  const [customSizeLabel, setCustomSizeLabel] = useState('');
+  const [customSizePrice, setCustomSizePrice] = useState('');
   const [reviews, setReviews] = useState<any[]>([]);
   const [msg, setMsg] = useState('');
   const [msgTone, setMsgTone] = useState<'ok' | 'err'>('ok');
@@ -61,6 +157,126 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
   }, [collections]);
 
   const activeCategoryList = adminCategories.length ? adminCategories : collections;
+
+  const openProductEditor = (product: Product | null) => {
+    setMsg('');
+    setCustomSizeLabel('');
+    setCustomSizePrice('');
+    if (!product) {
+      const defaults = createDefaultPerfumeVariants();
+      setProductMode('perfume');
+      setDraftVariants(defaults);
+      setEditing({
+        id: `Product_new_${Date.now()}`,
+        handle: `new-product-${Date.now()}`,
+        name_ar: '',
+        name_en: '',
+        brand: 'Qamar Fragrances',
+        category: activeCategoryList[0]?.handle || 'عطور-نيش-وعطور-عربية-للجنسين',
+        categories: [activeCategoryList[0]?.handle || 'عطور-نيش-وعطور-عربية-للجنسين'],
+        price: 95,
+        cost_price: 45,
+        stock: 50,
+        in_stock: true,
+        is_active: true,
+        is_featured: false,
+        shop_order: 0,
+        concentration: 'Extrait / EDP',
+        gender: 'unisex',
+        size_options: defaults.map(v => v.label),
+        variants: defaults,
+        images: ['/qamar-images/626c06f2fe557fd9.webp'],
+        description_ar: '',
+        description_en: '',
+        specs: { product_kind: 'perfume' }
+      });
+      return;
+    }
+
+    const single = isSinglePriceProduct(product);
+    const existingVars = Array.isArray(product.variants) ? product.variants : [];
+    const normalizedPrice = single
+      ? Number(product.price || existingVars[0]?.price || 0)
+      : Number(product.price || (existingVars.length ? Math.min(...existingVars.map(v => Number(v.price || 0))) : 0));
+
+    setProductMode(single ? 'single' : 'perfume');
+    setDraftVariants(!single && existingVars.length ? existingVars : createDefaultPerfumeVariants());
+    setEditing({
+      ...product,
+      price: normalizedPrice,
+      variants: single ? [] : existingVars,
+      size_options: single ? [] : existingVars.map(v => v.label),
+      specs: { ...(product.specs || {}), product_kind: single ? 'single' : 'perfume' }
+    });
+  };
+
+  const switchProductMode = (nextMode: 'perfume' | 'single') => {
+    if (!editing || nextMode === productMode) return;
+    setProductMode(nextMode);
+    if (nextMode === 'single') {
+      if (editing.variants.length > 0) setDraftVariants(editing.variants);
+      const isInitialMinPrice =
+        editing.variants.length >= 4 && editing.price === 95 && editing.variants[0]?.label === '5ml';
+      setEditing({
+        ...editing,
+        price: isInitialMinPrice ? 0 : Number(editing.price || editing.variants[0]?.price || 0),
+        variants: [],
+        size_options: [],
+        concentration: '',
+        gender: 'home',
+        specs: { ...(editing.specs || {}), product_kind: 'single' }
+      });
+    } else {
+      const restored = draftVariants.length ? draftVariants : createDefaultPerfumeVariants();
+      const prices = restored.map(v => Number(v.price || 0)).filter(n => n > 0);
+      setEditing({
+        ...editing,
+        variants: restored,
+        size_options: restored.map(v => v.label),
+        price: prices.length ? Math.min(...prices) : Number(editing.price || 95),
+        concentration: editing.concentration || 'Extrait / EDP',
+        gender: editing.gender === 'home' ? 'unisex' : (editing.gender || 'unisex'),
+        specs: { ...(editing.specs || {}), product_kind: 'perfume' }
+      });
+    }
+  };
+
+  const addVariantSize = (rawLabel: string, rawPrice?: number) => {
+    if (!editing) return;
+    const label = rawLabel.trim();
+    if (!label) return;
+    if (editing.variants.some(v => v.label.trim().toLowerCase() === label.toLowerCase())) {
+      showStatus(`الحجم "${label}" مضاف بالفعل.`, 'err');
+      return;
+    }
+    const price = Number.isFinite(rawPrice) && Number(rawPrice) > 0
+      ? Number(rawPrice)
+      : (DEFAULT_VARIANT_PRICES[label] ?? 350);
+    const slug = label.replace(/\s+/g, '-');
+    const next = sortVariantsByOrder([
+      ...editing.variants,
+      { id: `var-${slug}-${Date.now()}`, label, price }
+    ]);
+    setDraftVariants(next);
+    setEditing({
+      ...editing,
+      variants: next,
+      size_options: next.map(v => v.label),
+      price: Math.min(...next.map(x => Number(x.price || 0)))
+    });
+  };
+
+  const removeVariantSize = (variantId: string) => {
+    if (!editing || editing.variants.length <= 1) return;
+    const next = editing.variants.filter(v => v.id !== variantId);
+    setDraftVariants(next);
+    setEditing({
+      ...editing,
+      variants: next,
+      size_options: next.map(v => v.label),
+      price: Math.min(...next.map(x => Number(x.price || 0)))
+    });
+  };
 
   const handleProductImagesUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
@@ -355,34 +571,13 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
             <span>إدارة التصنيفات ({activeCategoryList.length})</span>
           </button>
         )}
-        <button type="button" onClick={() => setEditing({
-          id: `Product_new_${Date.now()}`,
-          handle: `new-perfume-${Date.now()}`,
-          name_ar: '',
-          name_en: '',
-          brand: 'Qamar Fragrances',
-          category: activeCategoryList[0]?.handle || 'عطور-نيش-وعطور-عربية-للجنسين',
-          categories: [activeCategoryList[0]?.handle || 'عطور-نيش-وعطور-عربية-للجنسين'],
-          price: 95,
-          cost_price: 45,
-          stock: 50,
-          in_stock: true,
-          is_active: true,
-          is_featured: false,
-          shop_order: 0,
-          size_options: ['5ml', '10ml', '30ml', '50ml', '100ml'],
-          variants: [
-            { id: `var-5-${Date.now()}`, label: '5ml', price: 95 },
-            { id: `var-10-${Date.now()}`, label: '10ml', price: 175 },
-            { id: `var-50-${Date.now()}`, label: '50ml', price: 650 },
-            { id: `var-100-${Date.now()}`, label: '100ml', price: 1200 }
-          ],
-          images: ['/qamar-images/626c06f2fe557fd9.webp'],
-          description_ar: '',
-          description_en: '',
-          specs: {}
-        })} className="px-4 py-2 rounded-xl bg-[#fe9931] text-white text-xs font-bold flex items-center gap-1.5">
-          <Plus className="w-4 h-4" /> إضافة عطر جديد
+        <button
+          type="button"
+          data-testid="btn-add-new-product"
+          onClick={() => openProductEditor(null)}
+          className="px-4 py-2 rounded-xl bg-[#fe9931] text-white text-xs font-bold flex items-center gap-1.5"
+        >
+          <Plus className="w-4 h-4" /> إضافة منتج جديد
         </button>
       </div>
 
@@ -587,19 +782,153 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
       {editing && (
         <div className="bg-white border-2 border-[#fe9931] rounded-2xl p-5 space-y-4">
           <div className="flex justify-between items-center">
-            <h3 className="font-bold text-sm">{editing.name_ar ? `تعديل: ${editing.name_ar}` : 'عطر جديد'}</h3>
+            <h3 className="font-bold text-sm text-[#252a31]">
+              {products.some(p => p.id === editing.id) ? `تعديل: ${editing.name_ar}` : 'منتج جديد'}
+            </h3>
             <button type="button" onClick={() => setEditing(null)}><X className="w-4 h-4 text-gray-500" /></button>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-            <input type="text" value={editing.name_ar} onChange={e => setEditing({ ...editing, name_ar: e.target.value, handle: editing.handle || e.target.value })} placeholder="اسم العطر" className="px-3 py-2 border rounded-xl" />
-            <input type="text" value={editing.brand} onChange={e => setEditing({ ...editing, brand: e.target.value })} placeholder="الدار" className="px-3 py-2 border rounded-xl" />
-            <input type="number" value={editing.stock} onChange={e => setEditing({ ...editing, stock: Number(e.target.value) })} placeholder="المخزون" className="px-3 py-2 border rounded-xl" />
-            <input type="number" value={editing.cost_price ?? 0} onChange={e => setEditing({ ...editing, cost_price: Number(e.target.value) })} placeholder="التكلفة" className="px-3 py-2 border rounded-xl" />
-            <select value={editing.category} onChange={e => setEditing({ ...editing, category: e.target.value, categories: [e.target.value] })} className="px-3 py-2 border rounded-xl bg-white">
-              {activeCategoryList.map(c => <option key={c.id} value={c.handle}>{c.title}</option>)}
-            </select>
-            <label className="flex items-center gap-2 font-bold"><input type="checkbox" checked={editing.is_featured} onChange={e => setEditing({ ...editing, is_featured: e.target.checked })} className="accent-[#fe9931]" /> عرض في "عطورنا الفائقة"</label>
+
+          {/* Product Kind / Pricing Mode Switcher */}
+          <div className="space-y-1.5" data-testid="product-mode-selector">
+            <p className="text-xs font-extrabold text-[#252a31]">نوع المنتج ونظام التسعير:</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+              <button
+                type="button"
+                data-testid="btn-mode-perfume"
+                onClick={() => switchProductMode('perfume')}
+                className={`p-3 rounded-xl border-2 text-right transition ${
+                  productMode === 'perfume'
+                    ? 'border-[#fe9931] bg-amber-50/70 text-[#252a31]'
+                    : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300'
+                }`}
+              >
+                <span className="block font-extrabold">عطر بأحجام (ml / تولا)</span>
+                <span className="block text-[11px] text-gray-500 mt-0.5">
+                  أحجام متعددة مثل 5ml، 10ml، 30ml، 50ml، 100ml مع أسعار لكل حجم
+                </span>
+              </button>
+              <button
+                type="button"
+                data-testid="btn-mode-single"
+                onClick={() => switchProductMode('single')}
+                className={`p-3 rounded-xl border-2 text-right transition ${
+                  productMode === 'single'
+                    ? 'border-[#fe9931] bg-amber-50/70 text-[#252a31]'
+                    : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300'
+                }`}
+              >
+                <span className="block font-extrabold">منتج بدون أحجام ملى (فواحة / بخور / قطعة)</span>
+                <span className="block text-[11px] text-gray-500 mt-0.5">
+                  سعر بيع موحّد بدون خاصية كام ملى (مناسب للفواحات، علب البخور، المباخر...)
+                </span>
+              </button>
+            </div>
           </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <label className="space-y-1">
+              <span className="font-bold text-gray-600 block">اسم المنتج</span>
+              <input
+                type="text"
+                data-testid="input-product-name"
+                value={editing.name_ar}
+                onChange={e => setEditing({ ...editing, name_ar: e.target.value })}
+                placeholder={productMode === 'single' ? 'مثال: فواحة كهربائية كريستال أو علبة بخور' : 'مثال: سوفاج اليكسير أو عود ملكي'}
+                className="w-full px-3 py-2 border rounded-xl"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="font-bold text-gray-600 block">الدار / العلامة التجارية</span>
+              <input
+                type="text"
+                value={editing.brand}
+                onChange={e => setEditing({ ...editing, brand: e.target.value })}
+                placeholder="مثال: Qamar Fragrances"
+                className="w-full px-3 py-2 border rounded-xl"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="font-bold text-gray-600 block">المخزون (الكمية المتاحة)</span>
+              <input
+                type="number"
+                min={0}
+                value={editing.stock}
+                onChange={e => setEditing({ ...editing, stock: Number(e.target.value) })}
+                placeholder="50"
+                className="w-full px-3 py-2 border rounded-xl"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="font-bold text-gray-600 block">سعر التكلفة (ج.م)</span>
+              <input
+                type="number"
+                min={0}
+                value={editing.cost_price ?? 0}
+                onChange={e => setEditing({ ...editing, cost_price: Number(e.target.value) })}
+                placeholder="45"
+                className="w-full px-3 py-2 border rounded-xl"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="font-bold text-gray-600 block">التصنيف (المجموعة)</span>
+              <select
+                value={editing.category}
+                onChange={e => setEditing({ ...editing, category: e.target.value, categories: [e.target.value] })}
+                className="w-full px-3 py-2 border rounded-xl bg-white"
+              >
+                {activeCategoryList.map(c => <option key={c.id} value={c.handle}>{c.title}</option>)}
+              </select>
+            </label>
+            {productMode === 'single' ? (
+              <label className="space-y-1">
+                <span className="font-bold text-[#252a31] block">سعر البيع الموحّد (ج.م)</span>
+                <input
+                  type="number"
+                  min={1}
+                  data-testid="input-single-price"
+                  value={editing.price || ''}
+                  onChange={e => setEditing({ ...editing, price: Number(e.target.value || 0) })}
+                  placeholder="أدخل سعر المنتج (مثال: 850)"
+                  className="w-full px-3 py-2 border-2 border-[#fe9931]/60 rounded-xl font-bold"
+                />
+              </label>
+            ) : (
+              <div className="flex items-end pb-2">
+                <label className="flex items-center gap-2 font-bold">
+                  <input
+                    type="checkbox"
+                    checked={editing.is_featured}
+                    onChange={e => setEditing({ ...editing, is_featured: e.target.checked })}
+                    className="accent-[#fe9931]"
+                  />
+                  <span>عرض في "عطورنا الفائقة"</span>
+                </label>
+              </div>
+            )}
+          </div>
+
+          {productMode === 'single' && (
+            <label className="flex items-center gap-2 font-bold text-xs">
+              <input
+                type="checkbox"
+                checked={editing.is_featured}
+                onChange={e => setEditing({ ...editing, is_featured: e.target.checked })}
+                className="accent-[#fe9931]"
+              />
+              <span>عرض في "عطورنا الفائقة" بالصفحة الرئيسية</span>
+            </label>
+          )}
+
+          <label className="block space-y-1 text-xs">
+            <span className="font-bold text-gray-600 block">وصف المنتج (اختياري)</span>
+            <textarea
+              rows={2}
+              value={editing.description_ar}
+              onChange={e => setEditing({ ...editing, description_ar: e.target.value })}
+              placeholder={productMode === 'single' ? 'اكتب تفاصيل الفواحة أو البخور (السعة، طريقة التشغيل، الرائحة...)' : 'اكتب وصفاً مختصراً للعطر ومكوناته وثباته...'}
+              className="w-full px-3 py-2 border rounded-xl resize-y"
+            />
+          </label>
 
           {/* Product Images Uploader & Gallery Order */}
           <div className="border-t pt-3 space-y-3">
@@ -707,44 +1036,185 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
             </div>
           </div>
 
-          <div className="space-y-2">
-            <p className="text-xs font-bold text-gray-600">أسعار الأحجام:</p>
-            <div className="flex flex-wrap gap-2">
-              {editing.variants.map((v, idx) => (
-                <div key={v.id} className="flex items-center gap-1.5 border rounded-xl px-2.5 py-1.5 text-xs">
-                  <span className="font-bold">{v.label}:</span>
-                  <input type="number" value={v.price} onChange={e => {
-                    const next = [...editing.variants];
-                    next[idx] = { ...v, price: Number(e.target.value) };
-                    setEditing({ ...editing, variants: next, price: Math.min(...next.map(x => x.price)) });
-                  }} className="w-16 px-1.5 py-0.5 border rounded" />
-                </div>
-              ))}
+          {productMode === 'single' ? (
+            <div className="p-3.5 rounded-xl bg-amber-50/70 border border-[#fe9931]/40 text-xs text-[#4f4335] leading-relaxed">
+              هذا المنتج مضبوط كـ <strong>منتج بدون أحجام ملى</strong> — سيظهر في المتجر بسعر البيع الموحّد ({formatEGP(Number(editing.price || 0), false)}) مع زر "اشتري الآن" مباشرةً دون اختيارات ml.
             </div>
-          </div>
-          <button type="button" onClick={async () => {
+          ) : (
+            <div className="space-y-3 border-t pt-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-bold text-gray-600">أسعار الأحجام:</p>
+                <span className="text-[11px] text-gray-400">يمكنك تعديل السعر أو حذف أي حجم أو إضافة حجم جديد (مثل 30ml)</span>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {editing.variants.map((v, idx) => (
+                  <div key={v.id} className="flex items-center gap-1.5 border rounded-xl px-2.5 py-1.5 text-xs bg-[#f8f9fb]">
+                    <span className="font-bold text-[#252a31]">{v.label}:</span>
+                    <input
+                      type="number"
+                      min={0}
+                      data-testid={`input-variant-price-${v.label}`}
+                      value={v.price === 0 ? '' : v.price}
+                      onChange={e => {
+                        const next = [...editing.variants];
+                        next[idx] = { ...v, price: Number(e.target.value || 0) };
+                        const positivePrices = next.map(x => Number(x.price || 0)).filter(n => n > 0);
+                        setDraftVariants(next);
+                        setEditing({
+                          ...editing,
+                          variants: next,
+                          size_options: next.map(x => x.label),
+                          price: positivePrices.length ? Math.min(...positivePrices) : 0
+                        });
+                      }}
+                      className="w-16 px-1.5 py-0.5 border rounded bg-white"
+                    />
+                    <span className="text-[10px] text-gray-400">ج.م</span>
+                    <button
+                      type="button"
+                      data-testid={`btn-remove-variant-${v.label}`}
+                      disabled={editing.variants.length <= 1}
+                      onClick={() => removeVariantSize(v.id)}
+                      title={editing.variants.length <= 1 ? 'يلزم حجم واحد على الأقل — أو اختر "منتج بدون أحجام ملى" بالأعلى' : `حذف حجم ${v.label}`}
+                      className="p-0.5 text-gray-400 hover:text-red-500 disabled:opacity-30"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              {/* Quick-add missing standard sizes (including 30ml, 55ml, tola...) */}
+              {(() => {
+                const existingSet = new Set(editing.variants.map(v => v.label.trim().toLowerCase()));
+                const missingSizes = STANDARD_PERFUME_SIZES.filter(sz => !existingSet.has(sz.toLowerCase()));
+                if (!missingSizes.length) return null;
+                return (
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <span className="font-bold text-gray-500">إضافة حجم سريع:</span>
+                    {missingSizes.map(sz => (
+                      <button
+                        key={sz}
+                        type="button"
+                        data-testid={`btn-quick-add-size-${sz}`}
+                        onClick={() => addVariantSize(sz)}
+                        className="px-2.5 py-1 rounded-full border border-dashed border-[#fe9931] text-[#252a31] hover:bg-[#fe9931] hover:text-white font-bold transition"
+                      >
+                        + {sz}
+                      </button>
+                    ))}
+                  </div>
+                );
+              })()}
+
+              {/* Custom size/option input */}
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <input
+                  type="text"
+                  data-testid="input-custom-size-label"
+                  value={customSizeLabel}
+                  onChange={e => setCustomSizeLabel(e.target.value)}
+                  placeholder="حجم أو خيار مخصص (مثال: 200ml أو 100 جم)"
+                  className="px-3 py-1.5 border rounded-xl min-w-[200px]"
+                />
+                <input
+                  type="number"
+                  min={1}
+                  data-testid="input-custom-size-price"
+                  value={customSizePrice}
+                  onChange={e => setCustomSizePrice(e.target.value)}
+                  placeholder="السعر (ج.م)"
+                  className="w-28 px-3 py-1.5 border rounded-xl"
+                />
+                <button
+                  type="button"
+                  data-testid="btn-add-custom-size"
+                  onClick={() => {
+                    const label = customSizeLabel.trim();
+                    const price = Number(customSizePrice);
+                    if (!label) {
+                      showStatus('أدخل اسم الحجم أو الخيار أولاً.', 'err');
+                      return;
+                    }
+                    if (!Number.isFinite(price) || price <= 0) {
+                      showStatus('أدخل سعراً صحيحاً للحجم المضاف.', 'err');
+                      return;
+                    }
+                    addVariantSize(label, price);
+                    setCustomSizeLabel('');
+                    setCustomSizePrice('');
+                  }}
+                  className="px-3.5 py-1.5 rounded-xl border border-[#252a31] text-[#252a31] hover:bg-[#252a31] hover:text-white font-bold transition"
+                >
+                  + إضافة حجم
+                </button>
+              </div>
+            </div>
+          )}
+
+          <button type="button" data-testid="btn-save-product" onClick={async () => {
             if (!editing.name_ar.trim()) {
-              showStatus('أدخل اسم العطر أولاً.', 'err');
+              showStatus('أدخل اسم المنتج أولاً.', 'err');
               return;
             }
-            const exists = products.some(p => p.id === editing.id);
+            let payloadToSave: Product;
+            if (productMode === 'single') {
+              const singlePrice = Number(editing.price || 0);
+              if (!Number.isFinite(singlePrice) || singlePrice <= 0) {
+                showStatus('أدخل سعر بيع صحيح للمنتج (أكبر من صفر).', 'err');
+                return;
+              }
+              payloadToSave = {
+                ...editing,
+                handle: buildProductHandle(editing.name_ar, editing.handle),
+                name_en: editing.name_en || editing.name_ar,
+                price: singlePrice,
+                variants: [],
+                size_options: [],
+                concentration: '',
+                gender: editing.gender && editing.gender !== 'unisex' ? editing.gender : 'home',
+                specs: { ...(editing.specs || {}), product_kind: 'single' }
+              };
+            } else {
+              const validVariants = editing.variants
+                .map(v => ({ ...v, label: String(v.label || '').trim(), price: Number(v.price || 0) }))
+                .filter(v => v.label);
+              if (!validVariants.length || validVariants.some(v => !Number.isFinite(v.price) || v.price <= 0)) {
+                showStatus('أدخل أسعاراً صحيحة (أكبر من صفر) لجميع الأحجام المضافة.', 'err');
+                return;
+              }
+              payloadToSave = {
+                ...editing,
+                handle: buildProductHandle(editing.name_ar, editing.handle),
+                name_en: editing.name_en || editing.name_ar,
+                variants: validVariants,
+                size_options: validVariants.map(v => v.label),
+                price: Math.min(...validVariants.map(v => v.price)),
+                concentration: editing.concentration || 'Extrait / EDP',
+                gender: editing.gender === 'home' ? 'unisex' : (editing.gender || 'unisex'),
+                specs: { ...(editing.specs || {}), product_kind: 'perfume' }
+              };
+            }
+
+            const exists = products.some(p => p.id === payloadToSave.id);
             if (exists) {
-              const ok = await updateProduct(editing.id, editing);
+              const ok = await updateProduct(payloadToSave.id, payloadToSave);
               if (!ok) {
-                showStatus('تعذر حفظ تعديلات العطر في قاعدة البيانات.', 'err');
+                showStatus('تعذر حفظ تعديلات المنتج في قاعدة البيانات.', 'err');
                 return;
               }
             } else {
-              const res = await bulkAddProducts([editing]);
+              const res = await bulkAddProducts([payloadToSave]);
               if (!res?.inserted) {
-                showStatus('تعذر إضافة العطر الجديد في قاعدة البيانات.', 'err');
+                showStatus('تعذر إضافة المنتج الجديد في قاعدة البيانات.', 'err');
                 return;
               }
             }
             setEditing(null);
             await refreshCollections();
             await loadAdminCategories();
-            showStatus('تم حفظ بيانات العطر بنجاح.', 'ok');
+            showStatus('تم حفظ بيانات المنتج بنجاح.', 'ok');
           }} className="px-6 py-2 rounded-full bg-[#fe9931] text-white text-xs font-bold">
             حفظ التغييرات
           </button>
@@ -756,7 +1226,7 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
           <table className="w-full text-xs text-right">
             <thead className="bg-gray-50 font-bold text-gray-500 sticky top-0">
               <tr>
-                <th className="p-3">العطر</th>
+                <th className="p-3">المنتج</th>
                 <th className="p-3">الدار</th>
                 <th className="p-3">الأحجام</th>
                 <th className="p-3">يبدأ من</th>
@@ -772,7 +1242,9 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
                     <span className="font-bold text-[#252a31] line-clamp-1">{p.name_ar}</span>
                   </td>
                   <td className="p-3 text-gray-500">{p.brand}</td>
-                  <td className="p-3 text-gray-500">{(p.size_options || []).join(' · ')}</td>
+                  <td className="p-3 text-gray-500">
+                    {(p.size_options || []).length > 0 ? p.size_options.join(' · ') : 'سعر موحد (بدون أحجام)'}
+                  </td>
                   <td className="p-3 font-bold text-[#fe9931]">{p.price} ج.م</td>
                   <td className="p-3 font-bold">{p.stock}</td>
                   <td className="p-3">
@@ -790,7 +1262,7 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
                       >
                         <Link2 className="w-3 h-3" /> رابط إعلان
                       </button>
-                      <button type="button" onClick={() => setEditing(p)} className="p-1.5 rounded-lg hover:bg-gray-100" title="تعديل"><Edit3 className="w-3.5 h-3.5" /></button>
+                      <button type="button" onClick={() => openProductEditor(p)} className="p-1.5 rounded-lg hover:bg-gray-100" title="تعديل"><Edit3 className="w-3.5 h-3.5" /></button>
                       <button type="button" onClick={() => toggleProductVisibility(p.id, !p.is_active)} className="p-1.5 rounded-lg hover:bg-gray-100" title="إظهار/إخفاء">
                         {p.is_active ? <Eye className="w-3.5 h-3.5 text-green-600" /> : <EyeOff className="w-3.5 h-3.5 text-gray-400" />}
                       </button>

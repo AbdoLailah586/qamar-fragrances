@@ -77,9 +77,13 @@ export const ProductDetails: React.FC = () => {
       urlSize && Array.isArray(product.variants)
         ? product.variants[selectedVariantIdx] || null
         : null;
+    const isNonPerfume =
+      (product.variants || []).length === 0 ||
+      product.specs?.product_kind === 'single' ||
+      product.gender === 'home';
     const desc =
       product.description_ar?.trim() ||
-      `اطلب عطر ${product.name_ar} بسعر ${Number(matchedVariant?.price ?? product.price)} ج.م. من متجر ${settings.store_name_ar || 'قمر للعطور'} بثبات وفوحان فائق.`;
+      `اطلب ${isNonPerfume ? '' : 'عطر '}${product.name_ar} بسعر ${Number(matchedVariant?.price ?? product.price)} ج.م. من متجر ${settings.store_name_ar || 'قمر للعطور'}${isNonPerfume ? '' : ' بثبات وفوحان فائق'}.`;
     applyPageSeo({
       title: `${product.name_ar} | قمر للعطور Qamar Fragrances`,
       description: desc.slice(0, 160),
@@ -100,12 +104,16 @@ export const ProductDetails: React.FC = () => {
   if (!product) {
     return (
       <div className="max-w-[1320px] mx-auto px-4 py-20 text-center text-gray-500">
-        جاري تحميل تفاصيل العطر...
+        جاري تحميل تفاصيل المنتج...
       </div>
     );
   }
 
   const variants = product.variants || [];
+  const isNonPerfume =
+    variants.length === 0 ||
+    product.specs?.product_kind === 'single' ||
+    product.gender === 'home';
   const activeVariant = variants[selectedVariantIdx] || variants[0] || null;
   const activePrice = Number(activeVariant?.price ?? product.price);
   const images = product.images?.length ? product.images : ['/qamar-images/626c06f2fe557fd9.webp'];
@@ -423,7 +431,7 @@ export const ProductDetails: React.FC = () => {
                     required
                     value={revComment}
                     onChange={e => setRevComment(e.target.value)}
-                    placeholder="اكتب رأيك في الثبات والفوحان..."
+                    placeholder={isNonPerfume ? 'اكتب رأيك وتجربتك مع المنتج...' : 'اكتب رأيك في الثبات والفوحان...'}
                     className="px-3.5 py-2 rounded-xl border border-gray-200 bg-white text-sm"
                   />
                 </div>
@@ -434,7 +442,9 @@ export const ProductDetails: React.FC = () => {
               </form>
 
               {reviews.length === 0 ? (
-                <p className="text-gray-400">لا توجد تقييمات منشورة لهذا العطر حتى الآن.</p>
+                <p className="text-gray-400">
+                  {isNonPerfume ? 'لا توجد تقييمات منشورة لهذا المنتج حتى الآن.' : 'لا توجد تقييمات منشورة لهذا العطر حتى الآن.'}
+                </p>
               ) : (
                 <div className="space-y-3">
                   {reviews.map(r => (

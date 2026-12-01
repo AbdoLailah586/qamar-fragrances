@@ -467,7 +467,7 @@ export const OrdersCrmSupportPanel: React.FC<{
                       <img src={item.product?.images?.[0] || '/qamar-images/626c06f2fe557fd9.webp'} alt="" className="w-10 h-10 rounded-lg object-cover bg-gray-100" />
                       <div>
                         <p className="font-bold text-[#252a31]">{item.product?.name_ar}</p>
-                        <p className="text-gray-500">{item.selectedSize || ''} × {item.quantity}</p>
+                        <p className="text-gray-500">{item.selectedSize ? `${item.selectedSize} × ` : 'الكمية: '}{item.quantity}</p>
                       </div>
                     </div>
                     <span className="font-bold text-[#fe9931]">{formatEGP(item.unitPrice * item.quantity, false)}</span>

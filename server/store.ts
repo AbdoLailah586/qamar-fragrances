@@ -192,6 +192,7 @@ function mapRowToProduct(row: any): Product {
   ) as Record<string, string>;
   const variants = Array.isArray(row.variants) ? row.variants : [];
   const sizeOptions = Array.isArray(row.size_options) ? row.size_options : variants.map((v: any) => v.label).filter(Boolean);
+  const isSingleItem = specsObj.product_kind === 'single' || (variants.length === 0 && sizeOptions.length === 0);
   const categories = Array.isArray(row.categories) && row.categories.length ? row.categories : [row.category].filter(Boolean);
   const images = Array.isArray(row.images) && row.images.length ? row.images : ['/qamar-images/626c06f2fe557fd9.webp'];
 
@@ -218,8 +219,8 @@ function mapRowToProduct(row: any): Product {
     is_featured: Boolean(row.is_featured),
     featured_order: row.featured_order ?? null,
     shop_order: Number(row.shop_order ?? 0),
-    concentration: row.concentration || 'Extrait / EDP',
-    gender: row.gender || 'unisex',
+    concentration: row.concentration || (isSingleItem ? '' : 'Extrait / EDP'),
+    gender: row.gender || (isSingleItem ? 'home' : 'unisex'),
     scent_family: row.scent_family || '',
     notes_top: row.notes_top || '',
     notes_heart: row.notes_heart || '',
@@ -227,8 +228,8 @@ function mapRowToProduct(row: any): Product {
     size_options: sizeOptions,
     variants,
     images,
-    description_ar: details.description_ar || specsObj.description_ar || row.name_ar,
-    description_en: details.description_en || specsObj.description_en || row.name_en || row.name_ar,
+    description_ar: specsObj.description_ar || details.description_ar || row.name_ar,
+    description_en: specsObj.description_en || details.description_en || row.name_en || row.name_ar,
     specs: publicSpecs,
     rating: details.rating ?? 5,
     reviews_count: details.reviews_count ?? 0,
@@ -298,6 +299,31 @@ export async function logAudit(entry: {
   } catch (error) {
     console.warn('Could not write audit log entry:', error);
   }
+}
+
+export function prepareProductInsert(p: Product) {
+  const hasExplicitVariants = Array.isArray(p.variants);
+  const variants = hasExplicitVariants
+    ? p.variants
+    : [{ id: `var-${p.id}-default`, label: '100ml', price: p.price || 0, stock: p.stock ?? 50 }];
+  const sizeOptions = variants.map((v: any) => String(v?.label || '').trim()).filter(Boolean);
+  const isSingleItem = p.specs?.product_kind === 'single' || (hasExplicitVariants && variants.length === 0);
+  const specsPayload = {
+    ...(p.specs && typeof p.specs === 'object' ? p.specs : {}),
+    description_ar: p.description_ar || p.name_ar
+  };
+  const cats = Array.isArray(p.categories) && p.categories.length
+    ? p.categories
+    : [p.category || 'عطور-نيش-وعطور-عربية-للجنسين'];
+  return {
+    variants,
+    sizeOptions,
+    isSingleItem,
+    specsPayload,
+    cats,
+    concentration: p.concentration !== undefined ? p.concentration : (isSingleItem ? '' : 'Extrait / EDP'),
+    gender: p.gender || (isSingleItem ? 'home' : 'unisex')
+  };
 }
 
 export const neonDb = {
@@ -551,8 +577,20 @@ export const neonDb = {
       const pd = updates.product || {};
       const before = (await sql`SELECT price, cost_price, stock_quantity FROM products WHERE id = ${productId};`)[0];
       const variants = Array.isArray(pd.variants) ? pd.variants : null;
-      const sizeOptions = variants ? variants.map((v: any) => v.label) : (Array.isArray(pd.size_options) ? pd.size_options : null);
+      const sizeOptions = variants
+        ? variants.map((v: any) => String(v?.label || '').trim()).filter(Boolean)
+        : (Array.isArray(pd.size_options) ? pd.size_options : null);
       const nextPrice = updates.price ?? (variants && variants.length ? Math.min(...variants.map((v: any) => Number(v.price || 0))) : null);
+      const specsPatch: Record<string, any> = {};
+      if (pd.specs && typeof pd.specs === 'object') {
+        for (const [k, v] of Object.entries(pd.specs)) {
+          if (!k.startsWith('__') && v !== undefined) specsPatch[k] = v;
+        }
+      }
+      if (pd.description_ar !== undefined && pd.description_ar !== null) {
+        specsPatch.description_ar = String(pd.description_ar);
+      }
+      const hasSpecsPatch = Object.keys(specsPatch).length > 0;
 
       await sql`
         UPDATE products SET
@@ -577,8 +615,8 @@ export const neonDb = {
           size_options = COALESCE(${sizeOptions ? JSON.stringify(sizeOptions) : null}::jsonb, size_options),
           images = COALESCE(${Array.isArray(pd.images) ? JSON.stringify(pd.images) : null}::jsonb, images),
           specs = CASE
-            WHEN ${pd.description_ar ?? null}::text IS NOT NULL
-              THEN jsonb_set(COALESCE(specs, '{}'::jsonb), '{description_ar}', to_jsonb(${pd.description_ar ?? ''}::text), true)
+            WHEN ${hasSpecsPatch}
+              THEN COALESCE(specs, '{}'::jsonb) || ${JSON.stringify(specsPatch)}::jsonb
             ELSE specs
           END,
           updated_at = NOW()
@@ -607,11 +645,14 @@ export const neonDb = {
     let inserted = 0, errors = 0;
     for (const p of products) {
       try {
-        const variants = Array.isArray(p.variants) && p.variants.length
-          ? p.variants
-          : [{ id: `var-${p.id}-default`, label: '100ml', price: p.price || 0, stock: p.stock ?? 50 }];
-        const sizeOptions = variants.map(v => v.label);
-        const cats = Array.isArray(p.categories) && p.categories.length ? p.categories : [p.category || 'عطور-نيش-وعطور-عربية-للجنسين'];
+        const {
+          variants,
+          sizeOptions,
+          specsPayload,
+          cats,
+          concentration,
+          gender
+        } = prepareProductInsert(p);
         await sql`
           INSERT INTO products (
             id, handle, name_ar, name_en, category, categories, brand,
@@ -623,20 +664,27 @@ export const neonDb = {
             ${cats[0]}, ${JSON.stringify(cats)}::jsonb, ${p.brand || 'Qamar Fragrances'},
             ${p.price || 0}, ${p.original_price || null}, ${p.cost_price ?? Math.round((p.price || 0) * 0.45)},
             ${p.stock ?? 50}, ${p.is_active !== false}, ${Boolean(p.is_featured)},
-            ${p.shop_order ?? 999}, ${p.concentration || 'Extrait / EDP'}, ${p.gender || 'unisex'},
+            ${p.shop_order ?? 999}, ${concentration}, ${gender},
             ${p.scent_family || ''}, ${p.notes_top || ''}, ${p.notes_heart || ''}, ${p.notes_base || ''},
             ${JSON.stringify(sizeOptions)}::jsonb, ${JSON.stringify(variants)}::jsonb,
             ${JSON.stringify(p.images || [])}::jsonb,
-            ${JSON.stringify({ description_ar: p.description_ar || p.name_ar })}::jsonb
+            ${JSON.stringify(specsPayload)}::jsonb
           )
           ON CONFLICT (id) DO UPDATE SET
             name_ar = EXCLUDED.name_ar,
             brand = EXCLUDED.brand,
+            category = EXCLUDED.category,
+            categories = EXCLUDED.categories,
             price = EXCLUDED.price,
+            cost_price = EXCLUDED.cost_price,
             stock_quantity = EXCLUDED.stock_quantity,
+            is_featured = EXCLUDED.is_featured,
+            concentration = EXCLUDED.concentration,
+            gender = EXCLUDED.gender,
             variants = EXCLUDED.variants,
             size_options = EXCLUDED.size_options,
             images = EXCLUDED.images,
+            specs = COALESCE(products.specs, '{}'::jsonb) || EXCLUDED.specs,
             updated_at = NOW();
         `;
         inserted++;

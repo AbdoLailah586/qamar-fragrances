@@ -365,7 +365,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           neonDb.getStoreSettings().catch(() => null)
         ]);
         if (cancelled) return;
-        if (prods.length > 0) {
+        if (prods.length > 0 && !(reloadTick > 0 && canViewHiddenProducts)) {
           setProducts(prods);
           setIsOfflineCatalog(false);
           void saveOfflineCatalog(prods);
@@ -765,12 +765,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const addToCart = (product: Product, quantity = 1, variant?: ProductVariant | null) => {
     const v = variant || product.variants?.[0] || null;
-    const size = v?.label || product.size_options?.[0] || 'العبوة الكاملة';
+    const size = v?.label || product.size_options?.[0] || '';
     const unitPrice = Number(v?.price ?? product.price);
     const variantId = v?.id || product.id;
 
     setCart(prev => {
-      const idx = prev.findIndex(i => i.product.id === product.id && i.selectedSize === size);
+      const idx = prev.findIndex(i => i.product.id === product.id && (i.selectedSize || '') === size);
       if (idx >= 0) {
         const next = [...prev];
         next[idx] = { ...next[idx], quantity: next[idx].quantity + quantity, unitPrice };
@@ -790,17 +790,17 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     trackGa4Event('add_to_cart', {
       currency: 'EGP',
       value: unitPrice * quantity,
-      items: [{ item_id: product.id, item_name: product.name_ar, item_variant: size, price: unitPrice, quantity }]
+      items: [{ item_id: product.id, item_name: product.name_ar, ...(size ? { item_variant: size } : {}), price: unitPrice, quantity }]
     });
   };
 
   const buyNow = (product: Product, quantity = 1, variant?: ProductVariant | null) => {
     const v = variant || product.variants?.[0] || null;
-    const size = v?.label || product.size_options?.[0] || 'العبوة الكاملة';
+    const size = v?.label || product.size_options?.[0] || '';
     const unitPrice = Number(v?.price ?? product.price);
     const variantId = v?.id || product.id;
     setCart(prev => {
-      const idx = prev.findIndex(i => i.product.id === product.id && i.selectedSize === size);
+      const idx = prev.findIndex(i => i.product.id === product.id && (i.selectedSize || '') === size);
       if (idx >= 0) {
         const next = [...prev];
         next[idx] = { ...next[idx], quantity: next[idx].quantity + quantity, unitPrice };
@@ -818,7 +818,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     trackGa4Event('add_to_cart', {
       currency: 'EGP',
       value: unitPrice * quantity,
-      items: [{ item_id: product.id, item_name: product.name_ar, item_variant: size, price: unitPrice, quantity }]
+      items: [{ item_id: product.id, item_name: product.name_ar, ...(size ? { item_variant: size } : {}), price: unitPrice, quantity }]
     });
     setIsCartOpen(false);
     navigate('checkout');
@@ -973,6 +973,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const bulkAddProducts = async (items: Product[]) => {
     const res = await neonDb.bulkInsertProducts(items);
+    if (res?.inserted > 0 && items.length > 0) {
+      setProducts(prev => {
+        const byId = new Map(prev.map(p => [p.id, p]));
+        for (const item of items) byId.set(item.id, item);
+        return [...items.filter(i => !prev.some(p => p.id === i.id)), ...prev.map(p => byId.get(p.id) || p)];
+      });
+    }
     setReloadTick(t => t + 1);
     return res;
   };

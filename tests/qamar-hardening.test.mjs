@@ -648,4 +648,167 @@ describe('Qamar Production Security, Integrity & Compliance Hardening', () => {
     const sitemapSrc = readFileSync(resolve(ROOT, 'api/sitemap.js'), 'utf8');
     assert.match(sitemapSrc, /<image:caption>/);
   });
+
+  test('Catalog supports 30ml perfume variants and non-perfume single-price products without ml sizes end-to-end', async () => {
+    const { prepareProductInsert } = await import(pathToFileURL(resolve(ROOT, 'server/store.ts')).href);
+
+    // 1. Admin catalog UI includes 30ml in default variants, quick-add controls, and perfume vs single-price mode toggle
+    const catalogSrc = readFileSync(resolve(ROOT, 'src/pages/admin/InventoryAndCatalogPanel.tsx'), 'utf8');
+    assert.match(catalogSrc, /createDefaultPerfumeVariants[\s\S]*?'30ml'/);
+    assert.match(catalogSrc, /'30ml':\s*400/);
+    assert.match(catalogSrc, /btn-mode-perfume/);
+    assert.match(catalogSrc, /btn-mode-single/);
+    assert.match(catalogSrc, /input-single-price/);
+    assert.match(catalogSrc, /btn-quick-add-size-/);
+    assert.match(catalogSrc, /btn-add-custom-size/);
+
+    // 2. prepareProductInsert preserves empty variants/size_options for non-perfume items (no forced 100ml)
+    const diffuserPrepared = prepareProductInsert({
+      id: 'Product_diffuser_1',
+      handle: 'crystal-diffuser',
+      name_ar: 'فواحة كهربائية كريستال',
+      name_en: 'Crystal Electric Diffuser',
+      category: 'عطور-نيش',
+      categories: ['عطور-نيش'],
+      brand: 'Qamar Home',
+      price: 850,
+      stock: 20,
+      in_stock: true,
+      is_active: true,
+      is_featured: false,
+      shop_order: 0,
+      size_options: [],
+      variants: [],
+      images: ['/qamar-images/d7a6fbf5d536e2fc.webp'],
+      description_ar: 'فواحة كهربائية تعمل بالرذاذ البارد',
+      description_en: '',
+      specs: { product_kind: 'single' }
+    });
+    assert.deepEqual(diffuserPrepared.variants, []);
+    assert.deepEqual(diffuserPrepared.sizeOptions, []);
+    assert.equal(diffuserPrepared.isSingleItem, true);
+    assert.equal(diffuserPrepared.concentration, '');
+    assert.equal(diffuserPrepared.gender, 'home');
+    assert.equal(diffuserPrepared.specsPayload.product_kind, 'single');
+
+    // 3. prepareProductInsert preserves all 5 perfume variants including 30ml
+    const perfumePrepared = prepareProductInsert({
+      id: 'Product_perfume_30ml',
+      handle: 'test-oud-30',
+      name_ar: 'عود قمر',
+      name_en: 'Oud Qamar',
+      category: 'عطور-نيش-وعطور-عربية-للجنسين',
+      categories: ['عطور-نيش-وعطور-عربية-للجنسين'],
+      brand: 'Qamar Fragrances',
+      price: 95,
+      stock: 50,
+      in_stock: true,
+      is_active: true,
+      is_featured: false,
+      shop_order: 0,
+      size_options: ['5ml', '10ml', '30ml', '50ml', '100ml'],
+      variants: [
+        { id: 'v5', label: '5ml', price: 95 },
+        { id: 'v10', label: '10ml', price: 175 },
+        { id: 'v30', label: '30ml', price: 400 },
+        { id: 'v50', label: '50ml', price: 650 },
+        { id: 'v100', label: '100ml', price: 1200 }
+      ],
+      images: ['/qamar-images/a.webp'],
+      description_ar: '',
+      description_en: '',
+      specs: { product_kind: 'perfume' }
+    });
+    assert.deepEqual(perfumePrepared.sizeOptions, ['5ml', '10ml', '30ml', '50ml', '100ml']);
+    assert.equal(perfumePrepared.isSingleItem, false);
+
+    // 4. Server-side createOrder validates single-price non-perfume products (variants: [], selectedSize: '')
+    const dbDiffuser = {
+      id: 'p-diffuser',
+      name_ar: 'فواحة كهربائية كريستال',
+      price: 850,
+      variants: [],
+      stock_quantity: 10,
+      is_active: true
+    };
+    const fakeSql = Object.assign(
+      async strings => {
+        const q = strings.join('?');
+        if (q.includes('FROM products WHERE id = ANY')) return [dbDiffuser];
+        return [];
+      },
+      { query: async () => [{ id: 'ord-diffuser' }] }
+    );
+    const resDiffuserOk = createMockRes();
+    await storeApi.default(
+      createMockReq({
+        body: {
+          method: 'createOrder',
+          args: [{
+            customer_name: 'محمد',
+            customer_phone: '01012345678',
+            governorate: 'القاهرة',
+            address_details: 'مدينة نصر',
+            subtotal: 850,
+            shipping_fee: 60,
+            total: 910,
+            payment_method: 'cod',
+            items: [{ product: { id: 'p-diffuser', price: 850 }, variantId: 'p-diffuser', selectedSize: '', quantity: 1, unitPrice: 850 }]
+          }]
+        }
+      }),
+      resDiffuserOk,
+      { sql: fakeSql, store: {}, user: null, skipRateLimit: true, skipBotId: true, strictServerPricing: true }
+    );
+    assert.equal(resDiffuserOk.statusCode, 200);
+
+    const resDiffuserTamper = createMockRes();
+    await storeApi.default(
+      createMockReq({
+        body: {
+          method: 'createOrder',
+          args: [{
+            customer_name: 'محمد',
+            customer_phone: '01012345678',
+            governorate: 'القاهرة',
+            address_details: 'مدينة نصر',
+            subtotal: 100,
+            shipping_fee: 60,
+            total: 160,
+            payment_method: 'cod',
+            items: [{ product: { id: 'p-diffuser', price: 100 }, variantId: 'p-diffuser', selectedSize: '', quantity: 1, unitPrice: 100 }]
+          }]
+        }
+      }),
+      resDiffuserTamper,
+      { sql: fakeSql, store: {}, user: null, skipRateLimit: true, skipBotId: true, strictServerPricing: true }
+    );
+    assert.equal(resDiffuserTamper.statusCode, 400);
+
+    // 5. Google Merchant feed classifies non-perfume bakhoor/diffusers without <g:size> and without Perfume suffix
+    const resFeedSingle = createMockRes();
+    await metaFeedApi.default(
+      createMockReq({ method: 'GET', url: '/api/meta-feed?format=google&token=tok123' }),
+      resFeedSingle,
+      {
+        skipRateLimit: true,
+        feedToken: 'tok123',
+        shippingFee: 60,
+        products: [{
+          id: 'Product_bakhoor_1',
+          handle: 'bakhoor-box',
+          name_ar: 'علبة بخور عود فاخر',
+          category: 'بخور-فائق-الجودة',
+          price: 350,
+          variants: [],
+          images: ['/qamar-images/d7a6fbf5d536e2fc.webp'],
+          specs: { product_kind: 'single' }
+        }]
+      }
+    );
+    assert.equal(resFeedSingle.statusCode, 200);
+    assert.doesNotMatch(resFeedSingle.body, /<g:size>/);
+    assert.match(resFeedSingle.body, /<g:price>350\.00 EGP<\/g:price>/);
+    assert.match(resFeedSingle.body, /Home &amp; Garden &gt; Home Fragrances &gt; Incense/);
+  });
 });

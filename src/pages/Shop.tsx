@@ -38,7 +38,11 @@ export const Shop: React.FC = () => {
 
   const allSizes = useMemo(() => {
     const set = new Set<string>();
-    products.forEach(p => (p.size_options || []).forEach(s => set.add(s)));
+    products.forEach(p =>
+      (p.size_options || []).forEach(s => {
+        if (s && s !== 'العبوة الكاملة') set.add(s);
+      })
+    );
     const order = ['5ml', '10ml', '30ml', '50ml', '55ml', '100ml', '110ml', '125ml', '250ml', 'ربع تولا', 'نصف تولا', 'تولا'];
     return [...set].sort((a, b) => {
       const ia = order.indexOf(a);

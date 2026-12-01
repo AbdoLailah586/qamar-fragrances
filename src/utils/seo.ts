@@ -135,7 +135,7 @@ export function buildProductJsonLd(
     '@type': 'Product',
     name: product.name_ar,
     alternateName: product.name_en || undefined,
-    description: product.description_ar || `عطر ${product.name_ar} من ${settings.store_name_ar || 'قمر للعطور'} بثبات وفوحان فائق.`,
+    description: product.description_ar || `${product.specs?.product_kind === 'single' ? '' : 'عطر '}${product.name_ar} من ${settings.store_name_ar || 'قمر للعطور'}${product.specs?.product_kind === 'single' ? '.' : ' بثبات وفوحان فائق.'}`,
     sku: product.sku || product.id,
     image: imgs,
     brand: {

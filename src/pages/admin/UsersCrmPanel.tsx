@@ -1243,7 +1243,7 @@ export const UsersCrmPanel: React.FC = () => {
                                   <img src={item.product?.images?.[0] || '/qamar-images/626c06f2fe557fd9.webp'} alt={item.product?.name_ar || ''} className="w-12 h-12 rounded-xl object-cover border shrink-0" />
                                   <div className="min-w-0">
                                     <p className="font-extrabold text-[#252a31] truncate">{item.product?.name_ar || 'منتج'}</p>
-                                    <p className="text-[11px] text-gray-500">الحجم: {item.selectedSize || 'القياسي'} • الكمية: {item.quantity}</p>
+                                    <p className="text-[11px] text-gray-500">{item.selectedSize ? `الحجم: ${item.selectedSize} • ` : ''}الكمية: {item.quantity}</p>
                                   </div>
                                 </div>
                                 <div className="text-left shrink-0">

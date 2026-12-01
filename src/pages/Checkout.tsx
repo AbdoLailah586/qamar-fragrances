@@ -640,7 +640,9 @@ export const Checkout: React.FC = () => {
               <div key={`${item.product.id}-${item.selectedSize || ''}`} className="py-3 flex items-center justify-between gap-3 text-sm">
                 <div className="min-w-0">
                   <p className="font-medium text-[#252a31] truncate">{item.product.name_ar}</p>
-                  <p className="text-xs text-gray-500">{item.selectedSize} × {item.quantity}</p>
+                  <p className="text-xs text-gray-500">
+                    {item.selectedSize ? `${item.selectedSize} × ` : 'الكمية: '}{item.quantity}
+                  </p>
                 </div>
                 <span className="font-bold text-[#252a31] shrink-0">{formatEGP(item.unitPrice * item.quantity)}</span>
               </div>

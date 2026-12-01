@@ -110,10 +110,11 @@ function buildProductSeoData(baseUrl, product, settings, approvedReviews, reques
   const details = specsObj.__product_data && typeof specsObj.__product_data === 'object' ? specsObj.__product_data : {};
   const rawDesc = details.description_ar || specsObj.description_ar || '';
   const sizeLabels = variants.map(v => String(v?.label || '').trim()).filter(Boolean);
+  const isSingleItem = specsObj.product_kind === 'single' || variants.length === 0;
   const sizesHint = sizeLabels.length ? ` بأحجام (${sizeLabels.join(' / ')})` : '';
   const desc = (
     rawDesc ||
-    `اطلب عطر ${product.name_ar}${product.brand ? ` من ${product.brand}` : ''}${sizesHint} بسعر يبدأ من ${lowPrice} ج.م. من متجر ${storeName} Qamar Fragrances — ثبات وفوحان فائق وتوصيل لجميع محافظات مصر.`
+    `اطلب ${isSingleItem ? '' : 'عطر '}${product.name_ar}${product.brand ? ` من ${product.brand}` : ''}${sizesHint} بسعر يبدأ من ${lowPrice} ج.م. من متجر ${storeName} Qamar Fragrances${isSingleItem ? ' — جودة عالية وتوصيل لجميع محافظات مصر.' : ' — ثبات وفوحان فائق وتوصيل لجميع محافظات مصر.'}`
   ).slice(0, 260);
 
   const productSchema = {
