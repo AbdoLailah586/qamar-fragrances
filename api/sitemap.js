@@ -26,7 +26,7 @@ export default async function handler(req, res) {
     try {
       const sql = neon(process.env.DATABASE_URL);
       const [pRows, cRows] = await Promise.all([
-        sql`SELECT id, handle, name_ar, images, updated_at FROM products WHERE is_active = true ORDER BY shop_order ASC, created_at DESC LIMIT 1000`,
+        sql`SELECT id, handle, name_ar, name_en, brand, category, images, updated_at FROM products WHERE is_active = true ORDER BY shop_order ASC, created_at DESC LIMIT 1000`,
         sql`SELECT handle, title, image FROM collections WHERE is_visible = true ORDER BY sort_order ASC`
       ]);
       products = pRows || [];
@@ -72,6 +72,7 @@ export default async function handler(req, res) {
     ...products.map(p => {
       const imgs = (Array.isArray(p.images) ? p.images : []).slice(0, 3).map(src => toFullUrl(baseUrl, src)).filter(Boolean);
       const lastmod = p.updated_at ? new Date(p.updated_at).toISOString().split('T')[0] : undefined;
+      const caption = `${p.name_ar}${p.name_en && p.name_en !== p.name_ar ? ` — ${p.name_en}` : ''}${p.brand ? ` (${p.brand})` : ''} — متوفر في قمر للعطور Qamar Fragrances مصر`;
       return `  <url>
     <loc>${escXml(`${baseUrl}/ar/product/all/${encodeURIComponent(p.handle || p.id)}`)}</loc>${
       lastmod ? `\n    <lastmod>${lastmod}</lastmod>` : ''
@@ -83,6 +84,7 @@ export default async function handler(req, res) {
     <image:image>
       <image:loc>${escXml(img)}</image:loc>
       <image:title>${escXml(p.name_ar)}</image:title>
+      <image:caption>${escXml(caption)}</image:caption>
     </image:image>`
       )
       .join('')}

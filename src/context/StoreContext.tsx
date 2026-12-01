@@ -425,6 +425,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (match) setSelectedProduct(match);
   }, [pendingHandle, products]);
 
+  const isSearchCrawlerSession =
+    typeof navigator !== 'undefined' &&
+    /(googlebot|google-inspectiontool|adsbot-google|googleother|bingbot|applebot)/i.test(navigator.userAgent || '');
+
   const lastTrackedProductIdRef = React.useRef<string>('');
   useEffect(() => {
     if (currentTab !== 'product' || !selectedProduct?.id) return;
@@ -433,7 +437,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       writeStoredJson('qamar_recently_viewed', next);
       return next;
     });
-    if (!deviceIsOnline()) return;
+    if (!deviceIsOnline() || isSearchCrawlerSession) return;
     if (lastTrackedProductIdRef.current === selectedProduct.id) return;
     lastTrackedProductIdRef.current = selectedProduct.id;
     neonDb
@@ -472,7 +476,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // Persist cart & sync active cart
   useEffect(() => {
     writeStoredJson('qamar_cart', cart);
-    if (!deviceIsOnline()) return;
+    if (!deviceIsOnline() || isSearchCrawlerSession) return;
     const sub = cart.reduce((s, i) => s + i.unitPrice * i.quantity, 0);
     neonDb
       .syncActiveCart({
@@ -491,7 +495,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // Capture visitor traffic (registered & guest), attribute ad/search source, and hydrate recently viewed history
   const pingSentRef = React.useRef<string>('');
   useEffect(() => {
-    if (!sessionReady || !deviceIsOnline()) return;
+    if (!sessionReady || !deviceIsOnline() || isSearchCrawlerSession) return;
     const pingKey = `${account?.id || 'guest'}:${currentTab}`;
     if (pingSentRef.current === pingKey) return;
     pingSentRef.current = pingKey;

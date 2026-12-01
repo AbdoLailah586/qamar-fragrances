@@ -71,7 +71,10 @@ export function saveCookieConsent(
 export function ensureAutoCookieConsent(sessionId?: string): boolean {
   if (hasCookieConsent()) return false;
   const saved = saveCookieConsent('accepted');
-  if (typeof fetch === 'function' && sessionId) {
+  const isSearchBot =
+    typeof navigator !== 'undefined' &&
+    /(googlebot|google-inspectiontool|adsbot-google|googleother|bingbot|applebot)/i.test(navigator.userAgent || '');
+  if (!isSearchBot && typeof fetch === 'function' && sessionId) {
     void fetch('/api/store', {
       method: 'POST',
       credentials: 'same-origin',

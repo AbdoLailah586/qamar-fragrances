@@ -36,6 +36,12 @@ function sendRumMetric(metric: { name: string; value: number; rating?: string })
 
 export function initWebVitalsRum() {
   if (initialized || typeof window === 'undefined') return;
+  if (
+    typeof navigator !== 'undefined' &&
+    /(googlebot|google-inspectiontool|adsbot-google|googleother|bingbot|applebot)/i.test(navigator.userAgent || '')
+  ) {
+    return;
+  }
   initialized = true;
   try {
     onLCP(sendRumMetric);

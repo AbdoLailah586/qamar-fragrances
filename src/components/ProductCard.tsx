@@ -34,7 +34,7 @@ export const ProductCard: React.FC<Props> = React.memo(({ product, index = 0 }) 
             {/* Primary studio image: fades smoothly to second image if available, otherwise zooms fluidly */}
             <img
               src={primaryImage}
-              alt={product.name_ar}
+              alt={`${product.name_ar}${product.brand ? ` — ${product.brand}` : ''} | قمر للعطور Qamar Fragrances`}
               loading="lazy"
               decoding="async"
               draggable={false}

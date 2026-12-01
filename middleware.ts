@@ -1,5 +1,6 @@
 import { ipAddress, next } from '@vercel/functions';
 import {
+  PUBLIC_READ_STORE_METHODS,
   SHIELD_COOKIE_NAME,
   SHIELD_HEADER_NAME,
   buildShieldInterstitialHtml,
@@ -8,6 +9,7 @@ import {
   extractCookie,
   isBotOrLoadToolUa,
   isInAppBrowserUa,
+  isSearchEngineCrawlerUa,
   isSocialOgPreviewCrawlerUa,
   isVerifiedGoodCrawlerUa,
   mintShieldCookieValue,
@@ -199,7 +201,21 @@ export default async function middleware(request) {
   // 5. Verified search & social preview crawlers (Googlebot, Meta OG, WhatsApp crawler) allowed on public HTML/images ONLY
   const goodCrawler = isVerifiedGoodCrawlerUa(ua);
   if (goodCrawler) {
-    if (isApi && !path.startsWith('/api/og-product') && !isMediaGet) {
+    const isSearchBot = isSearchEngineCrawlerUa(ua);
+    const storeMethod = path === '/api/store' ? String(url.searchParams.get('method') || '') : '';
+    const isAllowedPublicStoreGet =
+      isSearchBot &&
+      path === '/api/store' &&
+      ['GET', 'HEAD'].includes(method) &&
+      PUBLIC_READ_STORE_METHODS.has(storeMethod);
+
+    if (
+      isApi &&
+      !path.startsWith('/api/og-product') &&
+      !path.startsWith('/api/ssr-product') &&
+      !isMediaGet &&
+      !isAllowedPublicStoreGet
+    ) {
       return jsonBlock(403, { error: 'Restricted API endpoint' });
     }
     if (!['GET', 'HEAD'].includes(method)) {

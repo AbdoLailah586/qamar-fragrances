@@ -155,7 +155,11 @@ export const ProductDetails: React.FC = () => {
               >
                 <img
                   src={img}
-                  alt={activeImgIdx === idx ? product.name_ar : ''}
+                  alt={
+                    activeImgIdx === idx
+                      ? `${product.name_ar}${product.brand ? ` — ${product.brand}` : ''} | قمر للعطور Qamar Fragrances`
+                      : `${product.name_ar} — صورة ${idx + 1} | قمر للعطور`
+                  }
                   draggable={false}
                   onDragStart={e => e.preventDefault()}
                   onContextMenu={e => e.preventDefault()}

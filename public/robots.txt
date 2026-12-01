@@ -1,6 +1,18 @@
 User-agent: *
 Allow: /
+Allow: /api/store
+Allow: /api/media
+Allow: /api/ssr-product
+Allow: /qamar-images/
 Disallow: /ar/admin
-Disallow: /api/
+Disallow: /ar/reset-password
+Disallow: /ar/unsubscribe
+Disallow: /api/cron/
+Disallow: /api/health
+Disallow: /api/send-otp
+Disallow: /api/verify-otp
+Disallow: /api/google-auth
+Disallow: /api/payment-callback
+Disallow: /api/meta-feed
 
 Sitemap: https://qamar-fragrances.com/sitemap.xml

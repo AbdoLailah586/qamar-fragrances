@@ -496,4 +496,98 @@ describe('Qamar Production Security, Integrity & Compliance Hardening', () => {
       assert.notEqual(res.status, 429, `Storefront image fetch #${i + 1} must not be throttled`);
     }
   });
+
+  test('Googlebot WRS can read public catalog APIs, robots.txt permits them, and ssr-product emits full Product SEO + images', async () => {
+    const mwMod = await import(pathToFileURL(resolve(ROOT, 'middleware.ts')).href);
+    const middleware = mwMod.default;
+    const edgeShield = await import(pathToFileURL(resolve(ROOT, 'lib/edgeShield.js')).href);
+    edgeShield.resetEdgeMemoryRatesForTest();
+
+    // 1. Googlebot & Google-InspectionTool allowed read-only public catalog GET methods
+    for (const botUa of [
+      'Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.6478.182 Mobile Safari/537.36 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
+      'Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 Chrome/126.0.6478.182 Mobile Safari/537.36 Google-InspectionTool'
+    ]) {
+      for (const m of ['getProducts', 'getCollections', 'getStoreSettings', 'getFragranceNotes']) {
+        const res = await middleware(new Request(`https://qamar-fragrances.com/api/store?method=${m}`, {
+          headers: { 'user-agent': botUa, 'x-forwarded-for': '66.249.66.1' }
+        }));
+        assert.notEqual(res.status, 403, `Expected search crawler allowed on GET /api/store?method=${m}`);
+      }
+      // Private admin RPC or POST remains blocked
+      const privRes = await middleware(new Request('https://qamar-fragrances.com/api/store?method=getAllOrders', {
+        headers: { 'user-agent': botUa, 'x-forwarded-for': '66.249.66.1' }
+      }));
+      assert.equal(privRes.status, 403);
+      const postRes = await middleware(new Request('https://qamar-fragrances.com/api/store', {
+        method: 'POST',
+        headers: { 'user-agent': botUa, 'x-forwarded-for': '66.249.66.1' }
+      }));
+      assert.equal(postRes.status, 403);
+    }
+
+    // 2. Social preview bot still blocked from /api/store
+    const fbApi = await middleware(new Request('https://qamar-fragrances.com/api/store?method=getProducts', {
+      headers: { 'user-agent': 'facebookexternalhit/1.1', 'x-forwarded-for': '173.252.87.1' }
+    }));
+    assert.equal(fbApi.status, 403);
+
+    // 3. robots.txt allows catalog API & product images while protecting admin/auth routes
+    const robots = readFileSync(resolve(ROOT, 'public/robots.txt'), 'utf8');
+    assert.match(robots, /Allow:\s*\/api\/store/);
+    assert.match(robots, /Allow:\s*\/qamar-images\//);
+    assert.match(robots, /Disallow:\s*\/ar\/admin/);
+    assert.match(robots, /Disallow:\s*\/api\/send-otp/);
+
+    // 4. vercel.json routes product paths to /api/ssr-product after social OG rewrites
+    const vercelCfg = JSON.parse(readFileSync(resolve(ROOT, 'vercel.json'), 'utf8'));
+    const ssrRewrites = (vercelCfg.rewrites || []).filter(r => String(r.destination || '').includes('/api/ssr-product'));
+    assert.equal(ssrRewrites.length, 3);
+
+    // 5. api/ssr-product.js renders complete Product SEO metadata, JSON-LD, and product <img> tags inside #root
+    const ssrMod = await import(pathToFileURL(resolve(ROOT, 'api/ssr-product.js')).href);
+    const resSsr = createMockRes();
+    const templateHtml = '<!doctype html><html lang="ar" dir="rtl"><head><title>Default</title><meta name="description" content="Default" /><meta property="og:image" content="/qamar-images/logo.webp" /></head><body><div id="root"></div><script type="module" src="/assets/app.js"></script></body></html>';
+    await ssrMod.default(
+      {
+        query: { id: 'Stronger%20With%20You%20Tobacco%20Armani' },
+        headers: { host: 'qamar-fragrances.com', 'x-forwarded-proto': 'https' }
+      },
+      resSsr,
+      {
+        templateHtml,
+        skipTemplateFetch: true,
+        settings: { store_name_ar: 'قمر للعطور', gsc_verification_token: 'tok-gsc-1' },
+        approvedReviews: [{ rating: 5 }, { rating: 4 }],
+        product: {
+          id: 'Product_swy',
+          handle: 'Stronger With You Tobacco Armani',
+          name_ar: 'Stronger With You Tobacco Armani',
+          name_en: 'Stronger With You Tobacco Armani',
+          brand: 'Armani',
+          category: 'عطور-رجالى-ديزاينر',
+          price: 60,
+          stock_quantity: 50,
+          variants: [{ label: '5ml', price: 60 }, { label: '100ml', price: 900 }],
+          images: ['/qamar-images/dual-549c3f7f17a78a66.webp', '/qamar-images/3503c5c0fdc4350f.webp'],
+          specs: {}
+        }
+      }
+    );
+    assert.equal(resSsr.statusCode, 200);
+    assert.match(resSsr.body, /<title>Stronger With You Tobacco Armani \| قمر للعطور Qamar Fragrances<\/title>/);
+    assert.match(resSsr.body, /<link rel="canonical" href="https:\/\/qamar-fragrances\.com\/ar\/product\/all\/Stronger%20With%20You%20Tobacco%20Armani" \/>/);
+    assert.match(resSsr.body, /property="og:image" content="https:\/\/qamar-fragrances\.com\/qamar-images\/dual-549c3f7f17a78a66\.webp"/);
+    assert.match(resSsr.body, /<img src="https:\/\/qamar-fragrances\.com\/qamar-images\/dual-549c3f7f17a78a66\.webp" alt="Stronger With You Tobacco Armani — Armani \| قمر للعطور Qamar Fragrances"/);
+    assert.match(resSsr.body, /<h1[^>]*>Stronger With You Tobacco Armani<\/h1>/);
+    assert.match(resSsr.body, /"@type":"Product"/);
+    assert.match(resSsr.body, /"@type":"AggregateOffer"/);
+    assert.match(resSsr.body, /"@type":"BreadcrumbList"/);
+    assert.match(resSsr.body, /"ratingValue":4\.5/);
+    assert.match(resSsr.body, /src="\/assets\/app\.js"/);
+
+    // 6. api/sitemap.js emits <image:caption> for Google Images
+    const sitemapSrc = readFileSync(resolve(ROOT, 'api/sitemap.js'), 'utf8');
+    assert.match(sitemapSrc, /<image:caption>/);
+  });
 });

@@ -57,6 +57,18 @@
       "destination": "/api/og-product?id=:id"
     },
     {
+      "source": "/ar/product/all/:id",
+      "destination": "/api/ssr-product?id=:id"
+    },
+    {
+      "source": "/en/product/all/:id",
+      "destination": "/api/ssr-product?id=:id"
+    },
+    {
+      "source": "/product/all/:id",
+      "destination": "/api/ssr-product?id=:id"
+    },
+    {
       "source": "/((?!api/|assets/|qamar-images/|pwa/|sw\\.js$|manifest\\.webmanifest$|offline\\.html$|robots\\.txt$|sitemap\\.xml$|meta-feed\\.csv$|meta-feed\\.xml$|google-merchant-feed\\.xml$).*)",
       "destination": "/index.html"
     }

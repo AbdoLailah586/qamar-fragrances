@@ -15,17 +15,25 @@ const nativeFetch = typeof window !== 'undefined' && typeof window.fetch === 'fu
   ? window.fetch.bind(window)
   : undefined;
 
-try {
-  initBotId({
-    protect: [
-      { path: '/api/store', method: 'POST' },
-      { path: '/api/media', method: 'POST' },
-      { path: '/api/send-otp', method: 'POST' },
-      { path: '/api/verify-otp', method: 'POST' },
-      { path: '/api/google-auth', method: 'POST' }
-    ]
-  });
-} catch {}
+const isSearchEngineCrawler =
+  typeof navigator !== 'undefined' &&
+  /(googlebot|google-inspectiontool|adsbot-google|googleother|bingbot|applebot|google-structured-data-testing-tool)/i.test(
+    navigator.userAgent || ''
+  );
+
+if (!isSearchEngineCrawler) {
+  try {
+    initBotId({
+      protect: [
+        { path: '/api/store', method: 'POST' },
+        { path: '/api/media', method: 'POST' },
+        { path: '/api/send-otp', method: 'POST' },
+        { path: '/api/verify-otp', method: 'POST' },
+        { path: '/api/google-auth', method: 'POST' }
+      ]
+    });
+  } catch {}
+}
 
 if (typeof window !== 'undefined' && nativeFetch && window.fetch !== nativeFetch) {
   const botIdFetch = window.fetch;
@@ -46,7 +54,7 @@ if (typeof window !== 'undefined' && nativeFetch && window.fetch !== nativeFetch
 }
 
 initPwa(true);
-initWebVitalsRum();
+if (!isSearchEngineCrawler) initWebVitalsRum();
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
