@@ -72,6 +72,10 @@ if (typeof window !== 'undefined') {
   });
 }
 
+try {
+  window.sessionStorage?.removeItem('qamar_boot_retry');
+} catch {}
+
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <App />

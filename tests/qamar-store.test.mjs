@@ -3273,4 +3273,18 @@ describe('Strict Order Links, Admin Corporate Email OTP, Categories & Media Uplo
     assert.match(openHtml, /object-contain/);
     assert.match(openHtml, /تكبير التفاصيل/);
   });
+
+  test('vercel.json avoids immutable caching on /assets 404s, Vite drops poisoned vendor-icons chunk, and index.html includes pre-mount recovery', () => {
+    const vercelCfg = JSON.parse(readFileSync(resolve(ROOT, 'vercel.json'), 'utf8'));
+    const assetsRule = (vercelCfg.headers || []).find(rule => rule.source === '/assets/(.*)');
+    assert.equal(assetsRule, undefined);
+
+    const viteCfg = readFileSync(resolve(ROOT, 'vite.config.ts'), 'utf8');
+    assert.equal(viteCfg.includes('vendor-icons'), false);
+
+    const indexHtml = readFileSync(resolve(ROOT, 'index.html'), 'utf8');
+    assert.match(indexHtml, /qamar_boot_retry/);
+    assert.match(indexHtml, /qamar-boot-reload-btn/);
+    assert.match(indexHtml, /addEventListener\('error'/);
+  });
 });

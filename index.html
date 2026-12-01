@@ -28,5 +28,64 @@
   <body class="bg-[#FCFCFD] text-[#4f4335] antialiased selection:bg-[#fe9931]/20 selection:text-[#4f4335]">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
+    <script>
+      (function () {
+        var RETRY_KEY = 'qamar_boot_retry';
+        var shown = false;
+
+        function resetAndReload() {
+          try {
+            if ('caches' in window) {
+              caches.keys().then(function (keys) {
+                return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+              }).catch(function () {}).finally(function () {
+                window.location.reload();
+              });
+              return;
+            }
+          } catch (_) {}
+          window.location.reload();
+        }
+
+        function showRecoveryFallback(isScriptError) {
+          if (shown) return;
+          var root = document.getElementById('root');
+          if (!root || root.childElementCount > 0) return;
+          shown = true;
+
+          if (isScriptError) {
+            try {
+              if (!sessionStorage.getItem(RETRY_KEY) && navigator.onLine !== false) {
+                sessionStorage.setItem(RETRY_KEY, '1');
+                fetch(window.location.href, { cache: 'reload' }).catch(function () {}).finally(resetAndReload);
+                return;
+              }
+            } catch (_) {}
+          }
+
+          root.innerHTML =
+            '<div dir="rtl" style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#FCFCFD;color:#4f4335;font-family:system-ui,-apple-system,sans-serif;text-align:center;">' +
+              '<div style="max-width:360px;width:100%;background:#FFFFFF;border:1px solid #ece7df;border-radius:18px;padding:28px 22px;box-shadow:0 8px 30px rgba(79,67,53,0.06);">' +
+                '<div style="font-size:20px;font-weight:700;margin-bottom:8px;">قمر للعطور</div>' +
+                '<p style="font-size:14px;line-height:1.7;color:#6e6152;margin:0 0 18px;">تعذر تحميل بعض ملفات الصفحة. اضغط لتحديث المتجر الآن.</p>' +
+                '<button id="qamar-boot-reload-btn" type="button" style="background:#4f4335;color:#fff;border:none;border-radius:10px;padding:11px 22px;font-size:14px;font-weight:600;cursor:pointer;">تحديث الصفحة</button>' +
+              '</div>' +
+            '</div>';
+          var btn = document.getElementById('qamar-boot-reload-btn');
+          if (btn) {
+            btn.addEventListener('click', function () {
+              try { sessionStorage.removeItem(RETRY_KEY); } catch (_) {}
+              resetAndReload();
+            });
+          }
+        }
+
+        var entryScript = document.querySelector('script[type="module"]');
+        if (entryScript) {
+          entryScript.addEventListener('error', function () { showRecoveryFallback(true); });
+        }
+        window.setTimeout(function () { showRecoveryFallback(false); }, 9000);
+      })();
+    </script>
   </body>
 </html>

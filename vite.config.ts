@@ -88,8 +88,7 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks: {
-          'vendor-react': ['react', 'react-dom'],
-          'vendor-icons': ['lucide-react']
+          'vendor-react': ['react', 'react-dom']
         }
       }
     },
