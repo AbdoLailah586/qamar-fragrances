@@ -10,6 +10,7 @@ import {
   parseHighlightVolumeMl
 } from '../utils/pricing';
 import { applyPageSeo, buildProductJsonLd } from '../utils/seo';
+import { buildArabicTransliterationHint, buildRichProductSeoDescription } from '../utils/seoText.js';
 import { buildProductAdUrl } from '../utils/adLinks';
 import { ProductCard } from '../components/ProductCard';
 import { WatermarkOverlay } from '../components/WatermarkOverlay';
@@ -87,22 +88,20 @@ export const ProductDetails: React.FC = () => {
       urlSize && Array.isArray(product.variants)
         ? product.variants[selectedVariantIdx] || null
         : null;
-    const isNonPerfume =
-      (product.variants || []).length === 0 ||
-      product.specs?.product_kind === 'single' ||
-      product.gender === 'home';
-    const desc =
-      product.description_ar?.trim() ||
-      `اطلب ${isNonPerfume ? '' : 'عطر '}${product.name_ar} بسعر ${Number(matchedVariant?.price ?? product.price)} ج.م. من متجر ${settings.store_name_ar || 'قمر للعطور'}${isNonPerfume ? '' : ' بثبات وفوحان فائق'}.`;
+    const desc = buildRichProductSeoDescription(
+      product,
+      notesEntry,
+      settings.store_name_ar || 'قمر للعطور'
+    );
     applyPageSeo({
       title: `${product.name_ar} | قمر للعطور Qamar Fragrances`,
       description: desc.slice(0, 160),
       path: `/ar/product/all/${encodeURIComponent(product.handle)}`,
       image: product.images?.[0],
       type: 'product',
-      jsonLd: buildProductJsonLd(origin, product, settings, reviews, matchedVariant)
+      jsonLd: buildProductJsonLd(origin, product, settings, reviews, matchedVariant, notesEntry)
     });
-  }, [product, settings, reviews, selectedVariantIdx]);
+  }, [product, settings, reviews, selectedVariantIdx, notesEntry]);
 
   const related = useMemo(() => {
     if (!product) return [];
@@ -142,6 +141,8 @@ export const ProductDetails: React.FC = () => {
   const activeDiscountPct = calcDiscountPercentage(activeCompareAtPrice, activePrice);
   const largerSizesNote = getLargerSizesValueNote(variants);
   const has100MlOption = variants.some(v => parseHighlightVolumeMl(v.label) === 100);
+  const arabicHint = buildArabicTransliterationHint(product);
+  const richDescription = buildRichProductSeoDescription(product, notesEntry, settings.store_name_ar || 'قمر للعطور');
   const images = product.images?.length ? product.images : ['/qamar-images/626c06f2fe557fd9.webp'];
   const fav = isInWishlist(product.id);
 
@@ -308,6 +309,11 @@ export const ProductDetails: React.FC = () => {
               <h1 className="text-2xl md:text-3xl font-bold text-[#252a31] mt-1 leading-snug">
                 {product.name_ar}
               </h1>
+              {arabicHint && (
+                <p className="text-xs text-gray-500 mt-1">
+                  عطر {arabicHint}
+                </p>
+              )}
             </div>
             <div className="flex items-center gap-2 shrink-0">
               <button
@@ -478,7 +484,7 @@ export const ProductDetails: React.FC = () => {
           {activeTab === 'desc' ? (
             <>
               <h3 className="font-bold text-base text-[#252a31]">{product.name_ar}</h3>
-              <p>{product.description_ar}</p>
+              <p>{richDescription}</p>
               {variants.length > 0 && (
                 <div>
                   <p className="font-bold text-[#252a31] mb-1">الأحجام المتاحة:</p>

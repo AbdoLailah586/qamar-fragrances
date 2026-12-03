@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ogProductApi = await import(pathToFileURL(resolve(ROOT, 'api/og-product.js')).href);
 const sitemapApi = await import(pathToFileURL(resolve(ROOT, 'api/sitemap.js')).href);
+const seoText = await import(pathToFileURL(resolve(ROOT, 'src/utils/seoText.js')).href);
 
 function createMockRes() {
   const headers = {};
@@ -166,5 +167,51 @@ describe('WhatsApp Site Preview, Unified Canonicals, Legacy 301 & Image SEO', ()
       { setHeader() {}, status() { return this; }, send(b) { xmlBody = b; return this; } }
     );
     assert.match(xmlBody, /https:\/\/qamar-fragrances\.com\/pwa\/icon-512\.png/);
+  });
+
+  test('enriches English-only perfume pages with Arabic transliteration, fragrance notes, and rich bilingual SEO description', async () => {
+    const prod = {
+      id: 'p-purpose',
+      handle: 'Purpose Amouage',
+      name_ar: 'Purpose Amouage',
+      name_en: 'Purpose Amouage',
+      brand: 'Amouage',
+      category: 'عطور-نيش-وعطور-عربية-للجنسين',
+      price: 60,
+      stock_quantity: 50,
+      variants: [{ label: '5ml', price: 60 }, { label: '50ml', price: 450 }, { label: '100ml', price: 850 }],
+      images: ['/qamar-images/purpose.webp'],
+      specs: {}
+    };
+    const notes = {
+      scent_family: 'خشبي حار',
+      top_notes: 'برغموت، فلفل وردي',
+      heart_notes: 'بخور، نجيل الهند',
+      base_notes: 'خشب الصندل، جلد'
+    };
+
+    const hint = seoText.buildArabicTransliterationHint(prod);
+    assert.match(hint, /بيربوس/);
+    assert.match(hint, /أمواج/);
+
+    const rich = seoText.buildRichProductSeoDescription(prod, notes, 'قمر للعطور');
+    assert.match(rich, /بيربوس/);
+    assert.match(rich, /برغموت/);
+    assert.match(rich, /50ml/);
+
+    const templateHtml = readFileSync(resolve(ROOT, 'index.html'), 'utf8');
+    const res = createMockRes();
+    await ogProductApi.default(
+      {
+        query: { id: 'Purpose%20Amouage', mode: 'ssr' },
+        headers: { host: 'qamar-fragrances.com', 'x-forwarded-proto': 'https', 'user-agent': 'Googlebot/2.1' }
+      },
+      res,
+      { templateHtml, skipTemplateFetch: true, settings: { store_name_ar: 'قمر للعطور' }, product: prod, notesEntry: notes }
+    );
+    assert.equal(res.statusCode, 200);
+    assert.match(res.body, /عطر بيربوس أمواج/);
+    assert.match(res.body, /افتتاحية العطر:/);
+    assert.match(res.body, /"url":"https:\/\/qamar-fragrances\.com\/ar\/product\/all\/Purpose%20Amouage"/);
   });
 });

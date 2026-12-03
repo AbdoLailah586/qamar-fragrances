@@ -1,4 +1,5 @@
 import { neon } from '@neondatabase/serverless';
+import { buildArabicTransliterationHint } from '../src/utils/seoText.js';
 
 function escXml(str) {
   return String(str || '')
@@ -93,8 +94,10 @@ export default async function handler(req, res) {
       const imgs = (Array.isArray(p.images) ? p.images : []).slice(0, 10).map(src => toFullUrl(baseUrl, src)).filter(Boolean);
       const lastmod = p.updated_at ? new Date(p.updated_at).toISOString().split('T')[0] : undefined;
       const enPart = p.name_en && p.name_en !== p.name_ar ? ` — ${p.name_en}` : '';
-      const imgTitle = `${p.name_ar}${enPart}${p.brand ? ` — ${p.brand}` : ''} | قمر للعطور Qamar Fragrances`;
-      const caption = `${p.name_ar}${enPart}${p.brand ? ` (${p.brand})` : ''} — متوفر في قمر للعطور Qamar Fragrances مصر`;
+      const arHint = buildArabicTransliterationHint(p);
+      const arPart = arHint ? ` (${arHint})` : '';
+      const imgTitle = `${p.name_ar}${enPart}${arPart}${p.brand ? ` — ${p.brand}` : ''} | قمر للعطور Qamar Fragrances`;
+      const caption = `${p.name_ar}${enPart}${arPart}${p.brand ? ` (${p.brand})` : ''} — متوفر في قمر للعطور Qamar Fragrances مصر`;
       return `  <url>
     <loc>${escXml(`${baseUrl}/ar/product/all/${encodeURIComponent(p.handle || p.id)}`)}</loc>${
       lastmod ? `\n    <lastmod>${lastmod}</lastmod>` : ''

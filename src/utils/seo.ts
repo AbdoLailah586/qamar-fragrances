@@ -1,4 +1,5 @@
-import type { Product, StoreSettings } from '../types';
+import type { FragranceNotesEntry, Product, StoreSettings } from '../types';
+import { buildArabicTransliterationHint, buildRichProductSeoDescription } from './seoText.js';
 
 export interface PageSeoPayload {
   title: string;
@@ -117,7 +118,8 @@ export function buildProductJsonLd(
   product: Product,
   settings: Partial<StoreSettings>,
   reviews: any[] = [],
-  selectedVariant?: { label?: string; size?: string; price?: number } | null
+  selectedVariant?: { label?: string; size?: string; price?: number } | null,
+  notesEntry?: FragranceNotesEntry | null
 ) {
   const imgs = (product.images?.length ? product.images : ['/qamar-images/626c06f2fe557fd9.webp']).map(img =>
     img.startsWith('http') ? img : `${origin}${img}`
@@ -129,13 +131,25 @@ export function buildProductJsonLd(
   const selectedPrice = selectedVariant && Number(selectedVariant.price) > 0 ? Number(selectedVariant.price) : null;
   const selectedSize = String(selectedVariant?.label || selectedVariant?.size || '').trim();
   const approvedReviews = reviews.filter(r => r.status === 'approved' && Number(r.rating) >= 1 && Number(r.rating) <= 5);
+  const arabicHint = buildArabicTransliterationHint(product);
+  const altNames = [
+    product.name_en && product.name_en !== product.name_ar ? product.name_en : '',
+    arabicHint ? `عطر ${arabicHint}` : ''
+  ].filter(Boolean);
+  const richDescription = buildRichProductSeoDescription(
+    product,
+    notesEntry || null,
+    settings.store_name_ar || 'قمر للعطور'
+  ).slice(0, 260);
 
   const schema: Record<string, any> = {
     '@context': 'https://schema.org',
     '@type': 'Product',
     name: product.name_ar,
-    alternateName: product.name_en || undefined,
-    description: product.description_ar || `${product.specs?.product_kind === 'single' ? '' : 'عطر '}${product.name_ar} من ${settings.store_name_ar || 'قمر للعطور'}${product.specs?.product_kind === 'single' ? '.' : ' بثبات وفوحان فائق.'}`,
+    alternateName: altNames.length === 1 ? altNames[0] : altNames.length > 1 ? altNames : undefined,
+    url: productUrl,
+    mainEntityOfPage: productUrl,
+    description: richDescription,
     sku: product.sku || product.id,
     image: imgs,
     brand: {

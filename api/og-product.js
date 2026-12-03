@@ -2,6 +2,7 @@ import { neon } from '@neondatabase/serverless';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { isSearchEngineCrawlerUa, isSocialOgPreviewCrawlerUa } from '../lib/edgeShield.js';
+import { buildArabicTransliterationHint, buildRichProductSeoDescription } from '../src/utils/seoText.js';
 
 const TEMPLATE_CACHE_TTL_MS = 10 * 60 * 1000;
 let cachedIndexTemplate = '';
@@ -128,7 +129,7 @@ function resolveSiteOgImage(baseUrl, settings, preferredImg = '') {
   return `${baseUrl}/pwa/icon-512.png`;
 }
 
-function buildProductSeoData(baseUrl, product, settings, approvedReviews, requestedSize = '') {
+function buildProductSeoData(baseUrl, product, settings, approvedReviews, requestedSize = '', notesEntry = null) {
   const imgs = (Array.isArray(product.images) && product.images.length
     ? product.images
     : ['/pwa/icon-512.png']
@@ -155,20 +156,22 @@ function buildProductSeoData(baseUrl, product, settings, approvedReviews, reques
   const storeName = settings?.store_name_ar || 'قمر للعطور';
   const specsObj = product.specs && typeof product.specs === 'object' ? product.specs : {};
   const details = specsObj.__product_data && typeof specsObj.__product_data === 'object' ? specsObj.__product_data : {};
-  const rawDesc = details.description_ar || specsObj.description_ar || '';
   const sizeLabels = variants.map(v => String(v?.label || '').trim()).filter(Boolean);
-  const isSingleItem = specsObj.product_kind === 'single' || variants.length === 0;
-  const sizesHint = sizeLabels.length ? ` بأحجام (${sizeLabels.join(' / ')})` : '';
-  const desc = (
-    rawDesc ||
-    `اطلب ${isSingleItem ? '' : 'عطر '}${product.name_ar}${product.brand ? ` من ${product.brand}` : ''}${sizesHint} بسعر يبدأ من ${lowPrice} ج.م. من متجر ${storeName} Qamar Fragrances${isSingleItem ? ' — جودة عالية وتوصيل لجميع محافظات مصر.' : ' — ثبات وفوحان فائق وتوصيل لجميع محافظات مصر.'}`
-  ).slice(0, 260);
+  const fullDesc = buildRichProductSeoDescription(product, notesEntry, storeName);
+  const desc = fullDesc.slice(0, 260);
+  const arabicHint = buildArabicTransliterationHint(product);
+  const altNames = [
+    product.name_en && product.name_en !== product.name_ar ? product.name_en : '',
+    arabicHint ? `عطر ${arabicHint}` : ''
+  ].filter(Boolean);
 
   const productSchema = {
     '@context': 'https://schema.org',
     '@type': 'Product',
     name: product.name_ar,
-    alternateName: product.name_en && product.name_en !== product.name_ar ? product.name_en : undefined,
+    alternateName: altNames.length === 1 ? altNames[0] : altNames.length > 1 ? altNames : undefined,
+    url: canonicalUrl,
+    mainEntityOfPage: canonicalUrl,
     description: desc,
     sku: details.sku || product.id,
     image: imgs,
@@ -229,12 +232,15 @@ function buildProductSeoData(baseUrl, product, settings, approvedReviews, reques
     sizeLabels,
     inStock,
     desc,
+    fullDesc,
+    arabicHint,
+    notesEntry,
     storeName,
     schemas: [productSchema, breadcrumbSchema]
   };
 }
 
-function buildSiteSeoData({ baseUrl, route, category, collection, products, collections, settings }) {
+function buildSiteSeoData({ baseUrl, route, category, collection, products, collections, settings, page = 1, totalProducts = 0 }) {
   const storeName = settings?.store_name_ar || 'قمر للعطور';
   let canonicalUrl = `${baseUrl}/ar`;
   let pageTitle = `${storeName} | Qamar Fragrances — عطور محاكاة فاخرة في مصر`;
@@ -253,10 +259,10 @@ function buildSiteSeoData({ baseUrl, route, category, collection, products, coll
     heading = collection.title;
     if (collection.image) ogImage = toFullUrl(baseUrl, collection.image);
   } else if (route === 'shop') {
-    canonicalUrl = `${baseUrl}/ar/shop`;
-    pageTitle = `جميع العطور والمنتجات | ${storeName} Qamar Fragrances`;
+    canonicalUrl = page > 1 ? `${baseUrl}/ar/shop?page=${page}` : `${baseUrl}/ar/shop`;
+    pageTitle = `${page > 1 ? `جميع العطور — صفحة ${page}` : 'جميع العطور والمنتجات'} | ${storeName} Qamar Fragrances`;
     desc = `تصفح جميع عطور ${storeName} (Qamar Fragrances) — عطور رجالية ونسائية ونيش وبخور وفواحات بأعلى جودة وثبات في مصر.`;
-    heading = 'جميع العطور والمنتجات';
+    heading = page > 1 ? `جميع العطور والمنتجات — صفحة ${page}` : 'جميع العطور والمنتجات';
   } else if (route === 'categories') {
     canonicalUrl = `${baseUrl}/ar/categories`;
     pageTitle = `أقسام العطور | ${storeName} Qamar Fragrances`;
@@ -326,6 +332,9 @@ function buildSiteSeoData({ baseUrl, route, category, collection, products, coll
     heading,
     ogImage,
     isDefaultPngLogo,
+    route,
+    page,
+    totalPages: totalProducts > 0 ? Math.max(1, Math.ceil(totalProducts / 24)) : 1,
     schemas: [storeSchema, websiteSchema, itemListSchema],
     collections: collections || [],
     products: products || []
@@ -379,8 +388,18 @@ function renderSiteSsrHtml(baseHtml, baseUrl, siteData, settings) {
     })
     .join('');
 
+  const paginationHtml =
+    siteData.route === 'shop' && siteData.totalPages > 1
+      ? `<nav aria-label="صفحات المتجر" style="margin-top:20px;display:flex;flex-wrap:wrap;gap:6px;">${Array.from({ length: siteData.totalPages }, (_, i) => i + 1)
+          .map(
+            pNum =>
+              `<a href="${pNum > 1 ? `/ar/shop?page=${pNum}` : '/ar/shop'}" style="padding:6px 10px;border:1px solid #e5e7eb;border-radius:8px;text-decoration:none;color:${pNum === siteData.page ? '#b45309' : '#252a31'};font-weight:700;font-size:12px;">${pNum}</a>`
+          )
+          .join('')}</nav>`
+      : '';
+
   const contactSnippet = [settings?.address_ar, settings?.phone, settings?.email].filter(Boolean).map(esc).join(' • ');
-  const ssrRootHtml = `<div id="root"><header style="max-width:1320px;margin:0 auto;padding:16px 24px;display:flex;flex-wrap:wrap;gap:14px;align-items:center;border-bottom:1px solid #f1f5f9;"><a href="/ar" style="display:inline-flex;align-items:center;gap:8px;font-weight:800;color:#252a31;text-decoration:none;"><img src="${esc(baseUrl)}/pwa/icon-512.png" alt="قمر للعطور | Qamar Fragrances" width="44" height="44" style="width:44px;height:44px;object-fit:contain;" /><span>${esc(siteData.storeName)} | Qamar Fragrances</span></a><a href="/ar/shop" style="color:#b45309;text-decoration:none;font-weight:700;">المتجر</a><a href="/ar/categories" style="color:#252a31;text-decoration:none;font-weight:600;">الأقسام</a></header><main dir="rtl" style="max-width:1320px;margin:0 auto;padding:24px 16px;font-family:sans-serif;color:#252a31;"><h1 style="font-size:26px;font-weight:800;margin:0 0 8px;">${esc(siteData.heading)}</h1><p style="color:#4b5563;line-height:1.7;margin:0 0 18px;">${esc(siteData.desc)}</p>${navCollectionsHtml ? `<nav style="display:flex;flex-wrap:wrap;gap:8px;margin:0 0 22px;">${navCollectionsHtml}</nav>` : ''}${productsHtml ? `<section style="display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:16px;">${productsHtml}</section>` : ''}</main><footer style="max-width:1320px;margin:24px auto 0;padding:16px 24px;border-top:1px solid #f1f5f9;font-size:12px;color:#6b7280;display:flex;flex-wrap:wrap;gap:12px;justify-content:center;"><a href="/ar/contact-us">تواصل معنا</a><a href="/ar/terms">شروط الاستخدام</a><a href="/ar/privacy">سياسة الخصوصية</a><a href="/ar/refund">الاستبدال والاسترجاع</a><a href="/ar/shipping">الشحن والتوصيل</a>${contactSnippet ? `<span>${contactSnippet}</span>` : ''}</footer></div>`;
+  const ssrRootHtml = `<div id="root"><header style="max-width:1320px;margin:0 auto;padding:16px 24px;display:flex;flex-wrap:wrap;gap:14px;align-items:center;border-bottom:1px solid #f1f5f9;"><a href="/ar" style="display:inline-flex;align-items:center;gap:8px;font-weight:800;color:#252a31;text-decoration:none;"><img src="${esc(baseUrl)}/pwa/icon-512.png" alt="قمر للعطور | Qamar Fragrances" width="44" height="44" style="width:44px;height:44px;object-fit:contain;" /><span>${esc(siteData.storeName)} | Qamar Fragrances</span></a><a href="/ar/shop" style="color:#b45309;text-decoration:none;font-weight:700;">المتجر</a><a href="/ar/categories" style="color:#252a31;text-decoration:none;font-weight:600;">الأقسام</a></header><main dir="rtl" style="max-width:1320px;margin:0 auto;padding:24px 16px;font-family:sans-serif;color:#252a31;"><h1 style="font-size:26px;font-weight:800;margin:0 0 8px;">${esc(siteData.heading)}</h1><p style="color:#4b5563;line-height:1.7;margin:0 0 18px;">${esc(siteData.desc)}</p>${navCollectionsHtml ? `<nav style="display:flex;flex-wrap:wrap;gap:8px;margin:0 0 22px;">${navCollectionsHtml}</nav>` : ''}${productsHtml ? `<section style="display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:16px;">${productsHtml}</section>` : ''}${paginationHtml}</main><footer style="max-width:1320px;margin:24px auto 0;padding:16px 24px;border-top:1px solid #f1f5f9;font-size:12px;color:#6b7280;display:flex;flex-wrap:wrap;gap:12px;justify-content:center;"><a href="/ar/contact-us">تواصل معنا</a><a href="/ar/terms">شروط الاستخدام</a><a href="/ar/privacy">سياسة الخصوصية</a><a href="/ar/refund">الاستبدال والاسترجاع</a><a href="/ar/shipping">الشحن والتوصيل</a>${contactSnippet ? `<span>${contactSnippet}</span>` : ''}</footer></div>`;
 
   return html.replace(/<div\s+id="root"\s*><\/div>/i, ssrRootHtml);
 }
@@ -454,6 +473,9 @@ export default async function handler(req, res, deps) {
     let collections = Array.isArray(deps?.collections) ? deps.collections : [];
     let products = Array.isArray(deps?.products) ? deps.products : [];
     let matchedCol = deps?.collection || null;
+    const rawPage = Number(req?.query?.page || 1);
+    const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
+    let totalProducts = products.length;
 
     if (process.env.DATABASE_URL && (!deps?.products || !deps?.collections)) {
       try {
@@ -473,29 +495,39 @@ export default async function handler(req, res, deps) {
             collections.find(c => String(c.handle || '').toLowerCase() === rawCategory.toLowerCase()) || null;
         }
         const catFilter = matchedCol?.handle || rawCategory;
-        products = catFilter
-          ? await sql`
+        if (catFilter) {
+          products = await sql`
+            SELECT id, handle, name_ar, name_en, brand, category, price, images
+            FROM products
+            WHERE is_active = true AND (category = ${catFilter} OR categories ? ${catFilter})
+            ORDER BY shop_order ASC, created_at DESC
+            LIMIT 48
+          `.catch(() => []);
+          totalProducts = products.length;
+        } else if (rawRoute === 'home') {
+          products = await sql`
+            SELECT id, handle, name_ar, name_en, brand, category, price, images
+            FROM products
+            WHERE is_active = true
+            ORDER BY is_featured DESC, featured_order ASC NULLS LAST, shop_order ASC
+            LIMIT 12
+          `.catch(() => []);
+          totalProducts = products.length;
+        } else {
+          const offset = (page - 1) * 24;
+          const [pRows, cntRows] = await Promise.all([
+            sql`
               SELECT id, handle, name_ar, name_en, brand, category, price, images
               FROM products
-              WHERE is_active = true AND (category = ${catFilter} OR categories ? ${catFilter})
+              WHERE is_active = true
               ORDER BY shop_order ASC, created_at DESC
-              LIMIT 48
-            `.catch(() => [])
-          : rawRoute === 'home'
-            ? await sql`
-                SELECT id, handle, name_ar, name_en, brand, category, price, images
-                FROM products
-                WHERE is_active = true
-                ORDER BY is_featured DESC, featured_order ASC NULLS LAST, shop_order ASC
-                LIMIT 48
-              `.catch(() => [])
-            : await sql`
-                SELECT id, handle, name_ar, name_en, brand, category, price, images
-                FROM products
-                WHERE is_active = true
-                ORDER BY shop_order ASC, created_at DESC
-                LIMIT 48
-              `.catch(() => []);
+              LIMIT 24 OFFSET ${offset}
+            `.catch(() => []),
+            sql`SELECT COUNT(*)::int AS total FROM products WHERE is_active = true`.catch(() => [])
+          ]);
+          products = pRows || [];
+          totalProducts = Number(cntRows?.[0]?.total || products.length);
+        }
       } catch {}
     }
 
@@ -506,7 +538,9 @@ export default async function handler(req, res, deps) {
       collection: matchedCol,
       products,
       collections,
-      settings
+      settings,
+      page,
+      totalProducts
     });
 
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -559,6 +593,7 @@ export default async function handler(req, res, deps) {
 
   let product = deps?.product || null;
   let approvedReviews = Array.isArray(deps?.approvedReviews) ? deps.approvedReviews : [];
+  let notesEntry = deps?.notesEntry || null;
   let settings = deps?.settings || {};
 
   if (!product && id && process.env.DATABASE_URL) {
@@ -566,7 +601,7 @@ export default async function handler(req, res, deps) {
       const sql = neon(process.env.DATABASE_URL);
       const [pRows, sRows] = await Promise.all([
         sql`
-          SELECT id, handle, name_ar, name_en, brand, category, price, stock_quantity, images, variants, specs
+          SELECT id, handle, name_ar, name_en, brand, category, gender, concentration, scent_family, notes_top, notes_heart, notes_base, price, stock_quantity, images, variants, specs
           FROM products
           WHERE (id = ${id} OR handle = ${id} OR lower(handle) = lower(${id}) OR lower(name_ar) = lower(${id}))
             AND is_active = true
@@ -579,11 +614,21 @@ export default async function handler(req, res, deps) {
       product = pRows?.[0] || null;
       settings = sRows?.[0] || {};
       if (product?.id && useSsrAppShell) {
-        approvedReviews = await sql`
-          SELECT rating FROM product_reviews
-          WHERE product_id = ${product.id} AND status = 'approved'
-          LIMIT 200
-        `.catch(() => []);
+        const [revRows, noteRows] = await Promise.all([
+          sql`
+            SELECT rating FROM product_reviews
+            WHERE product_id = ${product.id} AND status = 'approved'
+            LIMIT 200
+          `.catch(() => []),
+          sql`
+            SELECT scent_family, inspired_by, concentration, top_notes, heart_notes, base_notes, longevity_hours, sillage, season
+            FROM fragrance_notes
+            WHERE product_id = ${product.id}
+            LIMIT 1
+          `.catch(() => [])
+        ]);
+        approvedReviews = revRows || [];
+        notesEntry = noteRows?.[0] || null;
       }
     } catch {}
   }
@@ -592,7 +637,7 @@ export default async function handler(req, res, deps) {
 
   if (!useSsrAppShell) {
     const title = product ? `${product.name_ar} | قمر للعطور Qamar Fragrances` : 'قمر للعطور | Qamar Fragrances';
-    const seo = product ? buildProductSeoData(baseUrl, product, settings, approvedReviews, requestedSize) : null;
+    const seo = product ? buildProductSeoData(baseUrl, product, settings, approvedReviews, requestedSize, notesEntry) : null;
     const desc = seo ? seo.desc : 'نؤمن أن العطر ليس مجرد رائحة، بل أثر يدوم مع كل حضور.';
     const firstImg = seo ? seo.imgs[0] : `${baseUrl}/pwa/icon-512.png`;
     const canonicalUrl = seo ? seo.canonicalUrl : `${baseUrl}/ar`;
@@ -641,10 +686,20 @@ export default async function handler(req, res, deps) {
     return res.status(200).send(baseHtml);
   }
 
-  const seoData = buildProductSeoData(baseUrl, product, settings, approvedReviews, requestedSize);
+  const seoData = buildProductSeoData(baseUrl, product, settings, approvedReviews, requestedSize, notesEntry);
   const altTitle = product.name_en && product.name_en !== product.name_ar ? product.name_en : '';
   const pageTitle = `${product.name_ar} | قمر للعطور Qamar Fragrances`;
   const imgAlt = `${product.name_ar}${altTitle ? ` — ${altTitle}` : ''}${product.brand ? ` — ${product.brand}` : ''} | قمر للعطور Qamar Fragrances`;
+  const bilingualSubtitle = [altTitle, seoData.arabicHint ? `عطر ${seoData.arabicHint}` : ''].filter(Boolean).join(' · ');
+  const variantsListHtml = Array.isArray(product.variants) && product.variants.length
+    ? `<ul style="display:flex;flex-wrap:wrap;gap:8px;list-style:none;padding:0;margin:0 0 12px;">${product.variants
+        .filter(v => Number(v?.price) > 0)
+        .map(v => `<li style="padding:4px 10px;border-radius:999px;background:#f3f4f6;font-size:12px;">${esc(v.label)} — ${Math.round(Number(v.price))} ج.م.</li>`)
+        .join('')}</ul>`
+    : '';
+  const notesHtml = notesEntry
+    ? `<section style="margin-top:14px;padding:12px;border-radius:12px;background:#fffbeb;font-size:13px;">${notesEntry.scent_family ? `<p style="margin:0 0 4px;"><strong>العائلة العطرية:</strong> ${esc(notesEntry.scent_family)}</p>` : ''}${notesEntry.top_notes ? `<p style="margin:0 0 4px;"><strong>افتتاحية العطر:</strong> ${esc(notesEntry.top_notes)}</p>` : ''}${notesEntry.heart_notes ? `<p style="margin:0 0 4px;"><strong>قلب العطر:</strong> ${esc(notesEntry.heart_notes)}</p>` : ''}${notesEntry.base_notes ? `<p style="margin:0;"><strong>قاعدة العطر:</strong> ${esc(notesEntry.base_notes)}</p>` : ''}</section>`
+    : '';
 
   let html = baseHtml;
   html = upsertHeadTag(html, /<title>[\s\S]*?<\/title>/i, `<title>${esc(pageTitle)}</title>`);
@@ -688,7 +743,7 @@ export default async function handler(req, res, deps) {
       (imgUrl, idx) =>
         `<img src="${esc(imgUrl)}" alt="${esc(idx === 0 ? imgAlt : `${product.name_ar} — صورة ${idx + 1} | قمر للعطور`)}" width="600" height="600" loading="${idx === 0 ? 'eager' : 'lazy'}" style="width:100%;max-width:520px;height:auto;border-radius:16px;object-fit:cover;display:${idx === 0 ? 'block' : 'inline-block'};margin-bottom:8px;" />`
     )
-    .join('')}</div><div>${product.brand ? `<p style="color:#fe9931;font-weight:700;font-size:13px;margin:0 0 6px;">${esc(product.brand)}</p>` : ''}<h1 style="font-size:28px;font-weight:700;margin:0 0 12px;">${esc(product.name_ar)}</h1>${altTitle ? `<p style="color:#6b7280;margin:0 0 12px;">${esc(altTitle)}</p>` : ''}<p style="font-size:24px;font-weight:800;color:#252a31;margin:0 0 16px;">${priceDisplay}</p>${seoData.sizeLabels.length ? `<p style="margin:0 0 12px;color:#4f4335;">الأحجام المتوفرة: ${esc(seoData.sizeLabels.join(' • '))}</p>` : ''}<p style="line-height:1.7;color:#4b5563;">${esc(seoData.desc)}</p></div></div></main><footer style="max-width:1320px;margin:24px auto 0;padding:16px 24px;border-top:1px solid #f1f5f9;font-size:12px;color:#6b7280;display:flex;flex-wrap:wrap;gap:12px;justify-content:center;"><a href="/ar/contact-us">تواصل معنا</a><a href="/ar/terms">شروط الاستخدام</a><a href="/ar/privacy">سياسة الخصوصية</a><a href="/ar/refund">الاستبدال والاسترجاع</a><a href="/ar/shipping">الشحن والتوصيل</a>${contactSnippet ? `<span>${contactSnippet}</span>` : ''}</footer></div>`;
+    .join('')}</div><div>${product.brand ? `<p style="color:#fe9931;font-weight:700;font-size:13px;margin:0 0 6px;">${esc(product.brand)}</p>` : ''}<h1 style="font-size:28px;font-weight:700;margin:0 0 12px;">${esc(product.name_ar)}</h1>${bilingualSubtitle ? `<p style="color:#6b7280;margin:0 0 12px;">${esc(bilingualSubtitle)}</p>` : ''}<p style="font-size:24px;font-weight:800;color:#252a31;margin:0 0 16px;">${priceDisplay}</p>${variantsListHtml}<p style="line-height:1.7;color:#4b5563;">${esc(seoData.fullDesc)}</p>${notesHtml}</div></div></main><footer style="max-width:1320px;margin:24px auto 0;padding:16px 24px;border-top:1px solid #f1f5f9;font-size:12px;color:#6b7280;display:flex;flex-wrap:wrap;gap:12px;justify-content:center;"><a href="/ar/contact-us">تواصل معنا</a><a href="/ar/terms">شروط الاستخدام</a><a href="/ar/privacy">سياسة الخصوصية</a><a href="/ar/refund">الاستبدال والاسترجاع</a><a href="/ar/shipping">الشحن والتوصيل</a>${contactSnippet ? `<span>${contactSnippet}</span>` : ''}</footer></div>`;
 
   html = html.replace(/<div\s+id="root"\s*><\/div>/i, ssrRootHtml);
 
