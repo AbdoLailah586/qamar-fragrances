@@ -13,6 +13,7 @@ interface Props {
   price: number;
   compareAtPrice?: number | null;
   testIdPrefix: string;
+  priceTestId?: string;
   variantMode?: boolean;
   onChange: (next: { price: number; compareAtPrice: number | null }) => void;
   onRemove?: () => void;
@@ -25,12 +26,15 @@ export const PriceDiscountEditor: React.FC<Props> = ({
   price,
   compareAtPrice,
   testIdPrefix,
+  priceTestId,
   variantMode = false,
   onChange,
   onRemove,
   disableRemove = false,
   removeTitle
 }) => {
+  const resolvedPriceTestId =
+    priceTestId || (variantMode ? `input-variant-price-${testIdPrefix}` : `input-${testIdPrefix}-price`);
   const hasSavedDiscount = Boolean(compareAtPrice && Number(compareAtPrice) > Number(price));
   const [isOpen, setIsOpen] = useState<boolean>(hasSavedDiscount);
   const [mode, setMode] = useState<DiscountInputMode>('pct');
@@ -127,7 +131,7 @@ export const PriceDiscountEditor: React.FC<Props> = ({
           <input
             type="number"
             min={1}
-            data-testid={`input-${testIdPrefix}-price`}
+            data-testid={resolvedPriceTestId}
             value={curr || ''}
             onChange={e => onChange({ price: Number(e.target.value || 0), compareAtPrice: null })}
             placeholder="أدخل سعر المنتج (مثال: 850)"
@@ -278,7 +282,7 @@ export const PriceDiscountEditor: React.FC<Props> = ({
           <input
             type="number"
             min={1}
-            data-testid={variantMode ? `input-variant-price-${testIdPrefix}` : `input-${testIdPrefix}-price`}
+            data-testid={resolvedPriceTestId}
             value={curr > 0 ? curr : ''}
             onChange={e => handleFinalPriceChange(e.target.value)}
             placeholder="السعر النهائي"

@@ -3096,7 +3096,8 @@ describe('Strict Order Links, Admin Corporate Email OTP, Categories & Media Uplo
       '../utils/seo': noopMod,
       '../utils/metaPixel': noopMod,
       '../utils/analytics': noopMod,
-      '../components/CookieBanner': noopMod
+      '../components/CookieBanner': noopMod,
+      '../utils/pricing': noopMod
     };
     new Function('require', 'module', 'exports', code)(id => mocks[id] || req(id), mod, mod.exports);
 

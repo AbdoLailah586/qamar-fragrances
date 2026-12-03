@@ -918,6 +918,7 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
                 price={Number(editing.price || 0)}
                 compareAtPrice={editing.original_price ?? null}
                 testIdPrefix="single"
+                priceTestId="input-single-price"
                 onChange={({ price, compareAtPrice }) =>
                   setEditing(prev =>
                     prev
