@@ -137,7 +137,7 @@ export default async function handler(req, res, deps) {
       const sf = Number(sRows?.[0]?.ship);
       if (Number.isFinite(sf) && sf >= 0) defaultShippingFee = sf;
       products = await sql`
-        SELECT id, handle, name_ar, name_en, brand, category, price, stock_quantity, images, variants, specs
+        SELECT id, handle, name_ar, name_en, brand, category, price, old_price, stock_quantity, images, variants, specs
         FROM products
         WHERE is_active = true AND price > 0
         ORDER BY shop_order ASC, created_at DESC
@@ -202,13 +202,17 @@ export default async function handler(req, res, deps) {
           format === 'google'
             ? formatGooglePerfumeTitle(baseName, p.category, label, isSingleItem)
             : `${baseName.slice(0, 125)}${label ? ` - ${label}` : ''}`;
+        const unitPrice = Number(v.price || p.price || 0);
+        const compareAt = v.compareAtPrice != null ? Number(v.compareAtPrice) : null;
+        const hasSale = compareAt != null && Number.isFinite(compareAt) && compareAt > unitPrice && unitPrice > 0;
         normalized.push({
           ...baseItem,
           id: itemId,
           link: itemLink,
           title: itemTitle,
           size: label,
-          price: `${Number(v.price || p.price || 0).toFixed(2)} EGP`
+          price: `${(hasSale ? compareAt : unitPrice).toFixed(2)} EGP`,
+          sale_price: hasSale ? `${unitPrice.toFixed(2)} EGP` : ''
         });
       }
     } else {
@@ -218,12 +222,19 @@ export default async function handler(req, res, deps) {
         format === 'google'
           ? formatGooglePerfumeTitle(baseName, p.category, '', isSingleItem)
           : baseName.slice(0, 150);
+      const unitPrice = Number(vars[0]?.price || p.price || 0);
+      const compareAt =
+        vars.length > 0
+          ? (vars[0]?.compareAtPrice != null ? Number(vars[0].compareAtPrice) : null)
+          : (p.old_price != null ? Number(p.old_price) : null);
+      const hasSale = compareAt != null && Number.isFinite(compareAt) && compareAt > unitPrice && unitPrice > 0;
       normalized.push({
         ...baseItem,
         id: singleId,
         title: singleTitle,
         size: firstLabel,
-        price: `${Number(vars[0]?.price || p.price || 0).toFixed(2)} EGP`
+        price: `${(hasSale ? compareAt : unitPrice).toFixed(2)} EGP`,
+        sale_price: hasSale ? `${unitPrice.toFixed(2)} EGP` : ''
       });
     }
   }
@@ -248,7 +259,7 @@ export default async function handler(req, res, deps) {
       <g:identifier_exists>false</g:identifier_exists>
       <g:condition>${item.condition}</g:condition>
       <g:availability>${item.availability === 'in stock' ? 'in_stock' : 'out_of_stock'}</g:availability>
-      <g:price>${escXml(item.price)}</g:price>${item.size ? `\n      <g:size>${escXml(item.size)}</g:size>` : ''}
+      <g:price>${escXml(item.price)}</g:price>${item.sale_price ? `\n      <g:sale_price>${escXml(item.sale_price)}</g:sale_price>` : ''}${item.size ? `\n      <g:size>${escXml(item.size)}</g:size>` : ''}
       <g:shipping>
         <g:country>EG</g:country>
         <g:price>${escXml(item.shipping_price)}</g:price>
@@ -270,7 +281,7 @@ ${itemsXml}
 </rss>`);
   }
 
-  const headerRow = 'id,title,description,availability,condition,price,link,image_link,additional_image_link,brand,google_product_category';
+  const headerRow = 'id,title,description,availability,condition,price,link,image_link,additional_image_link,brand,google_product_category,sale_price';
   const csvRows = normalized.map(item =>
     [
       item.id,
@@ -283,7 +294,8 @@ ${itemsXml}
       item.image_link,
       item.additional_images.join(','),
       item.brand,
-      item.google_product_category
+      item.google_product_category,
+      item.sale_price || ''
     ]
       .map(escCsv)
       .join(',')

@@ -2,6 +2,7 @@ import React from 'react';
 import { Trash2, Plus, Minus, ShoppingBag } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { formatEGP } from '../utils/arabicNumbers';
+import { getCartItemCompareAtPrice } from '../utils/pricing';
 
 export const CartPage: React.FC = () => {
   const { cart, updateCartQuantity, removeFromCart, cartSubtotal, navigate } = useStore();
@@ -35,7 +36,15 @@ export const CartPage: React.FC = () => {
                 <div className="flex-1 min-w-0">
                   <p className="font-bold text-[#252a31]">{item.product.name_ar}</p>
                   {item.selectedSize && <p className="text-xs text-gray-500 mt-0.5">الحجم: {item.selectedSize}</p>}
-                  <p className="text-sm font-bold text-[#fe9931] mt-1">{formatEGP(item.unitPrice)}</p>
+                  <div className="flex items-center gap-2 mt-1">
+                    <p className="text-sm font-bold text-[#fe9931]">{formatEGP(item.unitPrice)}</p>
+                    {(() => {
+                      const cmp = getCartItemCompareAtPrice(item);
+                      return cmp ? (
+                        <span className="text-xs text-gray-400 line-through">{formatEGP(cmp)}</span>
+                      ) : null;
+                    })()}
+                  </div>
                 </div>
 
                 <div className="inline-flex items-center border border-gray-200 rounded-full">

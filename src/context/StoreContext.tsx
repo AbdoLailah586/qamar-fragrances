@@ -9,6 +9,7 @@ import { applyPageSeo, buildStoreJsonLd } from '../utils/seo';
 import { initMetaPixel, normalizeMetaPixelId, trackMetaEvent } from '../utils/metaPixel';
 import { applyGoogleSiteVerificationMeta, initGa4, normalizeGa4Id, trackGa4Event } from '../utils/analytics';
 import { hasAnalyticsConsent, hasMarketingConsent } from '../components/CookieBanner';
+import { normalizeProductPricing } from '../utils/pricing';
 
 export type AppTab =
   | 'home'
@@ -916,15 +917,31 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const updateProduct = async (id: string, updated: Partial<Product>) => {
     const prevSnapshot = products;
-    setProducts(prev => prev.map(p => p.id === id ? { ...p, ...updated } : p));
+    const hasPriceEdit = 'price' in updated || 'original_price' in updated || 'variants' in updated;
+    const existing = hasPriceEdit ? products.find(p => p.id === id) : undefined;
+    const normalizedPatch: Partial<Product> =
+      hasPriceEdit && existing
+        ? (() => {
+            const merged = normalizeProductPricing({ ...existing, ...updated });
+            return {
+              ...updated,
+              price: merged.price,
+              original_price: merged.original_price,
+              discount_percentage: merged.discount_percentage,
+              variants: merged.variants
+            };
+          })()
+        : updated;
+    setProducts(prev => prev.map(p => p.id === id ? { ...p, ...normalizedPatch } : p));
     try {
+      const hasExplicitOldPrice = 'original_price' in updated || 'variants' in updated;
       const ok = await neonDb.updateProduct(id, {
-        price: updated.price,
-        old_price: updated.original_price,
-        stock_quantity: updated.stock,
-        is_active: updated.is_active,
-        is_featured: updated.is_featured,
-        product: updated
+        price: normalizedPatch.price,
+        ...(hasExplicitOldPrice ? { old_price: normalizedPatch.original_price ?? null } : {}),
+        stock_quantity: normalizedPatch.stock,
+        is_active: normalizedPatch.is_active,
+        is_featured: normalizedPatch.is_featured,
+        product: normalizedPatch
       });
       if (!ok) setProducts(prevSnapshot);
       return Boolean(ok);
@@ -975,12 +992,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const bulkAddProducts = async (items: Product[]) => {
-    const res = await neonDb.bulkInsertProducts(items);
-    if (res?.inserted > 0 && items.length > 0) {
+    const normalizedItems = items.map(normalizeProductPricing);
+    const res = await neonDb.bulkInsertProducts(normalizedItems);
+    if (res?.inserted > 0 && normalizedItems.length > 0) {
       setProducts(prev => {
         const byId = new Map(prev.map(p => [p.id, p]));
-        for (const item of items) byId.set(item.id, item);
-        return [...items.filter(i => !prev.some(p => p.id === i.id)), ...prev.map(p => byId.get(p.id) || p)];
+        for (const item of normalizedItems) byId.set(item.id, item);
+        return [...normalizedItems.filter(i => !prev.some(p => p.id === i.id)), ...prev.map(p => byId.get(p.id) || p)];
       });
     }
     setReloadTick(t => t + 1);

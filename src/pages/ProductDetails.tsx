@@ -3,7 +3,12 @@ import { ChevronRight, ChevronLeft, Plus, Minus, ShoppingCart, Star, Heart, Shar
 import { useStore } from '../context/StoreContext';
 import { useAuth } from '../context/AuthContext';
 import { neonDb } from '../services/neonDb';
-import { formatEGP } from '../utils/arabicNumbers';
+import { formatEGP, toArabicDigits } from '../utils/arabicNumbers';
+import {
+  calcDiscountPercentage,
+  getLargerSizesValueNote,
+  parseHighlightVolumeMl
+} from '../utils/pricing';
 import { applyPageSeo, buildProductJsonLd } from '../utils/seo';
 import { buildProductAdUrl } from '../utils/adLinks';
 import { ProductCard } from '../components/ProductCard';
@@ -121,6 +126,22 @@ export const ProductDetails: React.FC = () => {
     product.gender === 'home';
   const activeVariant = variants[selectedVariantIdx] || variants[0] || null;
   const activePrice = Number(activeVariant?.price ?? product.price);
+  const rawCompareAt = activeVariant
+    ? (activeVariant.compareAtPrice != null
+        ? Number(activeVariant.compareAtPrice)
+        : variants.length === 1 && product.original_price
+          ? Number(product.original_price)
+          : null)
+    : product.original_price != null
+      ? Number(product.original_price)
+      : null;
+  const activeCompareAtPrice =
+    rawCompareAt != null && Number.isFinite(rawCompareAt) && rawCompareAt > activePrice
+      ? rawCompareAt
+      : null;
+  const activeDiscountPct = calcDiscountPercentage(activeCompareAtPrice, activePrice);
+  const largerSizesNote = getLargerSizesValueNote(variants);
+  const has100MlOption = variants.some(v => parseHighlightVolumeMl(v.label) === 100);
   const images = product.images?.length ? product.images : ['/qamar-images/626c06f2fe557fd9.webp'];
   const fav = isInWishlist(product.id);
 
@@ -322,28 +343,68 @@ export const ProductDetails: React.FC = () => {
               <div className="flex flex-wrap gap-2.5">
                 {variants.map((v, idx) => {
                   const selected = idx === selectedVariantIdx;
+                  const vDisc = calcDiscountPercentage(v.compareAtPrice, v.price);
+                  const volMl = parseHighlightVolumeMl(v.label);
+                  const valueTag =
+                    !vDisc && volMl === 100
+                      ? 'توفير أقصى'
+                      : !vDisc && volMl === 50
+                        ? (has100MlOption ? 'توفير' : 'توفير أقصى')
+                        : null;
                   return (
                     <button
                       key={v.id}
                       type="button"
                       onClick={() => setSelectedVariantIdx(idx)}
-                      className={`px-5 py-2 rounded-full text-sm font-semibold border transition ${
+                      className={`px-4 py-2 rounded-full text-sm font-semibold border transition inline-flex items-center gap-1.5 ${
                         selected
                           ? 'border-[#fe9931] text-[#fe9931] bg-[#fe9931]/5'
                           : 'border-gray-300 text-[#252a31] hover:border-gray-400'
                       }`}
                     >
-                      {v.label}
+                      <span>{v.label}</span>
+                      {vDisc ? (
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-50 text-[#b45309]">
+                          -{toArabicDigits(vDisc)}٪
+                        </span>
+                      ) : valueTag ? (
+                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-50/90 text-[#92400e]">
+                          {valueTag}
+                        </span>
+                      ) : null}
                     </button>
                   );
                 })}
               </div>
+              {largerSizesNote && (
+                <p
+                  data-testid="larger-sizes-value-note"
+                  className="mt-2.5 text-xs text-[#6b5d4d] flex items-center gap-1.5"
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#fe9931] shrink-0" />
+                  <span>{largerSizesNote}</span>
+                </p>
+              )}
             </div>
           )}
 
           {/* Price */}
-          <div className="text-2xl md:text-[28px] font-extrabold text-[#252a31]">
-            {formatEGP(activePrice)}
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-2xl md:text-[28px] font-extrabold text-[#252a31]">
+              {formatEGP(activePrice)}
+            </span>
+            {activeCompareAtPrice && (
+              <>
+                <span className="text-base md:text-lg text-gray-400 line-through font-medium">
+                  {formatEGP(activeCompareAtPrice)}
+                </span>
+                {activeDiscountPct && (
+                  <span className="px-2.5 py-1 rounded-full bg-amber-50 border border-[#fe9931]/30 text-[#b45309] text-xs font-bold">
+                    خصم {toArabicDigits(activeDiscountPct)}٪ · توفير {formatEGP(activeCompareAtPrice - activePrice)}
+                  </span>
+                )}
+              </>
+            )}
           </div>
 
           {/* Stepper + Add to Cart + Buy Now */}
@@ -421,8 +482,11 @@ export const ProductDetails: React.FC = () => {
                   <p className="font-bold text-[#252a31] mb-1">الأحجام المتاحة:</p>
                   <div className="flex flex-wrap gap-2">
                     {variants.map(v => (
-                      <span key={v.id} className="px-3 py-1 rounded-full bg-gray-100 text-xs font-medium">
-                        {v.label} — {formatEGP(v.price)}
+                      <span key={v.id} className="px-3 py-1 rounded-full bg-gray-100 text-xs font-medium inline-flex items-center gap-1.5">
+                        <span>{v.label} — {formatEGP(v.price)}</span>
+                        {v.compareAtPrice && v.compareAtPrice > v.price && (
+                          <span className="text-[11px] text-gray-400 line-through">{formatEGP(v.compareAtPrice)}</span>
+                        )}
                       </span>
                     ))}
                   </div>
@@ -534,6 +598,9 @@ export const ProductDetails: React.FC = () => {
                 <p className="text-xs text-gray-500">
                   {activeVariant?.label ? `${activeVariant.label} · ` : ''}
                   <span className="font-bold text-[#252a31]">{formatEGP(activePrice)}</span>
+                  {activeCompareAtPrice && (
+                    <span className="text-gray-400 line-through mr-1.5">{formatEGP(activeCompareAtPrice)}</span>
+                  )}
                 </p>
               </div>
             </div>

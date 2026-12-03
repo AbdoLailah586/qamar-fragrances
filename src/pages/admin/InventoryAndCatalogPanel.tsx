@@ -5,6 +5,15 @@ import { neonDb } from '../../services/neonDb';
 import { formatEGP } from '../../utils/arabicNumbers';
 import { buildProductAdUrl } from '../../utils/adLinks';
 import { uploadProductMediaFile, formatImageSize, getImageFormatLabel, type UploadedImageMeta } from '../../utils/imageUpload';
+import {
+  calcDiscountPercentage,
+  calcPriceFromDiscount,
+  getProductDiscountSummary,
+  normalizeProductPricing,
+  sanitizeVariantCompareAt,
+  type DiscountInputMode
+} from '../../utils/pricing';
+import { PriceDiscountEditor } from './PriceDiscountEditor';
 import type { Product, ProductVariant, StoreCollection } from '../../types';
 
 const STANDARD_PERFUME_SIZES = [
@@ -114,6 +123,9 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
   const [draftVariants, setDraftVariants] = useState<ProductVariant[]>([]);
   const [customSizeLabel, setCustomSizeLabel] = useState('');
   const [customSizePrice, setCustomSizePrice] = useState('');
+  const [showBulkDiscount, setShowBulkDiscount] = useState(false);
+  const [bulkDiscountMode, setBulkDiscountMode] = useState<DiscountInputMode>('pct');
+  const [bulkDiscountVal, setBulkDiscountVal] = useState('');
   const [reviews, setReviews] = useState<any[]>([]);
   const [msg, setMsg] = useState('');
   const [msgTone, setMsgTone] = useState<'ok' | 'err'>('ok');
@@ -162,6 +174,8 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
     setMsg('');
     setCustomSizeLabel('');
     setCustomSizePrice('');
+    setShowBulkDiscount(false);
+    setBulkDiscountVal('');
     if (!product) {
       const defaults = createDefaultPerfumeVariants();
       setProductMode('perfume');
@@ -194,16 +208,21 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
     }
 
     const single = isSinglePriceProduct(product);
-    const existingVars = Array.isArray(product.variants) ? product.variants : [];
-    const normalizedPrice = single
-      ? Number(product.price || existingVars[0]?.price || 0)
-      : Number(product.price || (existingVars.length ? Math.min(...existingVars.map(v => Number(v.price || 0))) : 0));
+    const existingVars = Array.isArray(product.variants)
+      ? product.variants.map(sanitizeVariantCompareAt)
+      : [];
+    const normalized = normalizeProductPricing({
+      ...product,
+      variants: single ? [] : existingVars
+    });
 
     setProductMode(single ? 'single' : 'perfume');
     setDraftVariants(!single && existingVars.length ? existingVars : createDefaultPerfumeVariants());
     setEditing({
       ...product,
-      price: normalizedPrice,
+      price: normalized.price,
+      original_price: normalized.original_price,
+      discount_percentage: normalized.discount_percentage,
       variants: single ? [] : existingVars,
       size_options: single ? [] : existingVars.map(v => v.label),
       specs: { ...(product.specs || {}), product_kind: single ? 'single' : 'perfume' }
@@ -220,6 +239,7 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
       setEditing({
         ...editing,
         price: isInitialMinPrice ? 0 : Number(editing.price || editing.variants[0]?.price || 0),
+        original_price: isInitialMinPrice ? undefined : editing.original_price,
         variants: [],
         size_options: [],
         concentration: '',
@@ -228,17 +248,41 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
       });
     } else {
       const restored = draftVariants.length ? draftVariants : createDefaultPerfumeVariants();
-      const prices = restored.map(v => Number(v.price || 0)).filter(n => n > 0);
+      const normalized = normalizeProductPricing({ ...editing, variants: restored });
       setEditing({
         ...editing,
-        variants: restored,
-        size_options: restored.map(v => v.label),
-        price: prices.length ? Math.min(...prices) : Number(editing.price || 95),
+        variants: normalized.variants,
+        size_options: normalized.variants.map(v => v.label),
+        price: normalized.price || Number(editing.price || 95),
+        original_price: normalized.original_price,
+        discount_percentage: normalized.discount_percentage,
         concentration: editing.concentration || 'Extrait / EDP',
         gender: editing.gender === 'home' ? 'unisex' : (editing.gender || 'unisex'),
         specs: { ...(editing.specs || {}), product_kind: 'perfume' }
       });
     }
+  };
+
+  const applyVariantsChange = (nextVariants: ProductVariant[]) => {
+    if (!editing) return;
+    const positivePrices = nextVariants.map(x => Number(x.price || 0)).filter(n => n > 0);
+    const orderedPositive = nextVariants
+      .filter(x => Number(x.price || 0) > 0)
+      .slice()
+      .sort((a, b) => Number(a.price || 0) - Number(b.price || 0));
+    const minVar = orderedPositive[0];
+    const nextOrig =
+      minVar?.compareAtPrice && Number(minVar.compareAtPrice) > Number(minVar.price || 0)
+        ? Number(minVar.compareAtPrice)
+        : undefined;
+    setDraftVariants(nextVariants);
+    setEditing({
+      ...editing,
+      variants: nextVariants,
+      size_options: nextVariants.map(x => x.label),
+      price: positivePrices.length ? Math.min(...positivePrices) : 0,
+      original_price: nextOrig
+    });
   };
 
   const addVariantSize = (rawLabel: string, rawPrice?: number) => {
@@ -257,25 +301,13 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
       ...editing.variants,
       { id: `var-${slug}-${Date.now()}`, label, price }
     ]);
-    setDraftVariants(next);
-    setEditing({
-      ...editing,
-      variants: next,
-      size_options: next.map(v => v.label),
-      price: Math.min(...next.map(x => Number(x.price || 0)))
-    });
+    applyVariantsChange(next);
   };
 
   const removeVariantSize = (variantId: string) => {
     if (!editing || editing.variants.length <= 1) return;
     const next = editing.variants.filter(v => v.id !== variantId);
-    setDraftVariants(next);
-    setEditing({
-      ...editing,
-      variants: next,
-      size_options: next.map(v => v.label),
-      price: Math.min(...next.map(x => Number(x.price || 0)))
-    });
+    applyVariantsChange(next);
   };
 
   const handleProductImagesUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -880,18 +912,24 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
               </select>
             </label>
             {productMode === 'single' ? (
-              <label className="space-y-1">
-                <span className="font-bold text-[#252a31] block">سعر البيع الموحّد (ج.م)</span>
-                <input
-                  type="number"
-                  min={1}
-                  data-testid="input-single-price"
-                  value={editing.price || ''}
-                  onChange={e => setEditing({ ...editing, price: Number(e.target.value || 0) })}
-                  placeholder="أدخل سعر المنتج (مثال: 850)"
-                  className="w-full px-3 py-2 border-2 border-[#fe9931]/60 rounded-xl font-bold"
-                />
-              </label>
+              <PriceDiscountEditor
+                key={`single-${editing.id}`}
+                label="سعر البيع الموحّد (ج.م)"
+                price={Number(editing.price || 0)}
+                compareAtPrice={editing.original_price ?? null}
+                testIdPrefix="single"
+                onChange={({ price, compareAtPrice }) =>
+                  setEditing(prev =>
+                    prev
+                      ? {
+                          ...prev,
+                          price,
+                          original_price: compareAtPrice ?? undefined
+                        }
+                      : prev
+                  )
+                }
+              />
             ) : (
               <div className="flex items-end pb-2">
                 <label className="flex items-center gap-2 font-bold">
@@ -1038,50 +1076,133 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
 
           {productMode === 'single' ? (
             <div className="p-3.5 rounded-xl bg-amber-50/70 border border-[#fe9931]/40 text-xs text-[#4f4335] leading-relaxed">
-              هذا المنتج مضبوط كـ <strong>منتج بدون أحجام ملى</strong> — سيظهر في المتجر بسعر البيع الموحّد ({formatEGP(Number(editing.price || 0), false)}) مع زر "اشتري الآن" مباشرةً دون اختيارات ml.
+              هذا المنتج مضبوط كـ <strong>منتج بدون أحجام ملى</strong> — سيظهر في المتجر بسعر البيع الموحّد ({formatEGP(Number(editing.price || 0), false)})
+              {(() => {
+                const pct = calcDiscountPercentage(editing.original_price, editing.price);
+                return pct && editing.original_price ? (
+                  <> بدلاً من <span className="line-through text-gray-400">{formatEGP(editing.original_price, false)}</span> (<strong className="text-[#b45309]">خصم {pct}%</strong>)</>
+                ) : null;
+              })()}
+              {' '}مع زر "اشتري الآن" مباشرةً دون اختيارات ml.
             </div>
           ) : (
             <div className="space-y-3 border-t pt-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs font-bold text-gray-600">أسعار الأحجام:</p>
-                <span className="text-[11px] text-gray-400">يمكنك تعديل السعر أو حذف أي حجم أو إضافة حجم جديد (مثل 30ml)</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-xs font-bold text-gray-600">أسعار الأحجام:</p>
+                  <button
+                    type="button"
+                    data-testid="btn-toggle-bulk-discount"
+                    onClick={() => setShowBulkDiscount(v => !v)}
+                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border transition ${
+                      showBulkDiscount
+                        ? 'bg-[#252a31] text-[#fe9931] border-[#252a31]'
+                        : 'border-dashed border-[#fe9931]/70 text-[#b45309] hover:bg-amber-50'
+                    }`}
+                  >
+                    تطبيق خصم على كل الأحجام
+                  </button>
+                </div>
+                <span className="text-[11px] text-gray-400">يمكنك تعديل السعر أو إضافة خصم لأي حجم بنسبة % أو برقم</span>
               </div>
+
+              {showBulkDiscount && (
+                <div className="flex flex-wrap items-center gap-2 p-2.5 rounded-xl bg-[#f8f9fb] border border-[#fe9931]/30 text-xs">
+                  <span className="font-bold text-[#252a31]">خصم موحّد لكل الأحجام:</span>
+                  <div className="inline-flex rounded-lg border border-gray-200 bg-white overflow-hidden text-[11px] font-bold">
+                    <button
+                      type="button"
+                      onClick={() => setBulkDiscountMode('pct')}
+                      className={`px-2.5 py-1 transition ${bulkDiscountMode === 'pct' ? 'bg-[#fe9931] text-white' : 'text-gray-600'}`}
+                    >
+                      % نسبة
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBulkDiscountMode('amount')}
+                      className={`px-2.5 py-1 transition ${bulkDiscountMode === 'amount' ? 'bg-[#fe9931] text-white' : 'text-gray-600'}`}
+                    >
+                      ج.م رقم
+                    </button>
+                  </div>
+                  <input
+                    type="number"
+                    min={1}
+                    max={bulkDiscountMode === 'pct' ? 99 : undefined}
+                    data-testid="input-bulk-discount-value"
+                    value={bulkDiscountVal}
+                    onChange={e => setBulkDiscountVal(e.target.value)}
+                    placeholder={bulkDiscountMode === 'pct' ? 'مثال: 15' : 'مثال: 50'}
+                    className="w-24 px-2.5 py-1 border rounded-lg bg-white font-semibold"
+                  />
+                  <button
+                    type="button"
+                    data-testid="btn-apply-bulk-discount"
+                    onClick={() => {
+                      const val = Number(bulkDiscountVal);
+                      if (!Number.isFinite(val) || val <= 0) {
+                        showStatus('أدخل قيمة خصم صحيحة أكبر من صفر.', 'err');
+                        return;
+                      }
+                      const next = editing.variants.map(v => {
+                        const baseOrig =
+                          v.compareAtPrice && Number(v.compareAtPrice) > Number(v.price)
+                            ? Number(v.compareAtPrice)
+                            : Number(v.price || 0);
+                        if (baseOrig <= 0) return v;
+                        const nextPrice = calcPriceFromDiscount(baseOrig, bulkDiscountMode, val);
+                        return sanitizeVariantCompareAt({
+                          ...v,
+                          price: nextPrice,
+                          compareAtPrice: baseOrig
+                        });
+                      });
+                      applyVariantsChange(next);
+                      setShowBulkDiscount(false);
+                      setBulkDiscountVal('');
+                    }}
+                    className="px-3 py-1 rounded-lg bg-[#fe9931] text-white font-bold"
+                  >
+                    تطبيق
+                  </button>
+                  {editing.variants.some(v => v.compareAtPrice && v.compareAtPrice > v.price) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const cleared = editing.variants.map(v => ({
+                          ...v,
+                          price: v.compareAtPrice && v.compareAtPrice > v.price ? Number(v.compareAtPrice) : v.price,
+                          compareAtPrice: null
+                        }));
+                        applyVariantsChange(cleared);
+                        setShowBulkDiscount(false);
+                      }}
+                      className="px-2.5 py-1 rounded-lg border bg-white text-gray-600 hover:text-red-600 font-bold"
+                    >
+                      إلغاء كل الخصومات
+                    </button>
+                  )}
+                </div>
+              )}
 
               <div className="flex flex-wrap gap-2">
                 {editing.variants.map((v, idx) => (
-                  <div key={v.id} className="flex items-center gap-1.5 border rounded-xl px-2.5 py-1.5 text-xs bg-[#f8f9fb]">
-                    <span className="font-bold text-[#252a31]">{v.label}:</span>
-                    <input
-                      type="number"
-                      min={0}
-                      data-testid={`input-variant-price-${v.label}`}
-                      value={v.price === 0 ? '' : v.price}
-                      onChange={e => {
-                        const next = [...editing.variants];
-                        next[idx] = { ...v, price: Number(e.target.value || 0) };
-                        const positivePrices = next.map(x => Number(x.price || 0)).filter(n => n > 0);
-                        setDraftVariants(next);
-                        setEditing({
-                          ...editing,
-                          variants: next,
-                          size_options: next.map(x => x.label),
-                          price: positivePrices.length ? Math.min(...positivePrices) : 0
-                        });
-                      }}
-                      className="w-16 px-1.5 py-0.5 border rounded bg-white"
-                    />
-                    <span className="text-[10px] text-gray-400">ج.م</span>
-                    <button
-                      type="button"
-                      data-testid={`btn-remove-variant-${v.label}`}
-                      disabled={editing.variants.length <= 1}
-                      onClick={() => removeVariantSize(v.id)}
-                      title={editing.variants.length <= 1 ? 'يلزم حجم واحد على الأقل — أو اختر "منتج بدون أحجام ملى" بالأعلى' : `حذف حجم ${v.label}`}
-                      className="p-0.5 text-gray-400 hover:text-red-500 disabled:opacity-30"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                  <PriceDiscountEditor
+                    key={v.id}
+                    variantMode
+                    label={v.label}
+                    price={Number(v.price || 0)}
+                    compareAtPrice={v.compareAtPrice ?? null}
+                    testIdPrefix={v.label}
+                    disableRemove={editing.variants.length <= 1}
+                    removeTitle={editing.variants.length <= 1 ? 'يلزم حجم واحد على الأقل — أو اختر "منتج بدون أحجام ملى" بالأعلى' : `حذف حجم ${v.label}`}
+                    onRemove={() => removeVariantSize(v.id)}
+                    onChange={({ price, compareAtPrice }) => {
+                      const next = [...editing.variants];
+                      next[idx] = { ...v, price, compareAtPrice };
+                      applyVariantsChange(next);
+                    }}
+                  />
                 ))}
               </div>
 
@@ -1165,7 +1286,7 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
                 showStatus('أدخل سعر بيع صحيح للمنتج (أكبر من صفر).', 'err');
                 return;
               }
-              payloadToSave = {
+              payloadToSave = normalizeProductPricing({
                 ...editing,
                 handle: buildProductHandle(editing.name_ar, editing.handle),
                 name_en: editing.name_en || editing.name_ar,
@@ -1175,16 +1296,16 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
                 concentration: '',
                 gender: editing.gender && editing.gender !== 'unisex' ? editing.gender : 'home',
                 specs: { ...(editing.specs || {}), product_kind: 'single' }
-              };
+              });
             } else {
               const validVariants = editing.variants
-                .map(v => ({ ...v, label: String(v.label || '').trim(), price: Number(v.price || 0) }))
+                .map(v => sanitizeVariantCompareAt({ ...v, label: String(v.label || '').trim(), price: Number(v.price || 0) }))
                 .filter(v => v.label);
               if (!validVariants.length || validVariants.some(v => !Number.isFinite(v.price) || v.price <= 0)) {
                 showStatus('أدخل أسعاراً صحيحة (أكبر من صفر) لجميع الأحجام المضافة.', 'err');
                 return;
               }
-              payloadToSave = {
+              payloadToSave = normalizeProductPricing({
                 ...editing,
                 handle: buildProductHandle(editing.name_ar, editing.handle),
                 name_en: editing.name_en || editing.name_ar,
@@ -1194,7 +1315,7 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
                 concentration: editing.concentration || 'Extrait / EDP',
                 gender: editing.gender === 'home' ? 'unisex' : (editing.gender || 'unisex'),
                 specs: { ...(editing.specs || {}), product_kind: 'perfume' }
-              };
+              });
             }
 
             const exists = products.some(p => p.id === payloadToSave.id);
@@ -1235,7 +1356,9 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
-              {filtered.slice(0, 120).map(p => (
+              {filtered.slice(0, 120).map(p => {
+                const discountSummary = getProductDiscountSummary(p);
+                return (
                 <tr key={p.id} className="hover:bg-gray-50">
                   <td className="p-3 flex items-center gap-2.5">
                     <img src={p.images[0]} alt="" className="w-9 h-9 rounded-lg object-cover shrink-0 bg-gray-100" />
@@ -1245,7 +1368,23 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
                   <td className="p-3 text-gray-500">
                     {(p.size_options || []).length > 0 ? p.size_options.join(' · ') : 'سعر موحد (بدون أحجام)'}
                   </td>
-                  <td className="p-3 font-bold text-[#fe9931]">{p.price} ج.م</td>
+                  <td className="p-3">
+                    <div className="flex flex-col gap-0.5">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-bold text-[#fe9931]">{p.price} ج.م</span>
+                        {discountSummary.startingOriginalPrice && (
+                          <span className="text-[11px] text-gray-400 line-through">{discountSummary.startingOriginalPrice}</span>
+                        )}
+                      </div>
+                      {discountSummary.maxDiscountPct > 0 && (
+                        <span className="inline-block w-fit px-1.5 py-0.5 rounded bg-amber-50 text-[#b45309] text-[10px] font-bold">
+                          {discountSummary.hasPartialVariantDiscounts
+                            ? `خصم حتى ${discountSummary.maxDiscountPct}%`
+                            : `خصم ${discountSummary.maxDiscountPct}%`}
+                        </span>
+                      )}
+                    </div>
+                  </td>
                   <td className="p-3 font-bold">{p.stock}</td>
                   <td className="p-3">
                     <div className="flex items-center gap-1.5">
@@ -1271,7 +1410,8 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
                     </div>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>

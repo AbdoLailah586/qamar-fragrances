@@ -2,7 +2,8 @@ import React from 'react';
 import { Heart } from 'lucide-react';
 import type { Product } from '../types';
 import { useStore } from '../context/StoreContext';
-import { formatEGP } from '../utils/arabicNumbers';
+import { formatEGP, toArabicDigits } from '../utils/arabicNumbers';
+import { getProductDiscountSummary } from '../utils/pricing';
 import { WatermarkOverlay } from './WatermarkOverlay';
 import { handleProductImageError } from '../utils/imageFallback';
 
@@ -15,6 +16,7 @@ export const ProductCard: React.FC<Props> = React.memo(({ product, index = 0 }) 
   const { openProduct, buyNow, isInWishlist, toggleWishlist } = useStore();
   const hasMultipleVariants = (product.variants?.length || 0) > 1;
   const fav = isInWishlist(product.id);
+  const discount = getProductDiscountSummary(product);
   const primaryImage = product.images?.[0] || '/qamar-images/626c06f2fe557fd9.webp';
   const secondaryImage =
     product.images?.[1] && product.images[1] !== primaryImage ? product.images[1] : null;
@@ -83,11 +85,17 @@ export const ProductCard: React.FC<Props> = React.memo(({ product, index = 0 }) 
             <Heart className={`w-4 h-4 ${fav ? 'fill-current' : ''}`} />
           </button>
 
-          {!product.in_stock && (
+          {!product.in_stock ? (
             <span className="absolute top-2.5 right-2.5 bg-gray-900/80 text-white text-[11px] font-bold px-2.5 py-1 rounded-full">
               غير متوفر
             </span>
-          )}
+          ) : discount.maxDiscountPct > 0 ? (
+            <span className="absolute top-2.5 right-2.5 bg-white/92 backdrop-blur-sm text-[#b45309] border border-[#fe9931]/30 text-[10px] md:text-[11px] font-bold px-2.5 py-0.5 rounded-full shadow-xs">
+              {discount.hasPartialVariantDiscounts
+                ? `خصم حتى ${toArabicDigits(discount.maxDiscountPct)}٪`
+                : `خصم ${toArabicDigits(discount.maxDiscountPct)}٪`}
+            </span>
+          ) : null}
         </div>
 
         <button
@@ -104,9 +112,9 @@ export const ProductCard: React.FC<Props> = React.memo(({ product, index = 0 }) 
           <span className="text-[14px] md:text-[16px] font-bold text-[#252a31]">
             {formatEGP(product.price)}
           </span>
-          {product.original_price && product.original_price > product.price && (
+          {discount.startingOriginalPrice && discount.startingOriginalPrice > product.price && (
             <span className="text-[11px] md:text-xs text-gray-400 line-through">
-              {formatEGP(product.original_price)}
+              {formatEGP(discount.startingOriginalPrice)}
             </span>
           )}
         </div>

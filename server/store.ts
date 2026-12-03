@@ -2,6 +2,11 @@ import { neon } from '@neondatabase/serverless';
 import { randomBytes, createHash } from 'node:crypto';
 import { cancelOrder as cancelStoredOrder } from './orderWrites.js';
 import { decodeDeliveryNotes } from '../src/utils/deliveryAddress.js';
+import {
+  calcDiscountPercentage,
+  normalizeProductPricing,
+  sanitizeVariantCompareAt
+} from '../src/utils/pricing.js';
 import { encryptSecret, safePublicErrorMessage, sanitizeText } from '../lib/security.js';
 import { ensureSystemErrorsTable, recordSystemError } from '../lib/monitoring.js';
 import { ensureBackgroundJobsTable, enqueueBackgroundJob, processDueBackgroundJobs } from './jobs.js';
@@ -190,11 +195,34 @@ function mapRowToProduct(row: any): Product {
   const publicSpecs = Object.fromEntries(
     Object.entries(specsObj).filter(([k, v]) => !k.startsWith('__') && !k.startsWith('description_') && typeof v === 'string')
   ) as Record<string, string>;
-  const variants = Array.isArray(row.variants) ? row.variants : [];
+  const rawVariants = Array.isArray(row.variants) ? row.variants : [];
+  const variants = rawVariants.map((v: any) => sanitizeVariantCompareAt(v));
   const sizeOptions = Array.isArray(row.size_options) ? row.size_options : variants.map((v: any) => v.label).filter(Boolean);
   const isSingleItem = specsObj.product_kind === 'single' || (variants.length === 0 && sizeOptions.length === 0);
   const categories = Array.isArray(row.categories) && row.categories.length ? row.categories : [row.category].filter(Boolean);
   const images = Array.isArray(row.images) && row.images.length ? row.images : ['/qamar-images/626c06f2fe557fd9.webp'];
+  const currentPrice = Number(row.price || 0);
+  const positiveVars = variants.filter((v: any) => Number(v.price) > 0);
+  const minVariant = (positiveVars.length ? positiveVars : variants)
+    .slice()
+    .sort((a: any, b: any) => Number(a.price || 0) - Number(b.price || 0))[0];
+  const rawOriginalPrice =
+    variants.length > 1
+      ? (minVariant?.compareAtPrice != null ? Number(minVariant.compareAtPrice) : null)
+      : variants.length === 1
+        ? (variants[0]?.compareAtPrice != null
+            ? Number(variants[0].compareAtPrice)
+            : row.old_price
+              ? Number(row.old_price)
+              : null)
+        : row.old_price
+          ? Number(row.old_price)
+          : null;
+  const originalPrice =
+    rawOriginalPrice != null && Number.isFinite(rawOriginalPrice) && rawOriginalPrice > currentPrice && currentPrice > 0
+      ? rawOriginalPrice
+      : undefined;
+  const discountPercentage = calcDiscountPercentage(originalPrice, currentPrice) ?? undefined;
 
   return {
     id: row.id,
@@ -205,13 +233,10 @@ function mapRowToProduct(row: any): Product {
     category: row.category,
     categories,
     brand: row.brand || 'Qamar Fragrances',
-    price: Number(row.price || 0),
-    original_price: row.old_price ? Number(row.old_price) : undefined,
+    price: currentPrice,
+    original_price: originalPrice,
     cost_price: row.cost_price != null ? Number(row.cost_price) : undefined,
-    discount_percentage:
-      row.old_price && Number(row.old_price) > Number(row.price)
-        ? Math.round(((Number(row.old_price) - Number(row.price)) / Number(row.old_price)) * 100)
-        : undefined,
+    discount_percentage: discountPercentage,
     stock: Math.max(0, Number(row.stock_quantity ?? 0)),
     recorded_stock: row.stock_quantity == null ? undefined : Number(row.stock_quantity),
     in_stock: Number(row.stock_quantity ?? 0) > 0 && Number(row.price) > 0 && row.is_active !== false,
@@ -303,9 +328,11 @@ export async function logAudit(entry: {
 
 export function prepareProductInsert(p: Product) {
   const hasExplicitVariants = Array.isArray(p.variants);
-  const variants = hasExplicitVariants
+  const rawVariants = hasExplicitVariants
     ? p.variants
     : [{ id: `var-${p.id}-default`, label: '100ml', price: p.price || 0, stock: p.stock ?? 50 }];
+  const normalized = normalizeProductPricing({ ...p, variants: rawVariants });
+  const variants = normalized.variants;
   const sizeOptions = variants.map((v: any) => String(v?.label || '').trim()).filter(Boolean);
   const isSingleItem = p.specs?.product_kind === 'single' || (hasExplicitVariants && variants.length === 0);
   const specsPayload = {
@@ -321,6 +348,8 @@ export function prepareProductInsert(p: Product) {
     isSingleItem,
     specsPayload,
     cats,
+    price: normalized.price,
+    originalPrice: normalized.original_price ?? null,
     concentration: p.concentration !== undefined ? p.concentration : (isSingleItem ? '' : 'Extrait / EDP'),
     gender: p.gender || (isSingleItem ? 'home' : 'unisex')
   };
@@ -575,12 +604,45 @@ export const neonDb = {
   async updateProduct(productId: string, updates: any, actor?: { id: string; name: string }) {
     try {
       const pd = updates.product || {};
-      const before = (await sql`SELECT price, cost_price, stock_quantity FROM products WHERE id = ${productId};`)[0];
-      const variants = Array.isArray(pd.variants) ? pd.variants : null;
+      const before = (await sql`SELECT price, old_price, cost_price, stock_quantity FROM products WHERE id = ${productId};`)[0];
+      const variants = Array.isArray(pd.variants)
+        ? pd.variants.map((v: any) => sanitizeVariantCompareAt(v))
+        : null;
       const sizeOptions = variants
         ? variants.map((v: any) => String(v?.label || '').trim()).filter(Boolean)
         : (Array.isArray(pd.size_options) ? pd.size_options : null);
-      const nextPrice = updates.price ?? (variants && variants.length ? Math.min(...variants.map((v: any) => Number(v.price || 0))) : null);
+      const positiveVariantPrices = variants ? variants.map((v: any) => Number(v.price || 0)).filter(n => n > 0) : [];
+      const nextPrice =
+        updates.price ??
+        (variants && variants.length
+          ? Math.min(...(positiveVariantPrices.length ? positiveVariantPrices : variants.map((v: any) => Number(v.price || 0))))
+          : null);
+      const hasExplicitOldPrice =
+        (Object.prototype.hasOwnProperty.call(updates, 'old_price') && updates.old_price !== undefined) ||
+        (Object.prototype.hasOwnProperty.call(pd, 'original_price') && pd.original_price !== undefined) ||
+        Boolean(variants && variants.length > 0);
+      let nextOldPrice: number | null = null;
+      if (hasExplicitOldPrice) {
+        const effectivePrice = Number(nextPrice ?? before?.price ?? 0);
+        if (variants && variants.length > 0) {
+          const ordered = (variants.filter((v: any) => Number(v.price) > 0).length
+            ? variants.filter((v: any) => Number(v.price) > 0)
+            : variants
+          )
+            .slice()
+            .sort((a: any, b: any) => Number(a.price || 0) - Number(b.price || 0));
+          const minVar = ordered[0];
+          const cmp = minVar?.compareAtPrice != null ? Number(minVar.compareAtPrice) : null;
+          nextOldPrice = cmp && Number.isFinite(cmp) && cmp > effectivePrice && effectivePrice > 0 ? cmp : null;
+        } else {
+          const rawOld = updates.old_price !== undefined ? updates.old_price : pd.original_price;
+          const numOld = rawOld !== null && rawOld !== undefined ? Number(rawOld) : null;
+          nextOldPrice =
+            numOld !== null && Number.isFinite(numOld) && numOld > effectivePrice && effectivePrice > 0
+              ? numOld
+              : null;
+        }
+      }
       const specsPatch: Record<string, any> = {};
       if (pd.specs && typeof pd.specs === 'object') {
         for (const [k, v] of Object.entries(pd.specs)) {
@@ -600,7 +662,7 @@ export const neonDb = {
           category = COALESCE(${pd.category ?? null}, category),
           categories = COALESCE(${pd.categories ? JSON.stringify(pd.categories) : null}::jsonb, categories),
           price = COALESCE(${nextPrice}, price),
-          old_price = COALESCE(${updates.old_price ?? pd.original_price ?? null}, old_price),
+          old_price = CASE WHEN ${hasExplicitOldPrice} THEN ${nextOldPrice} ELSE old_price END,
           cost_price = COALESCE(${pd.cost_price ?? null}, cost_price),
           stock_quantity = COALESCE(${updates.stock_quantity ?? pd.stock ?? null}, stock_quantity),
           is_active = COALESCE(${updates.is_active ?? pd.is_active ?? null}, is_active),
@@ -650,6 +712,8 @@ export const neonDb = {
           sizeOptions,
           specsPayload,
           cats,
+          price: resolvedPrice,
+          originalPrice,
           concentration,
           gender
         } = prepareProductInsert(p);
@@ -662,7 +726,7 @@ export const neonDb = {
           ) VALUES (
             ${p.id}, ${p.handle || p.name_ar}, ${p.name_ar}, ${p.name_en || p.name_ar},
             ${cats[0]}, ${JSON.stringify(cats)}::jsonb, ${p.brand || 'Qamar Fragrances'},
-            ${p.price || 0}, ${p.original_price || null}, ${p.cost_price ?? Math.round((p.price || 0) * 0.45)},
+            ${resolvedPrice || 0}, ${originalPrice}, ${p.cost_price ?? Math.round((resolvedPrice || 0) * 0.45)},
             ${p.stock ?? 50}, ${p.is_active !== false}, ${Boolean(p.is_featured)},
             ${p.shop_order ?? 999}, ${concentration}, ${gender},
             ${p.scent_family || ''}, ${p.notes_top || ''}, ${p.notes_heart || ''}, ${p.notes_base || ''},
@@ -676,6 +740,7 @@ export const neonDb = {
             category = EXCLUDED.category,
             categories = EXCLUDED.categories,
             price = EXCLUDED.price,
+            old_price = EXCLUDED.old_price,
             cost_price = EXCLUDED.cost_price,
             stock_quantity = EXCLUDED.stock_quantity,
             is_featured = EXCLUDED.is_featured,
