@@ -73,18 +73,22 @@ export const Navbar: React.FC = () => {
 
       {/* Top Header Row: Logo (Right) - Search (Center) - Account & Cart (Left) */}
       <div className="max-w-[1320px] mx-auto px-3.5 sm:px-4 md:px-8 py-2.5 md:py-3 flex flex-wrap md:flex-nowrap items-center justify-between gap-2.5 md:gap-6">
-        <button
-          type="button"
-          onClick={() => navigate('home')}
+        <a
+          href="/ar"
+          onClick={e => {
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+            e.preventDefault();
+            navigate('home');
+          }}
           className="shrink-0 flex items-center focus:outline-none"
-          aria-label="Qamar Fragrances"
+          aria-label="قمر للعطور | Qamar Fragrances"
         >
           <img
             src={settings.logo_url || '/qamar-images/626c06f2fe557fd9.webp'}
-            alt="Qamar Fragrances"
+            alt="قمر للعطور | Qamar Fragrances"
             className="h-10 sm:h-11 md:h-14 w-auto object-contain"
           />
-        </button>
+        </a>
 
         {/* Pill Search Bar */}
         <div ref={wrapRef} className="order-3 md:order-2 w-full md:flex-1 md:max-w-3xl relative">

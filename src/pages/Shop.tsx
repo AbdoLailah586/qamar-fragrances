@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { SlidersHorizontal, X, ChevronLeft, ChevronRight, ChevronDown } from 'lucide-react';
-import { useStore } from '../context/StoreContext';
+import { buildShopPath, useStore } from '../context/StoreContext';
 import { ProductCard } from '../components/ProductCard';
 import { ProductGridSkeleton } from '../components/Skeletons';
 import { toArabicDigits } from '../utils/arabicNumbers';
@@ -223,18 +223,27 @@ export const Shop: React.FC = () => {
             num === '...' ? (
               <span key={`dots-${idx}`} className="px-2 text-gray-400 text-sm">...</span>
             ) : (
-              <button
+              <a
                 key={num}
-                type="button"
-                onClick={() => goToPage(num)}
-                className={`w-9 h-9 rounded-lg text-sm font-bold transition ${
+                href={buildShopPath({
+                  category: selectedCategory,
+                  search: debouncedSearch,
+                  page: num,
+                  filters: shopFilters
+                })}
+                onClick={e => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                  e.preventDefault();
+                  goToPage(num);
+                }}
+                className={`w-9 h-9 rounded-lg text-sm font-bold transition flex items-center justify-center ${
                   safePage === num
                     ? 'bg-[#fe9931] text-white shadow-xs'
                     : 'border border-gray-200 text-[#252a31] hover:border-[#fe9931]'
                 }`}
               >
                 {toArabicDigits(num)}
-              </button>
+              </a>
             )
           )}
 

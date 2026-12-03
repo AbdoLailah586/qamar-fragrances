@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { ChevronLeft, ChevronRight, Clock, Trash2 } from 'lucide-react';
-import { useStore } from '../context/StoreContext';
+import { buildShopPath, useStore } from '../context/StoreContext';
 import { ProductCard } from '../components/ProductCard';
 import { CollectionStripSkeleton, ProductGridSkeleton } from '../components/Skeletons';
 import { whatsappUrl } from '../utils/whatsappService';
@@ -15,7 +15,7 @@ export const Home: React.FC = () => {
   const [mobileActiveIdx, setMobileActiveIdx] = useState(0);
   const [mobilePaused, setMobilePaused] = useState(false);
   const mobileTrackRef = useRef<HTMLDivElement>(null);
-  const mobileCardRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const mobileCardRefs = useRef<(HTMLAnchorElement | null)[]>([]);
   const isTouchingMobileRef = useRef(false);
   const isProgrammaticMobileScrollRef = useRef(false);
   const mobileResumeTimerRef = useRef<number | null>(null);
@@ -166,13 +166,17 @@ export const Home: React.FC = () => {
           </p>
 
           <div className="mt-5 md:mt-6 flex flex-wrap items-center justify-center gap-2.5 md:gap-3 qamar-hero-up qamar-delay-300">
-            <button
-              type="button"
-              onClick={() => navigate('shop', { category: 'all', search: '' })}
+            <a
+              href="/ar/shop"
+              onClick={e => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                e.preventDefault();
+                navigate('shop', { category: 'all', search: '' });
+              }}
               className="qamar-cta-shimmer px-6 md:px-7 py-2.5 rounded-full bg-[#fe9931] hover:bg-[#e88722] text-[#181b20] font-extrabold text-xs sm:text-sm shadow-lg shadow-black/15 hover:-translate-y-0.5 active:scale-95 transition-all duration-300"
             >
               تسوق الأن
-            </button>
+            </a>
             <a
               href={whatsappUrl(settings.whatsapp_number)}
               target="_blank"
@@ -191,13 +195,17 @@ export const Home: React.FC = () => {
           <h2 className="text-lg md:text-2xl font-bold text-[#252a31]">
             {settings.collections_heading || 'مجوعاتنا المميزة لك'}
           </h2>
-          <button
-            type="button"
-            onClick={() => navigate('categories')}
+          <a
+            href="/ar/categories"
+            onClick={e => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+              e.preventDefault();
+              navigate('categories');
+            }}
             className="text-xs md:text-sm font-bold text-[#b45309] hover:underline shrink-0"
           >
             عرض كل الأقسام ←
-          </button>
+          </a>
         </div>
 
         {/* Mobile App Horizontal Snap Carousel (auto-plays, cancels on finger touch/swipe, resumes on release) */}
@@ -230,18 +238,22 @@ export const Home: React.FC = () => {
           className="md:hidden flex gap-3 overflow-x-auto snap-x snap-mandatory touch-pan-x pb-2 no-scrollbar"
         >
           {visibleCollections.map((col, idx) => (
-            <button
+            <a
               key={col.id}
               ref={el => {
                 mobileCardRefs.current[idx] = el;
               }}
-              type="button"
-              onClick={() => navigate('shop', { category: col.handle, search: '' })}
-              className="snap-start shrink-0 w-[45%] min-w-[152px] group relative rounded-2xl overflow-hidden bg-gray-100 aspect-[4/3] text-right shadow-sm border border-gray-100"
+              href={buildShopPath({ category: col.handle })}
+              onClick={e => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                e.preventDefault();
+                navigate('shop', { category: col.handle, search: '' });
+              }}
+              className="snap-start shrink-0 w-[45%] min-w-[152px] group relative rounded-2xl overflow-hidden bg-gray-100 aspect-[4/3] text-right shadow-sm border border-gray-100 block"
             >
               <img
                 src={col.image}
-                alt={col.title}
+                alt={`${col.title} | قمر للعطور Qamar Fragrances`}
                 className="w-full h-full object-cover"
               />
               <div className="absolute inset-x-2 bottom-2 bg-white/95 backdrop-blur-sm rounded-xl px-2.5 py-2 flex items-center justify-between shadow-sm">
@@ -250,7 +262,7 @@ export const Home: React.FC = () => {
                 </span>
                 <ChevronLeft className="w-3.5 h-3.5 text-[#fe9931] shrink-0" />
               </div>
-            </button>
+            </a>
           ))}
         </div>
 
@@ -315,15 +327,19 @@ export const Home: React.FC = () => {
               <div className="w-full"><CollectionStripSkeleton count={4} /></div>
             ) : visibleCollections.map((col, idx) => (
               <div key={col.id} className="w-1/4 shrink-0 px-3">
-                <button
-                  type="button"
+                <a
+                  href={buildShopPath({ category: col.handle })}
                   style={{ animationDelay: `${idx * 70}ms` }}
-                  onClick={() => navigate('shop', { category: col.handle, search: '' })}
-                  className="w-full qamar-card-reveal group relative rounded-2xl overflow-hidden bg-gray-100 aspect-[4/3] text-right shadow-sm border border-gray-100 hover:-translate-y-1 hover:shadow-lg transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] focus:outline-none"
+                  onClick={e => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                    e.preventDefault();
+                    navigate('shop', { category: col.handle, search: '' });
+                  }}
+                  className="block w-full qamar-card-reveal group relative rounded-2xl overflow-hidden bg-gray-100 aspect-[4/3] text-right shadow-sm border border-gray-100 hover:-translate-y-1 hover:shadow-lg transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] focus:outline-none"
                 >
                   <img
                     src={col.image}
-                    alt={col.title}
+                    alt={`${col.title} | قمر للعطور Qamar Fragrances`}
                     className="w-full h-full object-cover will-change-transform group-hover:scale-[1.07] transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)]"
                   />
                   <div className="absolute inset-x-3 bottom-3 bg-white/95 backdrop-blur-sm rounded-xl px-3.5 py-2.5 flex items-center justify-between shadow-sm">
@@ -332,7 +348,7 @@ export const Home: React.FC = () => {
                     </span>
                     <ChevronLeft className="w-4 h-4 text-[#252a31] shrink-0 group-hover:-translate-x-1 transition-transform duration-300" />
                   </div>
-                </button>
+                </a>
               </div>
             ))}
           </div>
@@ -384,13 +400,17 @@ export const Home: React.FC = () => {
           <h2 className="text-xl md:text-2xl font-bold text-[#252a31]">
             {settings.featured_heading || 'عطورنا الفائقة'}
           </h2>
-          <button
-            type="button"
-            onClick={() => navigate('shop', { category: 'all', search: '' })}
+          <a
+            href="/ar/shop"
+            onClick={e => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+              e.preventDefault();
+              navigate('shop', { category: 'all', search: '' });
+            }}
             className="text-sm font-bold text-[#b45309] hover:underline"
           >
             عرض كل العطور
-          </button>
+          </a>
         </div>
 
         {isCatalogLoading && fallbackFeatured.length === 0 ? (

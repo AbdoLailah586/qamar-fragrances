@@ -1,7 +1,9 @@
 import { neon } from '@neondatabase/serverless';
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { isSearchEngineCrawlerUa, isSocialOgPreviewCrawlerUa } from '../lib/edgeShield.js';
 
-const TEMPLATE_CACHE_TTL_MS = 15 * 1000;
+const TEMPLATE_CACHE_TTL_MS = 10 * 60 * 1000;
 let cachedIndexTemplate = '';
 let cachedIndexFetchedAt = 0;
 
@@ -16,6 +18,22 @@ function esc(str) {
 
 function safeJsonLd(obj) {
   return JSON.stringify(obj).replace(/</g, '\\u003c');
+}
+
+function decodeSafe(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+}
+
+function toFullUrl(baseUrl, pathOrUrl) {
+  const s = String(pathOrUrl || '').trim();
+  if (!s) return `${baseUrl}/pwa/icon-512.png`;
+  return s.startsWith('http') ? s : `${baseUrl}${s.startsWith('/') ? '' : '/'}${s}`;
 }
 
 function resolveSafeBaseUrl(req) {
@@ -54,6 +72,18 @@ async function loadIndexHtmlTemplate(baseUrl, deps) {
   if (cachedIndexTemplate && now - cachedIndexFetchedAt < TEMPLATE_CACHE_TTL_MS) {
     return { html: cachedIndexTemplate, fromRealTemplate: true };
   }
+  try {
+    const distPath = resolve(process.cwd(), 'dist', 'index.html');
+    if (existsSync(distPath)) {
+      const diskHtml = readFileSync(distPath, 'utf8');
+      if (diskHtml.includes('<div id="root">') && diskHtml.includes('/assets/')) {
+        cachedIndexTemplate = diskHtml;
+        cachedIndexFetchedAt = now;
+        return { html: diskHtml, fromRealTemplate: true };
+      }
+    }
+  } catch {}
+
   if (typeof fetch === 'function' && !deps?.skipTemplateFetch) {
     try {
       const res = await fetch(`${baseUrl}/index.html`, {
@@ -80,14 +110,31 @@ function upsertHeadTag(html, regex, replacement) {
   if (regex.test(html)) {
     return html.replace(regex, replacement);
   }
+  if (!replacement) return html;
   return html.replace(/<\/head>/i, `    ${replacement}\n  </head>`);
+}
+
+function stripHeadTag(html, regex) {
+  return html.replace(regex, '');
+}
+
+function resolveSiteOgImage(baseUrl, settings, preferredImg = '') {
+  const custom = String(preferredImg || '').trim();
+  if (custom) return toFullUrl(baseUrl, custom);
+  const logo = String(settings?.logo_url || '').trim();
+  if (logo && !logo.endsWith('626c06f2fe557fd9.webp')) {
+    return toFullUrl(baseUrl, logo);
+  }
+  return `${baseUrl}/pwa/icon-512.png`;
 }
 
 function buildProductSeoData(baseUrl, product, settings, approvedReviews, requestedSize = '') {
   const imgs = (Array.isArray(product.images) && product.images.length
     ? product.images
-    : ['/qamar-images/626c06f2fe557fd9.webp']
-  ).map(src => (String(src).startsWith('http') ? src : `${baseUrl}${src.startsWith('/') ? '' : '/'}${src}`));
+    : ['/pwa/icon-512.png']
+  )
+    .slice(0, 6)
+    .map(src => toFullUrl(baseUrl, src));
   const canonicalUrl = `${baseUrl}/ar/product/all/${encodeURIComponent(product.handle || product.id)}`;
   const variants = Array.isArray(product.variants) ? product.variants : [];
   const prices = variants.map(v => Number(v?.price)).filter(n => Number.isFinite(n) && n > 0);
@@ -187,18 +234,324 @@ function buildProductSeoData(baseUrl, product, settings, approvedReviews, reques
   };
 }
 
+function buildSiteSeoData({ baseUrl, route, category, collection, products, collections, settings }) {
+  const storeName = settings?.store_name_ar || 'قمر للعطور';
+  let canonicalUrl = `${baseUrl}/ar`;
+  let pageTitle = `${storeName} | Qamar Fragrances — عطور محاكاة فاخرة في مصر`;
+  let desc =
+    settings?.tagline_ar ||
+    'متجر قمر للعطور (Qamar Fragrances) — عطور محاكاة بجودة مطابقة للأوريجينال، عطور نيش وزيوت عطرية وفواحات بأعلى ثبات وفوحان وتوصيل لجميع محافظات مصر.';
+  let heading = settings?.hero_heading || `${storeName} | Qamar Fragrances`;
+  let ogImage = resolveSiteOgImage(baseUrl, settings);
+
+  if (category && collection) {
+    canonicalUrl = `${baseUrl}/ar/product/${encodeURIComponent(collection.handle)}`;
+    pageTitle = `${collection.title} | ${storeName} Qamar Fragrances`;
+    desc =
+      String(collection.short_description || '').trim() ||
+      `تصفح تشكيلة ${collection.title} من ${storeName} Qamar Fragrances بأحجام 5ml و10ml و30ml و50ml و100ml وتوصيل لجميع محافظات مصر.`;
+    heading = collection.title;
+    if (collection.image) ogImage = toFullUrl(baseUrl, collection.image);
+  } else if (route === 'shop') {
+    canonicalUrl = `${baseUrl}/ar/shop`;
+    pageTitle = `جميع العطور والمنتجات | ${storeName} Qamar Fragrances`;
+    desc = `تصفح جميع عطور ${storeName} (Qamar Fragrances) — عطور رجالية ونسائية ونيش وبخور وفواحات بأعلى جودة وثبات في مصر.`;
+    heading = 'جميع العطور والمنتجات';
+  } else if (route === 'categories') {
+    canonicalUrl = `${baseUrl}/ar/categories`;
+    pageTitle = `أقسام العطور | ${storeName} Qamar Fragrances`;
+    desc = `استكشف أقسام ${storeName} (Qamar Fragrances): عطور رجالي ديزاينر، عطور نسائي، عطور نيش وعربية، مسك خام وفواحات.`;
+    heading = 'أقسام قمر للعطور';
+  } else if (category) {
+    canonicalUrl = `${baseUrl}/ar/product/${encodeURIComponent(category)}`;
+    pageTitle = `${category.replace(/-/g, ' ')} | ${storeName} Qamar Fragrances`;
+    heading = category.replace(/-/g, ' ');
+  }
+
+  const storeSchema = {
+    '@context': 'https://schema.org',
+    '@type': 'Store',
+    name: `${storeName} | Qamar Fragrances`,
+    alternateName: 'Qamar Fragrances',
+    url: `${baseUrl}/ar`,
+    logo: `${baseUrl}/pwa/icon-512.png`,
+    image: ogImage,
+    description: desc,
+    telephone: settings?.phone || '+201003732029',
+    email: settings?.email || 'qamaraboalnaga@gmail.com',
+    address: {
+      '@type': 'PostalAddress',
+      streetAddress: settings?.address_ar || 'شارع الإمام محمد عبده - المنصورة',
+      addressLocality: 'المنصورة',
+      addressRegion: 'الدقهلية',
+      addressCountry: 'EG'
+    }
+  };
+
+  const websiteSchema = {
+    '@context': 'https://schema.org',
+    '@type': 'WebSite',
+    name: `${storeName} | Qamar Fragrances`,
+    url: `${baseUrl}/ar`,
+    potentialAction: {
+      '@type': 'SearchAction',
+      target: `${baseUrl}/ar/shop?q={search_term_string}`,
+      'query-input': 'required name=search_term_string'
+    }
+  };
+
+  const listItems = (products || []).slice(0, 24).map((p, idx) => ({
+    '@type': 'ListItem',
+    position: idx + 1,
+    url: `${baseUrl}/ar/product/all/${encodeURIComponent(p.handle || p.id)}`,
+    name: p.name_ar,
+    image: toFullUrl(baseUrl, Array.isArray(p.images) && p.images[0] ? p.images[0] : '/pwa/icon-512.png')
+  }));
+
+  const itemListSchema = {
+    '@context': 'https://schema.org',
+    '@type': 'ItemList',
+    name: heading,
+    numberOfItems: listItems.length,
+    itemListElement: listItems
+  };
+
+  const isDefaultPngLogo = ogImage.endsWith('/pwa/icon-512.png');
+
+  return {
+    storeName,
+    canonicalUrl,
+    pageTitle,
+    desc: desc.slice(0, 260),
+    heading,
+    ogImage,
+    isDefaultPngLogo,
+    schemas: [storeSchema, websiteSchema, itemListSchema],
+    collections: collections || [],
+    products: products || []
+  };
+}
+
+function renderSiteSsrHtml(baseHtml, baseUrl, siteData, settings) {
+  let html = baseHtml;
+  html = upsertHeadTag(html, /<title>[\s\S]*?<\/title>/i, `<title>${esc(siteData.pageTitle)}</title>`);
+  html = upsertHeadTag(html, /<meta\s+name="description"[^>]*>/i, `<meta name="description" content="${esc(siteData.desc)}" />`);
+  html = upsertHeadTag(html, /<link\s+rel="canonical"[^>]*>/i, `<link rel="canonical" href="${esc(siteData.canonicalUrl)}" />`);
+  html = upsertHeadTag(html, /<meta\s+property="og:type"[^>]*>/i, `<meta property="og:type" content="website" />`);
+  html = upsertHeadTag(html, /<meta\s+property="og:title"[^>]*>/i, `<meta property="og:title" content="${esc(siteData.pageTitle)}" />`);
+  html = upsertHeadTag(html, /<meta\s+property="og:description"[^>]*>/i, `<meta property="og:description" content="${esc(siteData.desc)}" />`);
+  html = upsertHeadTag(html, /<meta\s+property="og:url"[^>]*>/i, `<meta property="og:url" content="${esc(siteData.canonicalUrl)}" />`);
+  html = upsertHeadTag(html, /<meta\s+property="og:image"[^>]*>/i, `<meta property="og:image" content="${esc(siteData.ogImage)}" />`);
+  html = upsertHeadTag(html, /<meta\s+property="og:image:secure_url"[^>]*>/i, `<meta property="og:image:secure_url" content="${esc(siteData.ogImage)}" />`);
+  html = upsertHeadTag(html, /<meta\s+property="og:image:alt"[^>]*>/i, `<meta property="og:image:alt" content="${esc(siteData.pageTitle)}" />`);
+  if (!siteData.isDefaultPngLogo) {
+    html = stripHeadTag(html, /<meta\s+property="og:image:(?:width|height|type)"[^>]*>\s*/gi);
+  }
+  html = upsertHeadTag(html, /<meta\s+name="twitter:title"[^>]*>/i, `<meta name="twitter:title" content="${esc(siteData.pageTitle)}" />`);
+  html = upsertHeadTag(html, /<meta\s+name="twitter:description"[^>]*>/i, `<meta name="twitter:description" content="${esc(siteData.desc)}" />`);
+  html = upsertHeadTag(html, /<meta\s+name="twitter:image"[^>]*>/i, `<meta name="twitter:image" content="${esc(siteData.ogImage)}" />`);
+  if (settings?.gsc_verification_token) {
+    html = upsertHeadTag(
+      html,
+      /<meta\s+name="google-site-verification"[^>]*>/i,
+      `<meta name="google-site-verification" content="${esc(settings.gsc_verification_token)}" />`
+    );
+  }
+  html = upsertHeadTag(
+    html,
+    /<script\s+id="qamar-dynamic-jsonld"[^>]*>[\s\S]*?<\/script>/i,
+    `<script id="qamar-dynamic-jsonld" type="application/ld+json">${safeJsonLd(siteData.schemas)}</script>`
+  );
+
+  const navCollectionsHtml = siteData.collections
+    .map(
+      c =>
+        `<a href="/ar/product/${encodeURIComponent(c.handle)}" style="display:inline-block;padding:6px 12px;border:1px solid #e5e7eb;border-radius:999px;color:#252a31;text-decoration:none;font-size:13px;">${esc(c.title)}</a>`
+    )
+    .join(' ');
+
+  const productsHtml = siteData.products
+    .map(p => {
+      const href = `/ar/product/all/${encodeURIComponent(p.handle || p.id)}`;
+      const imgUrl = toFullUrl(baseUrl, Array.isArray(p.images) && p.images[0] ? p.images[0] : '/pwa/icon-512.png');
+      const alt = `${p.name_ar}${p.name_en && p.name_en !== p.name_ar ? ` — ${p.name_en}` : ''}${p.brand ? ` — ${p.brand}` : ''} | قمر للعطور Qamar Fragrances`;
+      return `<article style="border:1px solid #f1f5f9;border-radius:14px;padding:10px;background:#fff;"><a href="${href}" style="text-decoration:none;color:#252a31;display:block;"><img src="${esc(imgUrl)}" alt="${esc(alt)}" width="400" height="400" style="width:100%;height:auto;aspect-ratio:1/1;object-fit:cover;border-radius:10px;" /><h2 style="font-size:14px;font-weight:700;margin:8px 0 4px;">${esc(p.name_ar)}</h2><p style="font-size:13px;font-weight:800;color:#b45309;margin:0;">${Number(p.price || 0)} ج.م.</p></a></article>`;
+    })
+    .join('');
+
+  const contactSnippet = [settings?.address_ar, settings?.phone, settings?.email].filter(Boolean).map(esc).join(' • ');
+  const ssrRootHtml = `<div id="root"><header style="max-width:1320px;margin:0 auto;padding:16px 24px;display:flex;flex-wrap:wrap;gap:14px;align-items:center;border-bottom:1px solid #f1f5f9;"><a href="/ar" style="display:inline-flex;align-items:center;gap:8px;font-weight:800;color:#252a31;text-decoration:none;"><img src="${esc(baseUrl)}/pwa/icon-512.png" alt="قمر للعطور | Qamar Fragrances" width="44" height="44" style="width:44px;height:44px;object-fit:contain;" /><span>${esc(siteData.storeName)} | Qamar Fragrances</span></a><a href="/ar/shop" style="color:#b45309;text-decoration:none;font-weight:700;">المتجر</a><a href="/ar/categories" style="color:#252a31;text-decoration:none;font-weight:600;">الأقسام</a></header><main dir="rtl" style="max-width:1320px;margin:0 auto;padding:24px 16px;font-family:sans-serif;color:#252a31;"><h1 style="font-size:26px;font-weight:800;margin:0 0 8px;">${esc(siteData.heading)}</h1><p style="color:#4b5563;line-height:1.7;margin:0 0 18px;">${esc(siteData.desc)}</p>${navCollectionsHtml ? `<nav style="display:flex;flex-wrap:wrap;gap:8px;margin:0 0 22px;">${navCollectionsHtml}</nav>` : ''}${productsHtml ? `<section style="display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:16px;">${productsHtml}</section>` : ''}</main><footer style="max-width:1320px;margin:24px auto 0;padding:16px 24px;border-top:1px solid #f1f5f9;font-size:12px;color:#6b7280;display:flex;flex-wrap:wrap;gap:12px;justify-content:center;"><a href="/ar/contact-us">تواصل معنا</a><a href="/ar/terms">شروط الاستخدام</a><a href="/ar/privacy">سياسة الخصوصية</a><a href="/ar/refund">الاستبدال والاسترجاع</a><a href="/ar/shipping">الشحن والتوصيل</a>${contactSnippet ? `<span>${contactSnippet}</span>` : ''}</footer></div>`;
+
+  return html.replace(/<div\s+id="root"\s*><\/div>/i, ssrRootHtml);
+}
+
 export default async function handler(req, res, deps) {
-  const rawId = String(req?.query?.id || '').trim();
-  let id = rawId;
-  try {
-    id = decodeURIComponent(rawId);
-  } catch {}
+  const rawId = decodeSafe(req?.query?.id || '');
+  const rawCategory = decodeSafe(req?.query?.category || '');
+  const rawRoute = String(req?.query?.route || '').trim().toLowerCase();
   const baseUrl = resolveSafeBaseUrl(req);
   const ua = String(req?.headers?.['user-agent'] || '');
   const rawMode = String(req?.query?.mode || '').trim().toLowerCase();
   const requestedSize = String(req?.query?.size || '').trim();
   const isSearchCrawler = isSearchEngineCrawlerUa(ua);
   const isPureSocialPreview = isSocialOgPreviewCrawlerUa(ua) && !isSearchCrawler;
+
+  const isLegacyCategoryProduct =
+    Boolean(rawId && rawCategory && rawCategory.toLowerCase() !== 'all') &&
+    (rawMode === 'legacy' || !rawRoute);
+
+  if (isLegacyCategoryProduct) {
+    let foundProduct = deps?.product || null;
+    let foundCol = deps?.collection || null;
+    if (!foundProduct && process.env.DATABASE_URL) {
+      try {
+        const sql = neon(process.env.DATABASE_URL);
+        const [pRows, cRows] = await Promise.all([
+          sql`
+            SELECT id, handle FROM products
+            WHERE (id = ${rawId} OR handle = ${rawId} OR lower(handle) = lower(${rawId}) OR lower(name_ar) = lower(${rawId}))
+              AND is_active = true
+            LIMIT 1
+          `,
+          sql`
+            SELECT handle FROM collections
+            WHERE (handle = ${rawCategory} OR lower(handle) = lower(${rawCategory}))
+              AND is_visible = true
+            LIMIT 1
+          `.catch(() => [])
+        ]);
+        foundProduct = pRows?.[0] || null;
+        foundCol = cRows?.[0] || null;
+      } catch {}
+    }
+
+    if (foundProduct) {
+      const targetUrl = `${baseUrl}/ar/product/all/${encodeURIComponent(foundProduct.handle || foundProduct.id)}`;
+      res.setHeader('Cache-Control', 'public, s-maxage=3600, stale-while-revalidate=86400');
+      res.setHeader('Location', targetUrl);
+      return res.status(301).end();
+    }
+    if (foundCol) {
+      const colUrl = `${baseUrl}/ar/product/${encodeURIComponent(foundCol.handle)}`;
+      res.setHeader('Cache-Control', 'public, s-maxage=3600, stale-while-revalidate=86400');
+      res.setHeader('Location', colUrl);
+      return res.status(301).end();
+    }
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, max-age=0, must-revalidate');
+    return res
+      .status(404)
+      .send('<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="robots" content="noindex"><title>المنتج غير موجود | قمر للعطور</title></head><body><h1>المنتج غير موجود</h1><p><a href="/ar/shop">العودة إلى المتجر</a></p></body></html>');
+  }
+
+  const isSiteRequest =
+    rawMode === 'site' ||
+    Boolean(rawRoute) ||
+    Boolean(!rawId && rawCategory && rawCategory.toLowerCase() !== 'all');
+
+  if (isSiteRequest) {
+    let settings = deps?.settings || {};
+    let collections = Array.isArray(deps?.collections) ? deps.collections : [];
+    let products = Array.isArray(deps?.products) ? deps.products : [];
+    let matchedCol = deps?.collection || null;
+
+    if (process.env.DATABASE_URL && (!deps?.products || !deps?.collections)) {
+      try {
+        const sql = neon(process.env.DATABASE_URL);
+        const [sRows, cRows] = await Promise.all([
+          sql`SELECT settings->>'store_name_ar' AS store_name_ar, settings->>'tagline_ar' AS tagline_ar, settings->>'hero_heading' AS hero_heading, settings->>'logo_url' AS logo_url, settings->>'gsc_verification_token' AS gsc_verification_token, settings->>'email' AS email, settings->>'phone' AS phone, settings->>'address_ar' AS address_ar FROM store_settings WHERE id = 'main' LIMIT 1`.catch(
+            () => []
+          ),
+          sql`SELECT handle, title, short_description, image FROM collections WHERE is_visible = true ORDER BY sort_order ASC`.catch(
+            () => []
+          )
+        ]);
+        settings = sRows?.[0] || settings;
+        collections = cRows || [];
+        if (rawCategory) {
+          matchedCol =
+            collections.find(c => String(c.handle || '').toLowerCase() === rawCategory.toLowerCase()) || null;
+        }
+        const catFilter = matchedCol?.handle || rawCategory;
+        products = catFilter
+          ? await sql`
+              SELECT id, handle, name_ar, name_en, brand, category, price, images
+              FROM products
+              WHERE is_active = true AND (category = ${catFilter} OR categories ? ${catFilter})
+              ORDER BY shop_order ASC, created_at DESC
+              LIMIT 48
+            `.catch(() => [])
+          : rawRoute === 'home'
+            ? await sql`
+                SELECT id, handle, name_ar, name_en, brand, category, price, images
+                FROM products
+                WHERE is_active = true
+                ORDER BY is_featured DESC, featured_order ASC NULLS LAST, shop_order ASC
+                LIMIT 48
+              `.catch(() => [])
+            : await sql`
+                SELECT id, handle, name_ar, name_en, brand, category, price, images
+                FROM products
+                WHERE is_active = true
+                ORDER BY shop_order ASC, created_at DESC
+                LIMIT 48
+              `.catch(() => []);
+      } catch {}
+    }
+
+    const siteData = buildSiteSeoData({
+      baseUrl,
+      route: rawRoute || (rawCategory ? 'collection' : 'home'),
+      category: rawCategory,
+      collection: matchedCol,
+      products,
+      collections,
+      settings
+    });
+
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+
+    if (rawMode === 'og' || isPureSocialPreview) {
+      res.setHeader('Cache-Control', 'public, s-maxage=3600, stale-while-revalidate=86400');
+      return res.status(200).send(`<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <title>${esc(siteData.pageTitle)}</title>
+  <link rel="canonical" href="${esc(siteData.canonicalUrl)}" />
+  <meta name="description" content="${esc(siteData.desc)}" />
+  <meta property="og:type" content="website" />
+  <meta property="og:locale" content="ar_EG" />
+  <meta property="og:site_name" content="قمر للعطور | Qamar Fragrances" />
+  <meta property="og:title" content="${esc(siteData.pageTitle)}" />
+  <meta property="og:description" content="${esc(siteData.desc)}" />
+  <meta property="og:url" content="${esc(siteData.canonicalUrl)}" />
+  <meta property="og:image" content="${esc(siteData.ogImage)}" />
+  <meta property="og:image:secure_url" content="${esc(siteData.ogImage)}" />
+  ${siteData.isDefaultPngLogo ? '<meta property="og:image:type" content="image/png" />\n  <meta property="og:image:width" content="512" />\n  <meta property="og:image:height" content="512" />' : ''}
+  <meta property="og:image:alt" content="${esc(siteData.pageTitle)}" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="${esc(siteData.pageTitle)}" />
+  <meta name="twitter:description" content="${esc(siteData.desc)}" />
+  <meta name="twitter:image" content="${esc(siteData.ogImage)}" />
+  <script id="qamar-dynamic-jsonld" type="application/ld+json">${safeJsonLd(siteData.schemas)}</script>
+</head>
+<body style="font-family:sans-serif;text-align:center;padding:32px;direction:rtl;">
+  <img src="${esc(siteData.ogImage)}" alt="${esc(siteData.pageTitle)}" style="max-width:320px;border-radius:16px;" />
+  <h1>${esc(siteData.heading)}</h1>
+  <p>${esc(siteData.desc)}</p>
+  <a href="${esc(siteData.canonicalUrl)}" style="display:inline-block;margin-top:16px;padding:12px 24px;background:#fe9931;color:#fff;text-decoration:none;border-radius:999px;font-weight:bold;">تصفح متجر قمر للعطور</a>
+</body>
+</html>`);
+    }
+
+    const { html: baseHtml } = await loadIndexHtmlTemplate(baseUrl, deps);
+    const html = renderSiteSsrHtml(baseHtml, baseUrl, siteData, settings);
+    res.setHeader('Cache-Control', 'no-cache, max-age=0, must-revalidate');
+    return res.status(200).send(html);
+  }
+
+  const id = rawId;
   const useSsrAppShell =
     !isPureSocialPreview &&
     rawMode !== 'og' &&
@@ -215,7 +568,7 @@ export default async function handler(req, res, deps) {
         sql`
           SELECT id, handle, name_ar, name_en, brand, category, price, stock_quantity, images, variants, specs
           FROM products
-          WHERE (id = ${id} OR handle = ${id} OR lower(handle) = lower(${id}))
+          WHERE (id = ${id} OR handle = ${id} OR lower(handle) = lower(${id}) OR lower(name_ar) = lower(${id}))
             AND is_active = true
           LIMIT 1
         `,
@@ -241,7 +594,7 @@ export default async function handler(req, res, deps) {
     const title = product ? `${product.name_ar} | قمر للعطور Qamar Fragrances` : 'قمر للعطور | Qamar Fragrances';
     const seo = product ? buildProductSeoData(baseUrl, product, settings, approvedReviews, requestedSize) : null;
     const desc = seo ? seo.desc : 'نؤمن أن العطر ليس مجرد رائحة، بل أثر يدوم مع كل حضور.';
-    const firstImg = seo ? seo.imgs[0] : `${baseUrl}/qamar-images/626c06f2fe557fd9.webp`;
+    const firstImg = seo ? seo.imgs[0] : `${baseUrl}/pwa/icon-512.png`;
     const canonicalUrl = seo ? seo.canonicalUrl : `${baseUrl}/ar`;
 
     res.setHeader('Cache-Control', 'public, s-maxage=3600, stale-while-revalidate=86400');
@@ -291,7 +644,7 @@ export default async function handler(req, res, deps) {
   const seoData = buildProductSeoData(baseUrl, product, settings, approvedReviews, requestedSize);
   const altTitle = product.name_en && product.name_en !== product.name_ar ? product.name_en : '';
   const pageTitle = `${product.name_ar} | قمر للعطور Qamar Fragrances`;
-  const imgAlt = `${product.name_ar}${product.brand ? ` — ${product.brand}` : ''} | قمر للعطور Qamar Fragrances`;
+  const imgAlt = `${product.name_ar}${altTitle ? ` — ${altTitle}` : ''}${product.brand ? ` — ${product.brand}` : ''} | قمر للعطور Qamar Fragrances`;
 
   let html = baseHtml;
   html = upsertHeadTag(html, /<title>[\s\S]*?<\/title>/i, `<title>${esc(pageTitle)}</title>`);
@@ -302,7 +655,9 @@ export default async function handler(req, res, deps) {
   html = upsertHeadTag(html, /<meta\s+property="og:description"[^>]*>/i, `<meta property="og:description" content="${esc(seoData.desc)}" />`);
   html = upsertHeadTag(html, /<meta\s+property="og:url"[^>]*>/i, `<meta property="og:url" content="${esc(seoData.offerUrl)}" />`);
   html = upsertHeadTag(html, /<meta\s+property="og:image"[^>]*>/i, `<meta property="og:image" content="${esc(seoData.imgs[0])}" />`);
+  html = upsertHeadTag(html, /<meta\s+property="og:image:secure_url"[^>]*>/i, `<meta property="og:image:secure_url" content="${esc(seoData.imgs[0])}" />`);
   html = upsertHeadTag(html, /<meta\s+property="og:image:alt"[^>]*>/i, `<meta property="og:image:alt" content="${esc(imgAlt)}" />`);
+  html = stripHeadTag(html, /<meta\s+property="og:image:(?:width|height|type)"[^>]*>\s*/gi);
   html = upsertHeadTag(html, /<meta\s+property="product:price:amount"[^>]*>/i, `<meta property="product:price:amount" content="${seoData.selectedPrice}" />`);
   html = upsertHeadTag(html, /<meta\s+property="product:price:currency"[^>]*>/i, `<meta property="product:price:currency" content="EGP" />`);
   html = upsertHeadTag(html, /<meta\s+name="twitter:title"[^>]*>/i, `<meta name="twitter:title" content="${esc(pageTitle)}" />`);
@@ -325,10 +680,13 @@ export default async function handler(req, res, deps) {
     ? `${seoData.selectedPrice} ج.م. (${esc(seoData.matchedLabel)})`
     : `${seoData.lowPrice} ج.م.${seoData.highPrice > seoData.lowPrice ? ` — ${seoData.highPrice} ج.م.` : ''}`;
   const contactSnippet = [settings?.address_ar, settings?.phone, settings?.email].filter(Boolean).map(esc).join(' • ');
-  const ssrRootHtml = `<div id="root"><header style="max-width:1320px;margin:0 auto;padding:16px 24px;display:flex;gap:16px;align-items:center;border-bottom:1px solid #f1f5f9;"><a href="/ar" style="font-weight:700;color:#252a31;text-decoration:none;">قمر للعطور | Qamar Fragrances</a><a href="/ar/shop" style="color:#fe9931;text-decoration:none;font-weight:600;">المتجر</a></header><main dir="rtl" style="max-width:1320px;margin:0 auto;padding:24px 16px;font-family:sans-serif;color:#252a31;"><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:32px;align-items:start;"><div>${seoData.imgs
+  const catLinkHtml = product.category
+    ? `<a href="/ar/product/${encodeURIComponent(product.category)}" style="color:#252a31;text-decoration:none;font-weight:600;">${esc(product.category.replace(/-/g, ' '))}</a>`
+    : '';
+  const ssrRootHtml = `<div id="root"><header style="max-width:1320px;margin:0 auto;padding:16px 24px;display:flex;gap:16px;align-items:center;border-bottom:1px solid #f1f5f9;"><a href="/ar" style="font-weight:700;color:#252a31;text-decoration:none;">قمر للعطور | Qamar Fragrances</a><a href="/ar/shop" style="color:#fe9931;text-decoration:none;font-weight:600;">المتجر</a>${catLinkHtml}</header><main dir="rtl" style="max-width:1320px;margin:0 auto;padding:24px 16px;font-family:sans-serif;color:#252a31;"><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:32px;align-items:start;"><div>${seoData.imgs
     .map(
       (imgUrl, idx) =>
-        `<img src="${esc(imgUrl)}" alt="${esc(idx === 0 ? imgAlt : `${product.name_ar} — صورة ${idx + 1} | قمر للعطور`)}" width="600" height="600" style="width:100%;max-width:520px;height:auto;border-radius:16px;object-fit:cover;display:${idx === 0 ? 'block' : 'inline-block'};margin-bottom:8px;" />`
+        `<img src="${esc(imgUrl)}" alt="${esc(idx === 0 ? imgAlt : `${product.name_ar} — صورة ${idx + 1} | قمر للعطور`)}" width="600" height="600" loading="${idx === 0 ? 'eager' : 'lazy'}" style="width:100%;max-width:520px;height:auto;border-radius:16px;object-fit:cover;display:${idx === 0 ? 'block' : 'inline-block'};margin-bottom:8px;" />`
     )
     .join('')}</div><div>${product.brand ? `<p style="color:#fe9931;font-weight:700;font-size:13px;margin:0 0 6px;">${esc(product.brand)}</p>` : ''}<h1 style="font-size:28px;font-weight:700;margin:0 0 12px;">${esc(product.name_ar)}</h1>${altTitle ? `<p style="color:#6b7280;margin:0 0 12px;">${esc(altTitle)}</p>` : ''}<p style="font-size:24px;font-weight:800;color:#252a31;margin:0 0 16px;">${priceDisplay}</p>${seoData.sizeLabels.length ? `<p style="margin:0 0 12px;color:#4f4335;">الأحجام المتوفرة: ${esc(seoData.sizeLabels.join(' • '))}</p>` : ''}<p style="line-height:1.7;color:#4b5563;">${esc(seoData.desc)}</p></div></div></main><footer style="max-width:1320px;margin:24px auto 0;padding:16px 24px;border-top:1px solid #f1f5f9;font-size:12px;color:#6b7280;display:flex;flex-wrap:wrap;gap:12px;justify-content:center;"><a href="/ar/contact-us">تواصل معنا</a><a href="/ar/terms">شروط الاستخدام</a><a href="/ar/privacy">سياسة الخصوصية</a><a href="/ar/refund">الاستبدال والاسترجاع</a><a href="/ar/shipping">الشحن والتوصيل</a>${contactSnippet ? `<span>${contactSnippet}</span>` : ''}</footer></div>`;
 

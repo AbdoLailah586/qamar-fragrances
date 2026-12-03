@@ -220,9 +220,11 @@ export const ProductDetails: React.FC = () => {
                   src={img}
                   alt={
                     activeImgIdx === idx
-                      ? `${product.name_ar}${product.brand ? ` — ${product.brand}` : ''} | قمر للعطور Qamar Fragrances`
-                      : `${product.name_ar} — صورة ${idx + 1} | قمر للعطور`
+                      ? `${product.name_ar}${product.name_en && product.name_en !== product.name_ar ? ` — ${product.name_en}` : ''}${product.brand ? ` — ${product.brand}` : ''} | قمر للعطور Qamar Fragrances`
+                      : `${product.name_ar}${product.name_en && product.name_en !== product.name_ar ? ` ${product.name_en}` : ''} — صورة ${idx + 1} | قمر للعطور Qamar Fragrances`
                   }
+                  loading={idx === 0 ? 'eager' : 'lazy'}
+                  decoding="async"
                   draggable={false}
                   onDragStart={e => e.preventDefault()}
                   onContextMenu={e => e.preventDefault()}

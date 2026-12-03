@@ -1,6 +1,6 @@
 import React from 'react';
 import { ChevronLeft, LayoutGrid, ShoppingBag } from 'lucide-react';
-import { useStore } from '../context/StoreContext';
+import { buildShopPath, useStore } from '../context/StoreContext';
 import { CollectionStripSkeleton } from '../components/Skeletons';
 import { toArabicDigits } from '../utils/arabicNumbers';
 
@@ -21,14 +21,18 @@ export const Categories: React.FC = () => {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => navigate('shop', { category: 'all', search: '' })}
+        <a
+          href="/ar/shop"
+          onClick={e => {
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+            e.preventDefault();
+            navigate('shop', { category: 'all', search: '' });
+          }}
           className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#fe9931] hover:bg-[#e88722] text-white text-xs sm:text-sm font-bold shadow-xs transition active:scale-95"
         >
           <ShoppingBag className="w-4 h-4" />
           <span>عرض جميع المنتجات</span>
-        </button>
+        </a>
       </div>
 
       {isCatalogLoading && collections.length === 0 ? (
@@ -37,18 +41,23 @@ export const Categories: React.FC = () => {
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 md:gap-6">
           {collections.map((col, idx) => {
             const count = Number(col.products_count ?? 0);
+            const colHref = buildShopPath({ category: col.handle });
             return (
-              <button
+              <a
                 key={col.id}
-                type="button"
+                href={colHref}
                 style={{ animationDelay: `${Math.min(idx, 10) * 45}ms` }}
-                onClick={() => navigate('shop', { category: col.handle, search: '' })}
+                onClick={e => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                  e.preventDefault();
+                  navigate('shop', { category: col.handle, search: '' });
+                }}
                 className="qamar-card-reveal group relative rounded-2xl overflow-hidden bg-white border border-gray-100 shadow-sm hover:shadow-xl hover:-translate-y-1 transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] text-right flex flex-col focus:outline-none"
               >
                 <div className="relative aspect-[4/3] w-full overflow-hidden bg-gray-100">
                   <img
                     src={col.image || '/qamar-images/626c06f2fe557fd9.webp'}
-                    alt={col.title}
+                    alt={`${col.title} | قمر للعطور Qamar Fragrances`}
                     loading="lazy"
                     decoding="async"
                     className="w-full h-full object-cover will-change-transform group-hover:scale-[1.07] transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)]"
@@ -80,7 +89,7 @@ export const Categories: React.FC = () => {
                     <ChevronLeft className="w-4 h-4" />
                   </span>
                 </div>
-              </button>
+              </a>
             );
           })}
         </div>

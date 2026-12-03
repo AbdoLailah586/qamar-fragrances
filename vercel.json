@@ -69,6 +69,132 @@
       "destination": "/api/og-product?id=:id&mode=ssr"
     },
     {
+      "source": "/ar/product/:category/:id",
+      "destination": "/api/og-product?category=:category&id=:id&mode=legacy"
+    },
+    {
+      "source": "/en/product/:category/:id",
+      "destination": "/api/og-product?category=:category&id=:id&mode=legacy"
+    },
+    {
+      "source": "/product/:category/:id",
+      "destination": "/api/og-product?category=:category&id=:id&mode=legacy"
+    },
+    {
+      "source": "/ar/product/:category",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(facebookexternalhit|Facebot|Meta-ExternalFetcher|Meta-ExternalAgent|Twitterbot|LinkedInBot|TelegramBot|Slackbot|Discordbot|Pinterestbot).*|^WhatsApp/.*"
+        }
+      ],
+      "destination": "/api/og-product?category=:category&mode=og"
+    },
+    {
+      "source": "/ar/product/:category",
+      "destination": "/api/og-product?category=:category&mode=site"
+    },
+    {
+      "source": "/en/product/:category",
+      "destination": "/api/og-product?category=:category&mode=site"
+    },
+    {
+      "source": "/product/:category",
+      "destination": "/api/og-product?category=:category&mode=site"
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(facebookexternalhit|Facebot|Meta-ExternalFetcher|Meta-ExternalAgent|Twitterbot|LinkedInBot|TelegramBot|Slackbot|Discordbot|Pinterestbot).*|^WhatsApp/.*"
+        }
+      ],
+      "destination": "/api/og-product?route=home&mode=og"
+    },
+    {
+      "source": "/ar",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(facebookexternalhit|Facebot|Meta-ExternalFetcher|Meta-ExternalAgent|Twitterbot|LinkedInBot|TelegramBot|Slackbot|Discordbot|Pinterestbot).*|^WhatsApp/.*"
+        }
+      ],
+      "destination": "/api/og-product?route=home&mode=og"
+    },
+    {
+      "source": "/en",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(facebookexternalhit|Facebot|Meta-ExternalFetcher|Meta-ExternalAgent|Twitterbot|LinkedInBot|TelegramBot|Slackbot|Discordbot|Pinterestbot).*|^WhatsApp/.*"
+        }
+      ],
+      "destination": "/api/og-product?route=home&mode=og"
+    },
+    {
+      "source": "/ar/shop",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(facebookexternalhit|Facebot|Meta-ExternalFetcher|Meta-ExternalAgent|Twitterbot|LinkedInBot|TelegramBot|Slackbot|Discordbot|Pinterestbot).*|^WhatsApp/.*"
+        }
+      ],
+      "destination": "/api/og-product?route=shop&mode=og"
+    },
+    {
+      "source": "/ar/categories",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(facebookexternalhit|Facebot|Meta-ExternalFetcher|Meta-ExternalAgent|Twitterbot|LinkedInBot|TelegramBot|Slackbot|Discordbot|Pinterestbot).*|^WhatsApp/.*"
+        }
+      ],
+      "destination": "/api/og-product?route=categories&mode=og"
+    },
+    {
+      "source": "/",
+      "destination": "/api/og-product?route=home&mode=site"
+    },
+    {
+      "source": "/ar",
+      "destination": "/api/og-product?route=home&mode=site"
+    },
+    {
+      "source": "/en",
+      "destination": "/api/og-product?route=home&mode=site"
+    },
+    {
+      "source": "/ar/shop",
+      "destination": "/api/og-product?route=shop&mode=site"
+    },
+    {
+      "source": "/en/shop",
+      "destination": "/api/og-product?route=shop&mode=site"
+    },
+    {
+      "source": "/shop",
+      "destination": "/api/og-product?route=shop&mode=site"
+    },
+    {
+      "source": "/ar/categories",
+      "destination": "/api/og-product?route=categories&mode=site"
+    },
+    {
+      "source": "/en/categories",
+      "destination": "/api/og-product?route=categories&mode=site"
+    },
+    {
+      "source": "/categories",
+      "destination": "/api/og-product?route=categories&mode=site"
+    },
+    {
       "source": "/((?!api/|assets/|qamar-images/|pwa/|sw\\.js$|manifest\\.webmanifest$|offline\\.html$|robots\\.txt$|sitemap\\.xml$|meta-feed\\.csv$|meta-feed\\.xml$|google-merchant-feed\\.xml$).*)",
       "destination": "/index.html"
     }

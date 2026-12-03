@@ -20,6 +20,14 @@ export const ProductCard: React.FC<Props> = React.memo(({ product, index = 0 }) 
   const primaryImage = product.images?.[0] || '/qamar-images/626c06f2fe557fd9.webp';
   const secondaryImage =
     product.images?.[1] && product.images[1] !== primaryImage ? product.images[1] : null;
+  const productHref = `/ar/product/all/${encodeURIComponent(product.handle || product.id)}`;
+  const enTitle = product.name_en && product.name_en !== product.name_ar ? ` — ${product.name_en}` : '';
+  const imgAlt = `${product.name_ar}${enTitle}${product.brand ? ` — ${product.brand}` : ''} | قمر للعطور Qamar Fragrances`;
+  const handleProductNav = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    openProduct(product);
+  };
 
   return (
     <div
@@ -28,16 +36,16 @@ export const ProductCard: React.FC<Props> = React.memo(({ product, index = 0 }) 
     >
       <div>
         <div className="relative aspect-square w-full overflow-hidden rounded-xl bg-[#f8f9fa] border border-gray-100">
-          <button
-            type="button"
-            onClick={() => openProduct(product)}
+          <a
+            href={productHref}
+            onClick={handleProductNav}
             className="w-full h-full block focus:outline-none relative overflow-hidden"
           >
             {/* Primary studio image: fades smoothly to second image if available, otherwise zooms fluidly */}
             <img
               src={primaryImage}
-              alt={`${product.name_ar}${product.brand ? ` — ${product.brand}` : ''} | قمر للعطور Qamar Fragrances`}
-              loading="lazy"
+              alt={imgAlt}
+              loading={index < 4 ? 'eager' : 'lazy'}
               decoding="async"
               draggable={false}
               onDragStart={e => e.preventDefault()}
@@ -54,7 +62,7 @@ export const ProductCard: React.FC<Props> = React.memo(({ product, index = 0 }) 
             {secondaryImage && (
               <img
                 src={secondaryImage}
-                alt={`${product.name_ar} — صورة إضافية`}
+                alt={`${product.name_ar}${enTitle} — زجاجة العطر | قمر للعطور Qamar Fragrances`}
                 loading="lazy"
                 decoding="async"
                 draggable={false}
@@ -65,7 +73,7 @@ export const ProductCard: React.FC<Props> = React.memo(({ product, index = 0 }) 
               />
             )}
             <WatermarkOverlay compact />
-          </button>
+          </a>
 
           {secondaryImage && (
             <div className="pointer-events-none absolute bottom-2 right-2 flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/85 backdrop-blur-sm shadow-xs opacity-75 group-hover:opacity-100 transition-opacity duration-300">
@@ -98,15 +106,15 @@ export const ProductCard: React.FC<Props> = React.memo(({ product, index = 0 }) 
           ) : null}
         </div>
 
-        <button
-          type="button"
-          onClick={() => openProduct(product)}
-          className="w-full text-right mt-2.5 md:mt-3 focus:outline-none"
+        <a
+          href={productHref}
+          onClick={handleProductNav}
+          className="block w-full text-right mt-2.5 md:mt-3 focus:outline-none"
         >
           <h3 className="text-[13px] md:text-[15px] font-semibold md:font-medium text-[#252a31] line-clamp-2 min-h-[38px] md:min-h-[42px] leading-snug group-hover:text-[#b45309] transition-colors duration-300">
             {product.name_ar}
           </h3>
-        </button>
+        </a>
 
         <div className="mt-1 md:mt-1.5 mb-2.5 md:mb-3 flex items-center gap-2">
           <span className="text-[14px] md:text-[16px] font-bold text-[#252a31]">
@@ -121,13 +129,13 @@ export const ProductCard: React.FC<Props> = React.memo(({ product, index = 0 }) 
       </div>
 
       {hasMultipleVariants ? (
-        <button
-          type="button"
-          onClick={() => openProduct(product)}
-          className="w-full py-2 md:py-2.5 px-3 md:px-4 rounded-full border border-gray-300 text-xs md:text-sm font-semibold md:font-medium text-[#252a31] hover:border-[#b45309] hover:text-[#b45309] active:scale-[0.98] transition-all duration-200 text-center"
+        <a
+          href={productHref}
+          onClick={handleProductNav}
+          className="block w-full py-2 md:py-2.5 px-3 md:px-4 rounded-full border border-gray-300 text-xs md:text-sm font-semibold md:font-medium text-[#252a31] hover:border-[#b45309] hover:text-[#b45309] active:scale-[0.98] transition-all duration-200 text-center"
         >
           حدد اختيارك
-        </button>
+        </a>
       ) : (
         <button
           type="button"

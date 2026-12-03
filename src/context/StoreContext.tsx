@@ -165,7 +165,12 @@ export function parseUrlRoute(rawPathname?: string, rawSearch?: string): RouteSt
     return { tab: 'product', category: 'all', search: '', page: 1, filters: { ...DEFAULT_SHOP_FILTERS }, productHandle: handle };
   }
   if (pathname.startsWith('/product/')) {
-    const col = pathname.slice('/product/'.length);
+    const restPath = pathname.slice('/product/'.length);
+    const parts = restPath.split('/').filter(Boolean);
+    if (parts.length >= 2) {
+      return { tab: 'product', category: 'all', search: '', page: 1, filters: { ...DEFAULT_SHOP_FILTERS }, productHandle: parts.slice(1).join('/') };
+    }
+    const col = parts[0] || '';
     if (col && col !== 'all') return { tab: 'shop', category: col, search: '', page, filters };
   }
   if (pathname === '/contact-us' || pathname === '/contact') return { tab: 'contact', category: 'all', search: '', page: 1, filters: { ...DEFAULT_SHOP_FILTERS } };
@@ -551,14 +556,27 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       refund: 'سياسة الاستبدال والاسترجاع | قمر للعطور',
       shipping: 'سياسة الشحن والتوصيل | قمر للعطور'
     };
+    const seoPath =
+      currentTab === 'home'
+        ? '/ar'
+        : currentTab === 'shop'
+          ? buildShopPath({ category: selectedCategory, search: searchQuery, page: shopPage, filters: shopFilters })
+          : currentTab === 'categories'
+            ? '/ar/categories'
+            : window.location.pathname;
+    const ogSiteImg =
+      settings.logo_url && !settings.logo_url.endsWith('626c06f2fe557fd9.webp')
+        ? settings.logo_url
+        : '/pwa/icon-512.png';
     applyPageSeo({
       title: titles[currentTab] || 'قمر للعطور | Qamar Fragrances',
       description: settings.tagline_ar || 'عطور محاكاة بجودة مطابقة للأوريجينال - قمر للعطور',
-      image: settings.logo_url || '/qamar-images/626c06f2fe557fd9.webp',
+      path: seoPath,
+      image: ogSiteImg,
       jsonLd: currentTab === 'home' ? buildStoreJsonLd(origin, settings) : undefined
     });
     applyGoogleSiteVerificationMeta(settings.gsc_verification_token);
-  }, [currentTab, selectedCategory, settings]);
+  }, [currentTab, selectedCategory, searchQuery, shopPage, shopFilters, settings]);
 
   const [consentTick, setConsentTick] = useState(0);
   useEffect(() => {

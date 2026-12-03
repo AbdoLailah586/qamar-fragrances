@@ -26,7 +26,7 @@ export default async function handler(req, res) {
     try {
       const sql = neon(process.env.DATABASE_URL);
       const [pRows, cRows] = await Promise.all([
-        sql`SELECT id, handle, name_ar, name_en, brand, category, images, updated_at FROM products WHERE is_active = true ORDER BY shop_order ASC, created_at DESC LIMIT 1000`,
+        sql`SELECT id, handle, name_ar, name_en, brand, category, images, updated_at FROM products WHERE is_active = true ORDER BY shop_order ASC, created_at DESC LIMIT 2000`,
         sql`SELECT handle, title, image FROM collections WHERE is_visible = true ORDER BY sort_order ASC`
       ]);
       products = pRows || [];
@@ -35,7 +35,18 @@ export default async function handler(req, res) {
   }
 
   const staticPaths = [
-    { path: '/ar', priority: '1.0', changefreq: 'daily' },
+    {
+      path: '/ar',
+      priority: '1.0',
+      changefreq: 'daily',
+      images: [
+        {
+          loc: `${baseUrl}/pwa/icon-512.png`,
+          title: 'شعار قمر للعطور | Qamar Fragrances',
+          caption: 'قمر للعطور Qamar Fragrances — عطور محاكاة فاخرة في مصر'
+        }
+      ]
+    },
     { path: '/ar/shop', priority: '0.9', changefreq: 'daily' },
     { path: '/ar/categories', priority: '0.85', changefreq: 'weekly' },
     { path: '/ar/contact-us', priority: '0.6', changefreq: 'monthly' },
@@ -50,7 +61,16 @@ export default async function handler(req, res) {
       p => `  <url>
     <loc>${escXml(`${baseUrl}${p.path}`)}</loc>
     <changefreq>${p.changefreq}</changefreq>
-    <priority>${p.priority}</priority>
+    <priority>${p.priority}</priority>${(p.images || [])
+      .map(
+        img => `
+    <image:image>
+      <image:loc>${escXml(img.loc)}</image:loc>
+      <image:title>${escXml(img.title)}</image:title>
+      <image:caption>${escXml(img.caption)}</image:caption>
+    </image:image>`
+      )
+      .join('')}
   </url>`
     ),
     ...collections.map(c => {
@@ -63,16 +83,18 @@ export default async function handler(req, res) {
         ? `
     <image:image>
       <image:loc>${escXml(img)}</image:loc>
-      <image:title>${escXml(c.title)}</image:title>
+      <image:title>${escXml(`${c.title} | قمر للعطور Qamar Fragrances`)}</image:title>
     </image:image>`
         : ''
     }
   </url>`;
     }),
     ...products.map(p => {
-      const imgs = (Array.isArray(p.images) ? p.images : []).slice(0, 3).map(src => toFullUrl(baseUrl, src)).filter(Boolean);
+      const imgs = (Array.isArray(p.images) ? p.images : []).slice(0, 10).map(src => toFullUrl(baseUrl, src)).filter(Boolean);
       const lastmod = p.updated_at ? new Date(p.updated_at).toISOString().split('T')[0] : undefined;
-      const caption = `${p.name_ar}${p.name_en && p.name_en !== p.name_ar ? ` — ${p.name_en}` : ''}${p.brand ? ` (${p.brand})` : ''} — متوفر في قمر للعطور Qamar Fragrances مصر`;
+      const enPart = p.name_en && p.name_en !== p.name_ar ? ` — ${p.name_en}` : '';
+      const imgTitle = `${p.name_ar}${enPart}${p.brand ? ` — ${p.brand}` : ''} | قمر للعطور Qamar Fragrances`;
+      const caption = `${p.name_ar}${enPart}${p.brand ? ` (${p.brand})` : ''} — متوفر في قمر للعطور Qamar Fragrances مصر`;
       return `  <url>
     <loc>${escXml(`${baseUrl}/ar/product/all/${encodeURIComponent(p.handle || p.id)}`)}</loc>${
       lastmod ? `\n    <lastmod>${lastmod}</lastmod>` : ''
@@ -83,7 +105,7 @@ export default async function handler(req, res) {
         img => `
     <image:image>
       <image:loc>${escXml(img)}</image:loc>
-      <image:title>${escXml(p.name_ar)}</image:title>
+      <image:title>${escXml(imgTitle)}</image:title>
       <image:caption>${escXml(caption)}</image:caption>
     </image:image>`
       )
