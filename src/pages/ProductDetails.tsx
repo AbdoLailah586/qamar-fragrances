@@ -99,6 +99,13 @@ export const ProductDetails: React.FC = () => {
       path: `/ar/product/all/${encodeURIComponent(product.handle)}`,
       image: product.images?.[0],
       type: 'product',
+      productMeta: {
+        id: product.id,
+        brand: product.brand || 'Qamar Fragrances',
+        availability: product.in_stock === false ? 'out of stock' : 'in stock',
+        priceAmount: Number(matchedVariant?.price ?? product.price ?? 0),
+        priceCurrency: 'EGP'
+      },
       jsonLd: buildProductJsonLd(origin, product, settings, reviews, matchedVariant, notesEntry)
     });
   }, [product, settings, reviews, selectedVariantIdx, notesEntry]);

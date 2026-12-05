@@ -173,6 +173,7 @@ function buildProductSeoData(baseUrl, product, settings, approvedReviews, reques
     url: canonicalUrl,
     mainEntityOfPage: canonicalUrl,
     description: desc,
+    productID: product.id,
     sku: details.sku || product.id,
     image: imgs,
     brand: { '@type': 'Brand', name: product.brand || 'Qamar Fragrances' },
@@ -713,8 +714,12 @@ export default async function handler(req, res, deps) {
   html = upsertHeadTag(html, /<meta\s+property="og:image:secure_url"[^>]*>/i, `<meta property="og:image:secure_url" content="${esc(seoData.imgs[0])}" />`);
   html = upsertHeadTag(html, /<meta\s+property="og:image:alt"[^>]*>/i, `<meta property="og:image:alt" content="${esc(imgAlt)}" />`);
   html = stripHeadTag(html, /<meta\s+property="og:image:(?:width|height|type)"[^>]*>\s*/gi);
+  html = upsertHeadTag(html, /<meta\s+property="product:brand"[^>]*>/i, `<meta property="product:brand" content="${esc(product.brand || 'Qamar Fragrances')}" />`);
+  html = upsertHeadTag(html, /<meta\s+property="product:availability"[^>]*>/i, `<meta property="product:availability" content="${seoData.inStock ? 'in stock' : 'out of stock'}" />`);
+  html = upsertHeadTag(html, /<meta\s+property="product:condition"[^>]*>/i, `<meta property="product:condition" content="new" />`);
   html = upsertHeadTag(html, /<meta\s+property="product:price:amount"[^>]*>/i, `<meta property="product:price:amount" content="${seoData.selectedPrice}" />`);
   html = upsertHeadTag(html, /<meta\s+property="product:price:currency"[^>]*>/i, `<meta property="product:price:currency" content="EGP" />`);
+  html = upsertHeadTag(html, /<meta\s+property="product:retailer_item_id"[^>]*>/i, `<meta property="product:retailer_item_id" content="${esc(product.id)}" />`);
   html = upsertHeadTag(html, /<meta\s+name="twitter:title"[^>]*>/i, `<meta name="twitter:title" content="${esc(pageTitle)}" />`);
   html = upsertHeadTag(html, /<meta\s+name="twitter:description"[^>]*>/i, `<meta name="twitter:description" content="${esc(seoData.desc)}" />`);
   html = upsertHeadTag(html, /<meta\s+name="twitter:image"[^>]*>/i, `<meta name="twitter:image" content="${esc(seoData.imgs[0])}" />`);

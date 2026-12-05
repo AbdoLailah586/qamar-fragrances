@@ -183,7 +183,11 @@ export default async function handler(req, res, deps) {
       google_product_category: isHomeCategory
         ? 'Home & Garden > Decor > Home Fragrance'
         : 'Health & Beauty > Personal Care > Cosmetics > Perfume & Cologne',
-      product_type: format === 'google' ? resolveGoogleProductType(p.category, baseName, isSingleItem) : '',
+      product_type:
+        format === 'google'
+          ? resolveGoogleProductType(p.category, baseName, isSingleItem)
+          : String(p.category || '').replace(/-/g, ' ').trim(),
+      custom_label_0: String(p.category || '').trim(),
       shipping_price: `${defaultShippingFee.toFixed(2)} EGP`
     };
     if ((format === 'google' || format === 'xml') && vars.length > 1) {
@@ -264,7 +268,7 @@ export default async function handler(req, res, deps) {
         <g:country>EG</g:country>
         <g:price>${escXml(item.shipping_price)}</g:price>
       </g:shipping>
-      <g:google_product_category>${escXml(item.google_product_category)}</g:google_product_category>${item.product_type ? `\n      <g:product_type>${escXml(item.product_type)}</g:product_type>` : ''}
+      <g:google_product_category>${escXml(item.google_product_category)}</g:google_product_category>${item.product_type ? `\n      <g:product_type>${escXml(item.product_type)}</g:product_type>` : ''}${item.custom_label_0 ? `\n      <g:custom_label_0>${escXml(item.custom_label_0)}</g:custom_label_0>` : ''}
     </item>`
       )
       .join('\n');
@@ -281,7 +285,7 @@ ${itemsXml}
 </rss>`);
   }
 
-  const headerRow = 'id,title,description,availability,condition,price,link,image_link,additional_image_link,brand,google_product_category,sale_price';
+  const headerRow = 'id,title,description,availability,condition,price,link,image_link,additional_image_link,brand,google_product_category,sale_price,product_type,custom_label_0';
   const csvRows = normalized.map(item =>
     [
       item.id,
@@ -295,7 +299,9 @@ ${itemsXml}
       item.additional_images.join(','),
       item.brand,
       item.google_product_category,
-      item.sale_price || ''
+      item.sale_price || '',
+      item.product_type || '',
+      item.custom_label_0 || ''
     ]
       .map(escCsv)
       .join(',')

@@ -7,6 +7,13 @@ export interface PageSeoPayload {
   path?: string;
   image?: string;
   type?: 'website' | 'product';
+  productMeta?: {
+    id: string;
+    brand?: string;
+    availability?: 'in stock' | 'out of stock';
+    priceAmount?: number;
+    priceCurrency?: string;
+  };
   jsonLd?: Record<string, any> | Record<string, any>[];
 }
 
@@ -69,6 +76,16 @@ export function applyPageSeo(payload: PageSeoPayload) {
   upsertMeta('name', 'twitter:title', payload.title);
   upsertMeta('name', 'twitter:description', payload.description);
   upsertMeta('name', 'twitter:image', imageUrl);
+  if (payload.type === 'product' && payload.productMeta?.id) {
+    upsertMeta('property', 'product:retailer_item_id', payload.productMeta.id);
+    upsertMeta('property', 'product:brand', payload.productMeta.brand || 'Qamar Fragrances');
+    upsertMeta('property', 'product:availability', payload.productMeta.availability || 'in stock');
+    upsertMeta('property', 'product:condition', 'new');
+    if (Number.isFinite(Number(payload.productMeta.priceAmount))) {
+      upsertMeta('property', 'product:price:amount', String(payload.productMeta.priceAmount));
+      upsertMeta('property', 'product:price:currency', payload.productMeta.priceCurrency || 'EGP');
+    }
+  }
   upsertJsonLd(payload.jsonLd);
 }
 
@@ -150,6 +167,7 @@ export function buildProductJsonLd(
     url: productUrl,
     mainEntityOfPage: productUrl,
     description: richDescription,
+    productID: product.id,
     sku: product.sku || product.id,
     image: imgs,
     brand: {

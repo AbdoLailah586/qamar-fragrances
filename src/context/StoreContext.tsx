@@ -439,6 +439,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     /(googlebot|google-inspectiontool|adsbot-google|googleother|bingbot|applebot)/i.test(navigator.userAgent || '');
 
   const lastTrackedProductIdRef = React.useRef<string>('');
+  const lastTrackedPixelPageRef = React.useRef<string>('');
+  const lastTrackedPixelViewRef = React.useRef<string>('');
+  const lastTrackedPixelCheckoutRef = React.useRef<string>('');
+  const lastTrackedPixelSearchRef = React.useRef<string>('');
+  const lastTrackedGaPageRef = React.useRef<string>('');
+  const lastTrackedGaViewRef = React.useRef<string>('');
   useEffect(() => {
     if (currentTab !== 'product' || !selectedProduct?.id) return;
     setRecentlyViewedIds(prev => {
@@ -468,18 +474,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
       })
       .catch(() => {});
-    trackMetaEvent('ViewContent', {
-      content_ids: [selectedProduct.id],
-      content_name: selectedProduct.name_ar,
-      content_type: 'product',
-      value: Number(selectedProduct.price || 0),
-      currency: 'EGP'
-    });
-    trackGa4Event('view_item', {
-      currency: 'EGP',
-      value: Number(selectedProduct.price || 0),
-      items: [{ item_id: selectedProduct.id, item_name: selectedProduct.name_ar, item_category: selectedProduct.category, price: Number(selectedProduct.price || 0) }]
-    });
   }, [currentTab, selectedProduct?.id, selectedProduct?.name_ar, selectedProduct?.price, selectedProduct?.category, selectedProduct?.handle, selectedProduct?.images, sessionId, account?.id, account?.name, account?.phone, account?.email, visitorAttribution]);
 
   // Persist cart & sync active cart
@@ -590,33 +584,76 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const activePixelId = settings.meta_pixel_enabled !== false ? normalizeMetaPixelId(settings.meta_pixel_id) : '';
   const activeGa4Id = settings.ga4_enabled !== false ? normalizeGa4Id(settings.ga4_measurement_id) : '';
   useEffect(() => {
-    if (currentTab === 'admin') return;
-    if (activePixelId && hasMarketingConsent()) {
-      if (initMetaPixel(activePixelId)) {
+    if (currentTab === 'admin' || isSearchCrawlerSession) return;
+    const routeKey = `${currentTab}:${selectedProduct?.id || ''}:${selectedCategory}`;
+    if (currentTab !== 'checkout') lastTrackedPixelCheckoutRef.current = '';
+
+    if (activePixelId && hasMarketingConsent() && initMetaPixel(activePixelId)) {
+      const pixelRouteKey = `${activePixelId}:${routeKey}`;
+      if (lastTrackedPixelPageRef.current !== pixelRouteKey) {
+        lastTrackedPixelPageRef.current = pixelRouteKey;
         trackMetaEvent('PageView');
-        if (currentTab === 'checkout' && cart.length > 0) {
-          trackMetaEvent('InitiateCheckout', {
-            content_ids: cart.map(c => c.product.id),
-            num_items: cart.reduce((s, c) => s + c.quantity, 0),
-            value: cart.reduce((s, c) => s + c.unitPrice * c.quantity, 0),
+      }
+      if (currentTab === 'product' && selectedProduct?.id) {
+        const viewKey = `${activePixelId}:${selectedProduct.id}`;
+        if (lastTrackedPixelViewRef.current !== viewKey) {
+          lastTrackedPixelViewRef.current = viewKey;
+          trackMetaEvent('ViewContent', {
+            content_ids: [selectedProduct.id],
+            content_name: selectedProduct.name_ar,
+            content_type: 'product',
+            contents: [{ id: selectedProduct.id, quantity: 1, item_price: Number(selectedProduct.price || 0) }],
+            value: Number(selectedProduct.price || 0),
             currency: 'EGP'
           });
         }
       }
+      const trimmedQuery = searchQuery.trim();
+      if (currentTab === 'shop' && trimmedQuery.length >= 2) {
+        const searchKey = `${activePixelId}:${trimmedQuery}`;
+        if (lastTrackedPixelSearchRef.current !== searchKey) {
+          lastTrackedPixelSearchRef.current = searchKey;
+          trackMetaEvent('Search', { search_string: trimmedQuery });
+        }
+      }
+      if (currentTab === 'checkout' && cart.length > 0 && lastTrackedPixelCheckoutRef.current !== activePixelId) {
+        lastTrackedPixelCheckoutRef.current = activePixelId;
+        trackMetaEvent('InitiateCheckout', {
+          content_ids: cart.map(c => c.product.id),
+          content_type: 'product',
+          contents: cart.map(c => ({ id: c.product.id, quantity: c.quantity, item_price: c.unitPrice })),
+          num_items: cart.reduce((s, c) => s + c.quantity, 0),
+          value: cart.reduce((s, c) => s + c.unitPrice * c.quantity, 0),
+          currency: 'EGP'
+        });
+      }
     }
-    if (activeGa4Id && hasAnalyticsConsent()) {
-      if (initGa4(activeGa4Id)) {
+    if (activeGa4Id && hasAnalyticsConsent() && initGa4(activeGa4Id)) {
+      const gaRouteKey = `${activeGa4Id}:${routeKey}`;
+      if (lastTrackedGaPageRef.current !== gaRouteKey) {
+        lastTrackedGaPageRef.current = gaRouteKey;
         trackGa4Event('page_view', { page_path: window.location.pathname });
-        if (currentTab === 'checkout' && cart.length > 0) {
-          trackGa4Event('begin_checkout', {
+      }
+      if (currentTab === 'product' && selectedProduct?.id) {
+        const gaViewKey = `${activeGa4Id}:${selectedProduct.id}`;
+        if (lastTrackedGaViewRef.current !== gaViewKey) {
+          lastTrackedGaViewRef.current = gaViewKey;
+          trackGa4Event('view_item', {
             currency: 'EGP',
-            value: cart.reduce((s, c) => s + c.unitPrice * c.quantity, 0),
-            items: cart.map(c => ({ item_id: c.product.id, item_name: c.product.name_ar, price: c.unitPrice, quantity: c.quantity }))
+            value: Number(selectedProduct.price || 0),
+            items: [{ item_id: selectedProduct.id, item_name: selectedProduct.name_ar, item_category: selectedProduct.category, price: Number(selectedProduct.price || 0) }]
           });
         }
       }
+      if (currentTab === 'checkout' && cart.length > 0) {
+        trackGa4Event('begin_checkout', {
+          currency: 'EGP',
+          value: cart.reduce((s, c) => s + c.unitPrice * c.quantity, 0),
+          items: cart.map(c => ({ item_id: c.product.id, item_name: c.product.name_ar, price: c.unitPrice, quantity: c.quantity }))
+        });
+      }
     }
-  }, [activePixelId, activeGa4Id, currentTab, selectedProduct?.id, selectedCategory, consentTick]);
+  }, [activePixelId, activeGa4Id, currentTab, selectedProduct?.id, selectedProduct?.name_ar, selectedProduct?.price, selectedProduct?.category, selectedCategory, searchQuery, cart.length, consentTick]);
 
   useEffect(() => { writeStoredJson('qamar_wishlist', wishlist); }, [wishlist]);
 
@@ -802,10 +839,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
     setIsCartOpen(true);
     neonDb.trackActivity({ sessionId, customerId: account?.id, actionType: 'add_to_cart', targetId: product.id, metadata: { size } }).catch(() => {});
+    if (activePixelId && hasMarketingConsent()) initMetaPixel(activePixelId);
     trackMetaEvent('AddToCart', {
       content_ids: [product.id],
       content_name: product.name_ar,
       content_type: 'product',
+      contents: [{ id: product.id, quantity, item_price: unitPrice }],
       value: unitPrice * quantity,
       currency: 'EGP'
     });
@@ -830,10 +869,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
       return [...prev, { product, quantity, selectedSize: size, variantId, unitPrice }];
     });
+    if (activePixelId && hasMarketingConsent()) initMetaPixel(activePixelId);
     trackMetaEvent('AddToCart', {
       content_ids: [product.id],
       content_name: product.name_ar,
       content_type: 'product',
+      contents: [{ id: product.id, quantity, item_price: unitPrice }],
       value: unitPrice * quantity,
       currency: 'EGP'
     });
@@ -896,8 +937,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       invoice_number: `INV-${resolvedNumber.replace(/^QMR-/, '')}`,
       checkout_url: checkoutUrl
     };
+    if (activePixelId && hasMarketingConsent()) initMetaPixel(activePixelId);
     trackMetaEvent('Purchase', {
       content_ids: order.items.map(i => i.product.id),
+      content_type: 'product',
+      contents: order.items.map(i => ({ id: i.product.id, quantity: i.quantity, item_price: i.unitPrice })),
       num_items: order.items.reduce((s, i) => s + i.quantity, 0),
       value: Number(order.total || 0),
       currency: 'EGP',

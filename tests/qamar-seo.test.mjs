@@ -213,5 +213,20 @@ describe('WhatsApp Site Preview, Unified Canonicals, Legacy 301 & Image SEO', ()
     assert.match(res.body, /عطر بيربوس أمواج/);
     assert.match(res.body, /افتتاحية العطر:/);
     assert.match(res.body, /"url":"https:\/\/qamar-fragrances\.com\/ar\/product\/all\/Purpose%20Amouage"/);
+    assert.match(res.body, /property="product:retailer_item_id" content="p-purpose"/);
+    assert.match(res.body, /property="product:availability" content="in stock"/);
+    assert.match(res.body, /"productID":"p-purpose"/);
+  });
+
+  test('Meta Pixel ViewContent, Catalog event matching, and facebookcatalog crawler access are properly wired', async () => {
+    const edgeShield = await import(pathToFileURL(resolve(ROOT, 'lib/edgeShield.js')).href);
+    assert.equal(edgeShield.isVerifiedGoodCrawlerUa('facebookcatalog/1.0'), true);
+    assert.equal(edgeShield.isBotOrLoadToolUa('facebookcatalog/1.0'), false);
+
+    const storeCtxSrc = readFileSync(resolve(ROOT, 'src/context/StoreContext.tsx'), 'utf8');
+    assert.match(storeCtxSrc, /lastTrackedPixelViewRef/);
+    assert.match(storeCtxSrc, /trackMetaEvent\('InitiateCheckout'[\s\S]*?content_type:\s*'product'/);
+    assert.match(storeCtxSrc, /trackMetaEvent\('Purchase'[\s\S]*?content_type:\s*'product'/);
+    assert.match(storeCtxSrc, /trackMetaEvent\('Search'/);
   });
 });
