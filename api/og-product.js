@@ -59,6 +59,7 @@ const FALLBACK_SHELL_HTML = `<!doctype html>
     <title>قمر للعطور | Qamar Fragrances</title>
     <meta name="description" content="متجر قمر للعطور (Qamar Fragrances) — عطور محاكاة بجودة مطابقة للأوريجينال في مصر." />
     <meta name="robots" content="index, follow, max-image-preview:large" />
+    <meta name="facebook-domain-verification" content="iwz1wcqabub8v34pz4gn4jqqfwb7pr" />
   </head>
   <body class="bg-[#FCFCFD] text-[#4f4335] antialiased">
     <div id="root"></div>
@@ -552,6 +553,7 @@ export default async function handler(req, res, deps) {
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="UTF-8" />
+  <meta name="facebook-domain-verification" content="iwz1wcqabub8v34pz4gn4jqqfwb7pr" />
   <title>${esc(siteData.pageTitle)}</title>
   <link rel="canonical" href="${esc(siteData.canonicalUrl)}" />
   <meta name="description" content="${esc(siteData.desc)}" />
@@ -648,6 +650,7 @@ export default async function handler(req, res, deps) {
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="UTF-8" />
+  <meta name="facebook-domain-verification" content="iwz1wcqabub8v34pz4gn4jqqfwb7pr" />
   <title>${esc(title)}</title>
   <link rel="canonical" href="${esc(canonicalUrl)}" />
   <meta name="description" content="${esc(desc)}" />

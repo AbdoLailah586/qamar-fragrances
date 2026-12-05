@@ -49,6 +49,7 @@ describe('WhatsApp Site Preview, Unified Canonicals, Legacy 301 & Image SEO', ()
     );
 
     assert.equal(res.statusCode, 200);
+    assert.match(res.body, /facebook-domain-verification/);
     assert.match(res.body, /property="og:url" content="https:\/\/qamar-fragrances\.com\/ar"/);
     assert.match(res.body, /property="og:image" content="https:\/\/qamar-fragrances\.com\/pwa\/icon-512\.png"/);
     assert.match(res.body, /property="og:image:secure_url" content="https:\/\/qamar-fragrances\.com\/pwa\/icon-512\.png"/);
