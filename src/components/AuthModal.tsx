@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { X, Mail, Lock, User, Phone, KeyRound, CheckCircle, AlertCircle, RotateCcw, ArrowRight } from 'lucide-react';
+import { X, Mail, Lock, User, Phone, KeyRound, CheckCircle, RotateCcw } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { useAuth } from '../context/AuthContext';
 import { useStore } from '../context/StoreContext';
@@ -22,10 +22,6 @@ export const AuthModal: React.FC = () => {
     secondFactorInfo,
     completeSecondFactor,
     resendSecondFactorOtp,
-    requestLoginOtp,
-    verifyLoginOtp,
-    sendOtp,
-    verifyOtpAndRegister,
     redirectAfterLogin
   } = useAuth();
   const { navigate } = useStore();
@@ -40,7 +36,7 @@ export const AuthModal: React.FC = () => {
     }
   };
 
-  const [mode, setMode] = useState<'login' | 'register' | 'otp_verify' | 'login_otp' | 'forgot_password'>('login');
+  const [mode, setMode] = useState<'login' | 'register' | 'forgot_password'>('login');
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
@@ -48,9 +44,6 @@ export const AuthModal: React.FC = () => {
   const [ageConfirmed, setAgeConfirmed] = useState(true);
   const [marketingOptIn, setMarketingOptIn] = useState(false);
   const [totpCode, setTotpCode] = useState('');
-  const [otpCode, setOtpCode] = useState(['', '', '', '', '', '']);
-  const otpInputsRef = useRef<(HTMLInputElement | null)[]>([]);
-  const [resendCooldown, setResendCooldown] = useState(0);
   const [successMsg, setSuccessMsg] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -74,7 +67,7 @@ export const AuthModal: React.FC = () => {
     try {
       await loginWithGoogle({ credential: response.credential });
       confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
-      if (redirectAfterLogin) navigate(redirectAfterLogin as any);
+      applyPostLoginRedirect();
     } catch (err: any) {
       setError(err?.message || 'تعذّر تسجيل الدخول بحساب Google. حاول مرة أخرى.');
     } finally {
@@ -92,7 +85,7 @@ export const AuthModal: React.FC = () => {
   }, [isAuthModalOpen, closeAuthModal]);
 
   useEffect(() => {
-    if (!isAuthModalOpen || pendingSecondFactor || mode === 'otp_verify') return;
+    if (!isAuthModalOpen || pendingSecondFactor) return;
     let cancelled = false;
     setGoogleStatus('loading');
     setGoogleError('');
@@ -124,12 +117,6 @@ export const AuthModal: React.FC = () => {
     return () => { cancelled = true; };
   }, [isAuthModalOpen, pendingSecondFactor, mode, googleRetry, handleGoogleCredentialResponse]);
 
-  useEffect(() => {
-    if (resendCooldown <= 0) return;
-    const id = window.setInterval(() => setResendCooldown(v => Math.max(0, v - 1)), 1000);
-    return () => window.clearInterval(id);
-  }, [resendCooldown]);
-
   if (!isAuthModalOpen) return null;
 
   const submit = async (e: React.FormEvent) => {
@@ -155,21 +142,12 @@ export const AuthModal: React.FC = () => {
       } else if (mode === 'login') {
         const ok = await loginWithEmail(email, password);
         if (ok) applyPostLoginRedirect();
-      } else if (mode === 'login_otp') {
-        const cleanOtp = totpCode.replace(/\D/g, '').slice(0, 6);
-        if (cleanOtp.length === 6) {
-          const ok = await verifyLoginOtp(email.trim(), cleanOtp);
-          if (ok) applyPostLoginRedirect();
-        } else {
-          const res: any = await requestLoginOtp(email.trim());
-          if (res?.success) {
-            setResendCooldown(60);
-            setSuccessMsg(res.message || `تم إرسال كود الدخول إلى: ${email}`);
-          } else {
-            setError(res?.error || 'تعذر إرسال كود الدخول.');
-          }
-        }
       } else if (mode === 'register') {
+        if (!name.trim()) {
+          setError('يرجى إدخال الاسم الكامل.');
+          setLoading(false);
+          return;
+        }
         if (password.length < 8 || !/[\p{L}]/u.test(password) || !/[0-9\u0660-\u0669]/.test(password)) {
           setError('كلمة المرور يجب أن تكون 8 أحرف على الأقل وتحتوي على حروف وأرقام.');
           setLoading(false);
@@ -180,93 +158,17 @@ export const AuthModal: React.FC = () => {
           setLoading(false);
           return;
         }
-        const otpRes: any = await sendOtp(email.trim(), name.trim());
-        if (otpRes?.success) {
-          setMode('otp_verify');
-          setResendCooldown(60);
-          setSuccessMsg(otpRes.message || `تم إرسال كود التأكيد إلى بريدك: ${email}`);
-        } else if (String(otpRes?.error || '').includes('SMTP_USER')) {
-          const ok = await registerWithEmail(name, email, password, phone, { ageConfirmed, marketingOptIn });
-          if (ok) applyPostLoginRedirect();
-        } else {
-          setError(otpRes?.error || 'تعذر إرسال كود التحقق إلى بريدك الإلكتروني.');
+        const ok = await registerWithEmail(name.trim(), email.trim(), password, phone.trim(), {
+          ageConfirmed,
+          marketingOptIn
+        });
+        if (ok) {
+          confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
+          applyPostLoginRedirect();
         }
       }
     } catch (err: any) {
       setError(err?.message || 'حدث خطأ أثناء تسجيل الدخول.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleOtpChange = (index: number, value: string) => {
-    const clean = value.replace(/\D/g, '').slice(-1);
-    const next = [...otpCode];
-    next[index] = clean;
-    setOtpCode(next);
-    if (clean && index < 5) otpInputsRef.current[index + 1]?.focus();
-  };
-
-  const handleOtpKeyDown = (index: number, e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Backspace' && !otpCode[index] && index > 0) {
-      otpInputsRef.current[index - 1]?.focus();
-    }
-  };
-
-  const handleOtpPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
-    e.preventDefault();
-    const digits = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6).split('');
-    if (!digits.length) return;
-    const next = ['', '', '', '', '', ''];
-    digits.forEach((d, idx) => { next[idx] = d; });
-    setOtpCode(next);
-    otpInputsRef.current[Math.min(digits.length, 5)]?.focus();
-  };
-
-  const handleVerifyOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const code = otpCode.join('');
-    if (code.length < 6) {
-      setError('يرجى إدخال كود التأكيد كاملاً (6 أرقام).');
-      return;
-    }
-    setLoading(true);
-    setError('');
-    try {
-      const res = await verifyOtpAndRegister({
-        email: email.trim(),
-        code,
-        name: name.trim(),
-        phone: phone.trim(),
-        password,
-        ageConfirmed,
-        marketingOptIn
-      });
-      if (res?.success) {
-        confetti({ particleCount: 70, spread: 70, origin: { y: 0.6 } });
-        applyPostLoginRedirect();
-      } else {
-        setError(res?.error || 'كود التأكيد غير صحيح.');
-      }
-    } catch (err: any) {
-      setError(err?.message || 'حدث خطأ أثناء التحقق من الكود.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleResendOtp = async () => {
-    if (resendCooldown > 0 || loading) return;
-    setLoading(true);
-    setError('');
-    try {
-      const res: any = await sendOtp(email.trim(), name.trim());
-      if (res?.success) {
-        setResendCooldown(60);
-        setSuccessMsg(res.message || 'تمت إعادة إرسال الكود إلى بريدك الإلكتروني.');
-      } else {
-        setError(res?.error || 'تعذر إعادة إرسال الكود.');
-      }
     } finally {
       setLoading(false);
     }
@@ -288,15 +190,11 @@ export const AuthModal: React.FC = () => {
           <h2 className="text-lg font-bold text-[#252a31]">
             {pendingSecondFactor
               ? 'التحقق الثنائي (2FA)'
-              : mode === 'otp_verify'
-                ? 'تأكيد البريد الإلكتروني'
-                : mode === 'forgot_password'
-                  ? 'استعادة كلمة المرور'
-                  : mode === 'login_otp'
-                    ? 'الدخول بكود البريد (OTP)'
-                    : mode === 'login'
-                      ? 'تسجيل الدخول'
-                      : 'إنشاء حساب جديد'}
+              : mode === 'forgot_password'
+                ? 'استعادة كلمة المرور'
+                : mode === 'login'
+                  ? 'تسجيل الدخول'
+                  : 'إنشاء حساب جديد'}
           </h2>
           <button
             type="button"
@@ -308,64 +206,7 @@ export const AuthModal: React.FC = () => {
           </button>
         </div>
 
-        {mode === 'otp_verify' && !pendingSecondFactor ? (
-          <form onSubmit={handleVerifyOtp} className="p-6 space-y-4">
-            <p className="text-xs text-gray-600 text-center">
-              أرسلنا كود تأكيد من 6 أرقام إلى <span className="font-bold text-[#252a31]">{email}</span>
-            </p>
-            {successMsg && (
-              <div className="p-3 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-medium flex items-center gap-2">
-                <CheckCircle className="w-4 h-4 shrink-0" />
-                <span>{successMsg}</span>
-              </div>
-            )}
-            {error && (
-              <div className="p-3 rounded-xl bg-red-50 text-red-700 text-xs font-medium flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>{error}</span>
-              </div>
-            )}
-            <div className="flex items-center justify-center gap-2" dir="ltr">
-              {otpCode.map((digit, idx) => (
-                <input
-                  key={idx}
-                  ref={el => { otpInputsRef.current[idx] = el; }}
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={1}
-                  value={digit}
-                  onChange={e => handleOtpChange(idx, e.target.value)}
-                  onKeyDown={e => handleOtpKeyDown(idx, e)}
-                  onPaste={handleOtpPaste}
-                  className="w-11 h-12 text-center text-lg font-extrabold text-[#fe9931] bg-gray-50 border-2 border-gray-200 rounded-xl focus:border-[#fe9931] focus:outline-none"
-                />
-              ))}
-            </div>
-            <button
-              type="submit"
-              disabled={loading || otpCode.join('').length < 6}
-              className="w-full py-3 rounded-full bg-[#fe9931] hover:bg-[#e88722] text-white font-bold text-sm transition disabled:opacity-50"
-            >
-              {loading ? 'جاري التحقق...' : 'تأكيد وتفعيل الحساب'}
-            </button>
-            <div className="flex items-center justify-between text-xs text-gray-500 pt-2 border-t border-gray-100">
-              <button type="button" onClick={() => setMode('register')} className="flex items-center gap-1 hover:text-[#252a31]">
-                <ArrowRight className="w-3.5 h-3.5" />
-                <span>رجوع</span>
-              </button>
-              <button
-                type="button"
-                disabled={resendCooldown > 0 || loading}
-                onClick={handleResendOtp}
-                className={`flex items-center gap-1 font-bold ${resendCooldown > 0 ? 'text-gray-400' : 'text-[#fe9931]'}`}
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>{resendCooldown > 0 ? `إعادة الإرسال (${resendCooldown} ث)` : 'إعادة إرسال الكود'}</span>
-              </button>
-            </div>
-          </form>
-        ) : (
-          <form onSubmit={submit} className="p-6 space-y-4">
+        <form onSubmit={submit} className="p-6 space-y-4">
             {authMessage && (
               <div className="p-3 rounded-xl bg-amber-50 text-amber-800 text-xs font-medium">
                 {authMessage}
@@ -536,7 +377,7 @@ export const AuthModal: React.FC = () => {
                   <p className="text-xs text-gray-600 leading-relaxed">
                     أدخل بريدك الإلكتروني المسجل لإرسال رابط آمن لإعادة تعيين كلمة المرور (صالح لمدة 15 دقيقة ويُستخدم لمرة واحدة فقط).
                   </p>
-                ) : mode !== 'login_otp' ? (
+                ) : (
                   <div>
                     <label htmlFor="auth-password-input" className="block text-xs font-bold text-gray-700 mb-1.5">كلمة المرور</label>
                     <div className="relative">
@@ -555,23 +396,6 @@ export const AuthModal: React.FC = () => {
                     {mode === 'register' && (
                       <p className="text-[11px] text-gray-500 mt-1">يشترط 8 أحرف فأكثر وتشمل حروفاً وأرقاماً</p>
                     )}
-                  </div>
-                ) : (
-                  <div>
-                    <label htmlFor="auth-otp-input" className="block text-xs font-bold text-gray-700 mb-1.5">كود التحقق المرسل للبريد (اتركه فارغاً لطلب الكود أولاً)</label>
-                    <div className="relative">
-                      <KeyRound className="w-4 h-4 text-gray-400 absolute right-3.5 top-3.5" />
-                      <input
-                        id="auth-otp-input"
-                        type="text"
-                        inputMode="numeric"
-                        maxLength={6}
-                        value={totpCode}
-                        onChange={e => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                        placeholder="449031"
-                        className="w-full pr-10 pl-4 py-2.5 rounded-xl border border-gray-200 text-sm text-center tracking-widest focus:outline-none focus:border-[#fe9931]"
-                      />
-                    </div>
                   </div>
                 )}
 
@@ -662,20 +486,16 @@ export const AuthModal: React.FC = () => {
                   ? 'تأكيد الدخول'
                   : mode === 'forgot_password'
                     ? 'إرسال رابط استعادة كلمة المرور'
-                    : mode === 'login_otp'
-                      ? totpCode.replace(/\D/g, '').length === 6
-                        ? 'تأكيد الكود والدخول'
-                        : 'إرسال كود الدخول (OTP) إلى البريد'
-                      : mode === 'login'
-                        ? 'تسجيل الدخول'
-                        : 'إنشاء الحساب'}
+                    : mode === 'login'
+                      ? 'تسجيل الدخول'
+                      : 'إنشاء الحساب'}
             </button>
 
             {!pendingSecondFactor && (
               <div className="text-center text-xs text-gray-600 pt-1 space-y-1.5">
                 {mode === 'login' ? (
                   <>
-                    <div className="flex flex-wrap items-center justify-center gap-3">
+                    <div>
                       <button
                         type="button"
                         onClick={() => { setMode('forgot_password'); setError(''); setSuccessMsg(''); }}
@@ -683,18 +503,10 @@ export const AuthModal: React.FC = () => {
                       >
                         نسيت كلمة المرور؟
                       </button>
-                      <span aria-hidden="true">•</span>
-                      <button
-                        type="button"
-                        onClick={() => { setMode('login_otp'); setTotpCode(''); setError(''); setSuccessMsg(''); }}
-                        className="text-[#252a31] font-bold hover:text-[#b45309] underline"
-                      >
-                        الدخول السريع بكود البريد (OTP)
-                      </button>
                     </div>
                     <div>
                       ليس لديك حساب؟{' '}
-                      <button type="button" onClick={() => { setMode('register'); setError(''); }} className="text-[#b45309] font-bold underline">
+                      <button type="button" onClick={() => { setMode('register'); setError(''); setSuccessMsg(''); }} className="text-[#b45309] font-bold underline">
                         أنشئ حساباً الآن
                       </button>
                     </div>
@@ -710,7 +522,6 @@ export const AuthModal: React.FC = () => {
               </div>
             )}
           </form>
-        )}
       </div>
     </div>
   );

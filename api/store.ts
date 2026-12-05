@@ -694,7 +694,9 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
   if (method === 'getOrders') {
     if (hasAny(user, orderSections)) return store.getOrders();
     if (!user) return [];
-    const rows = await sql`SELECT * FROM orders WHERE lower(customer_email)=${user.email.toLowerCase()} ORDER BY created_at DESC LIMIT 100`;
+    const rows = user.email_verified !== false
+      ? await sql`SELECT * FROM orders WHERE customer_id=${user.id} OR lower(customer_email)=${user.email.toLowerCase()} ORDER BY created_at DESC LIMIT 100`
+      : await sql`SELECT * FROM orders WHERE customer_id=${user.id} ORDER BY created_at DESC LIMIT 100`;
     return rows.map(mapRowToOrder);
   }
 
@@ -1176,8 +1178,16 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
   if (method === 'cancelOrder') {
     if (!user) throw forbidden();
     if (!canAccessSection(user, 'orders')) {
-      const rows = await sql`SELECT customer_email, status FROM orders WHERE id=${args[0]} OR order_number=${args[0]} LIMIT 1`;
-      if (!rows[0] || rows[0].customer_email?.toLowerCase() !== user.email.toLowerCase() || !['pending', 'confirmed'].includes(rows[0].status)) throw forbidden();
+      const rows = await sql`SELECT customer_id, customer_email, status FROM orders WHERE id=${args[0]} OR order_number=${args[0]} LIMIT 1`;
+      const ordRow = rows[0];
+      const isOwner = Boolean(
+        ordRow &&
+        (
+          (user.id && ordRow.customer_id && String(ordRow.customer_id) === String(user.id)) ||
+          (user.email_verified !== false && ordRow.customer_email && ordRow.customer_email.toLowerCase() === user.email.toLowerCase())
+        )
+      );
+      if (!isOwner || !['pending', 'confirmed'].includes(ordRow.status)) throw forbidden();
     }
     return cancelStoredOrder(sql, args[0], String(args[1] || '').slice(0, 1000), canAccessSection(user, 'orders') ? 'admin' : 'customer_whatsapp');
   }
@@ -1270,17 +1280,19 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
     }
     const rows = await sql`SELECT * FROM orders WHERE upper(order_number)=${number} LIMIT 1`;
     const row = rows?.[0];
-    const hasGuestCapability = Boolean(!user && row && hasMatchingGuestOrderToken(req, row.guest_access_hash));
+    const hasGuestCapability = Boolean(row && hasMatchingGuestOrderToken(req, row.guest_access_hash));
     if (!user && !hasGuestCapability) {
       throw Object.assign(fail(401, 'يجب تسجيل الدخول بحسابك أو بحساب الإدارة لعرض تفاصيل هذا الطلب.'), { code: 'AUTH_REQUIRED' });
     }
-    const isOwnerViewer = Boolean(
+    const isDirectAccountOwner = Boolean(user?.id && row?.customer_id && String(row.customer_id) === String(user.id));
+    const isVerifiedEmailOwner = Boolean(
       user &&
       row?.customer_email &&
       user.email &&
       user.email_verified !== false &&
       String(row.customer_email).trim().toLowerCase() === String(user.email).trim().toLowerCase()
     );
+    const isOwnerViewer = isDirectAccountOwner || isVerifiedEmailOwner;
     if (!row || (!isAdminViewer && !isOwnerViewer && !hasGuestCapability)) {
       throw fail(403, 'غير مصرح لك بعرض تفاصيل هذا الطلب — العرض متاح لصاحب الطلب أو الإدارة فقط.');
     }
@@ -1504,6 +1516,7 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
       ...order,
       id: safeOrderId,
       order_number: safeOrderNumber,
+      customer_id: user?.id || undefined,
       customer_name: safeName,
       customer_phone: phone,
       customer_email: user?.email || order.customer_email || null,
