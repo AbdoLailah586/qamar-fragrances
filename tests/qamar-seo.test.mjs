@@ -50,14 +50,14 @@ describe('WhatsApp Site Preview, Unified Canonicals, Legacy 301 & Image SEO', ()
 
     assert.equal(res.statusCode, 200);
     assert.match(res.body, /facebook-domain-verification/);
-    assert.match(res.body, /property="og:url" content="https:\/\/qamar-fragrances\.com\/ar"/);
+    assert.match(res.body, /property="og:url" content="https:\/\/qamar-fragrances\.com\/"/);
     assert.match(res.body, /property="og:image" content="https:\/\/qamar-fragrances\.com\/pwa\/icon-512\.png"/);
     assert.match(res.body, /property="og:image:secure_url" content="https:\/\/qamar-fragrances\.com\/pwa\/icon-512\.png"/);
     assert.match(res.body, /property="og:image:width" content="512"/);
     assert.match(res.body, /name="twitter:image" content="https:\/\/qamar-fragrances\.com\/pwa\/icon-512\.png"/);
   });
 
-  test('renders unified /ar canonical, ItemList JSON-LD, and crawlable <a href> product & image links on mode=site', async () => {
+  test('renders unified root / canonical, ItemList JSON-LD, 24/7 hours, and crawlable <a href> product & image links on mode=site', async () => {
     const templateHtml = readFileSync(resolve(ROOT, 'index.html'), 'utf8');
     const res = createMockRes();
     await ogProductApi.default(
@@ -86,7 +86,8 @@ describe('WhatsApp Site Preview, Unified Canonicals, Legacy 301 & Image SEO', ()
     );
 
     assert.equal(res.statusCode, 200);
-    assert.match(res.body, /<link rel="canonical" href="https:\/\/qamar-fragrances\.com\/ar" \/>/);
+    assert.match(res.body, /<link rel="canonical" href="https:\/\/qamar-fragrances\.com\/" \/>/);
+    assert.match(res.body, /"openingHours":"Mo-Su 00:00-23:59"/);
     assert.match(res.body, /property="og:image" content="https:\/\/qamar-fragrances\.com\/pwa\/icon-512\.png"/);
     assert.match(res.body, /"@type":"ItemList"/);
     assert.match(res.body, /href="\/ar\/product\/all\/Bianco%20Latte%20Giardini%20Di%20Toscana"/);
@@ -168,6 +169,7 @@ describe('WhatsApp Site Preview, Unified Canonicals, Legacy 301 & Image SEO', ()
       { setHeader() {}, status() { return this; }, send(b) { xmlBody = b; return this; } }
     );
     assert.match(xmlBody, /https:\/\/qamar-fragrances\.com\/pwa\/icon-512\.png/);
+    assert.match(xmlBody, /<loc>https:\/\/qamar-fragrances\.com\/<\/loc>/);
   });
 
   test('enriches English-only perfume pages with Arabic transliteration, fragrance notes, and rich bilingual SEO description', async () => {

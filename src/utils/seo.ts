@@ -113,6 +113,15 @@ export function buildStoreJsonLd(origin: string, settings: Partial<StoreSettings
       hasMap: storeMapsUrl,
       currenciesAccepted: 'EGP',
       priceRange: '$$',
+      openingHours: 'Mo-Su 00:00-23:59',
+      openingHoursSpecification: [
+        {
+          '@type': 'OpeningHoursSpecification',
+          dayOfWeek: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'],
+          opens: '00:00',
+          closes: '23:59'
+        }
+      ],
       areaServed: { '@type': 'Country', name: 'Egypt' },
       address: {
         '@type': 'PostalAddress',
@@ -152,7 +161,7 @@ export function buildStoreJsonLd(origin: string, settings: Partial<StoreSettings
           name: 'أين يقع فرع قمر للعطور؟',
           acceptedAnswer: {
             '@type': 'Answer',
-            text: `${settings.address_ar || 'المنصورة - شارع الإمام محمد عبده - في مقدمة شارع المدارس'} — ويمكنكم زيارتنا لتجربة العطور مباشرة داخل المحل.`
+            text: `${settings.address_ar || 'المنصورة - شارع الإمام محمد عبده - في مقدمة شارع المدارس'} — مفتوح طوال أيام الأسبوع 24 ساعة لتجربة العطور مباشرة داخل المحل.`
           }
         },
         {

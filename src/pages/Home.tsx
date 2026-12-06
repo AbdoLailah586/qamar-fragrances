@@ -149,7 +149,7 @@ export const Home: React.FC = () => {
                 تنورونا في فرع قمر للعطور — يسعدنا تشريفكم وتجربة العطور براحتكم داخل المحل
               </p>
               <p className="text-[11px] sm:text-xs font-semibold text-[#585757]">
-                {settings.address_ar}
+                {settings.address_ar} • مفتوح يومياً 24 ساعة
               </p>
             </div>
           </div>
@@ -502,7 +502,7 @@ export const Home: React.FC = () => {
             <div className="bg-white rounded-2xl border border-gray-100 p-4 space-y-1">
               <h3 className="text-xs md:text-sm font-extrabold text-[#252a31]">أين يقع فرع قمر للعطور؟</h3>
               <p className="text-xs text-gray-600 leading-relaxed">
-                {settings.address_ar} — يسعدنا تشريفكم لزيارة المحل وتجربة العطور مباشرة براحتكم.
+                {settings.address_ar} — مفتوح طوال أيام الأسبوع 24 ساعة ويسعدنا تشريفكم لتجربة العطور مباشرة.
               </p>
             </div>
             <div className="bg-white rounded-2xl border border-gray-100 p-4 space-y-1">

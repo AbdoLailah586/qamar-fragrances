@@ -74,7 +74,7 @@ export const Navbar: React.FC = () => {
       {/* Top Header Row: Logo (Right) - Search (Center) - Account & Cart (Left) */}
       <div className="max-w-[1320px] mx-auto px-3.5 sm:px-4 md:px-8 py-2.5 md:py-3 flex flex-wrap md:flex-nowrap items-center justify-between gap-2.5 md:gap-6">
         <a
-          href="/ar"
+          href="/"
           onClick={e => {
             if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
             e.preventDefault();

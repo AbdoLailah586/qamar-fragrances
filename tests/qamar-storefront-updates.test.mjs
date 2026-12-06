@@ -292,5 +292,12 @@ describe('Storefront UX, Favicons, Google Site Name, Copy Freedom & Mini-Cart Up
     assert.match(detailsSrc, /product-sticky-quick-bar/);
     assert.match(detailsSrc, /sticky-add-to-cart-btn/);
     assert.match(detailsSrc, /sticky-buy-now-btn/);
+
+    const indexHtml = readFileSync(resolve(ROOT, 'index.html'), 'utf8');
+    const seoTsSrc = readFileSync(resolve(ROOT, 'src/utils/seo.ts'), 'utf8');
+    assert.match(seoTsSrc, /Mo-Su 00:00-23:59/);
+    assert.match(indexHtml, /<link rel="canonical" href="https:\/\/qamar-fragrances\.com\/" \/>/);
+    assert.match(indexHtml, /<meta property="og:url" content="https:\/\/qamar-fragrances\.com\/" \/>/);
+    assert.match(storeCtxSrc, /currentTab === 'home'\s*\?\s*'\/'/);
   });
 });

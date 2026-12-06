@@ -253,7 +253,7 @@ function buildProductSeoData(baseUrl, product, settings, approvedReviews, reques
 function buildSiteSeoData({ baseUrl, route, category, collection, products, collections, settings, page = 1, totalProducts = 0 }) {
   const storeName = settings?.store_name_ar || 'قمر للعطور';
   const storeMapsUrl = resolveStoreMapsUrl(settings);
-  let canonicalUrl = `${baseUrl}/ar`;
+  let canonicalUrl = `${baseUrl}/`;
   let pageTitle = `${storeName} — عطور محاكاة فاخرة في مصر | Qamar Fragrances`;
   let desc =
     settings?.tagline_ar ||
@@ -299,6 +299,15 @@ function buildSiteSeoData({ baseUrl, route, category, collection, products, coll
     hasMap: storeMapsUrl,
     currenciesAccepted: 'EGP',
     priceRange: '$$',
+    openingHours: 'Mo-Su 00:00-23:59',
+    openingHoursSpecification: [
+      {
+        '@type': 'OpeningHoursSpecification',
+        dayOfWeek: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'],
+        opens: '00:00',
+        closes: '23:59'
+      }
+    ],
     areaServed: { '@type': 'Country', name: 'Egypt' },
     address: {
       '@type': 'PostalAddress',
@@ -416,7 +425,7 @@ function renderSiteSsrHtml(baseHtml, baseUrl, siteData, settings) {
       : '';
 
   const contactSnippet = [settings?.address_ar, settings?.phone, settings?.email].filter(Boolean).map(esc).join(' • ');
-  const ssrRootHtml = `<div id="root"><header style="max-width:1320px;margin:0 auto;padding:16px 24px;display:flex;flex-wrap:wrap;gap:14px;align-items:center;border-bottom:1px solid #f1f5f9;"><a href="/ar" style="display:inline-flex;align-items:center;gap:8px;font-weight:800;color:#252a31;text-decoration:none;"><img src="${esc(baseUrl)}/pwa/icon-512.png" alt="قمر للعطور | Qamar Fragrances" width="44" height="44" style="width:44px;height:44px;object-fit:contain;" /><span>${esc(siteData.storeName)} | Qamar Fragrances</span></a><a href="/ar/shop" style="color:#b45309;text-decoration:none;font-weight:700;">المتجر</a><a href="/ar/categories" style="color:#252a31;text-decoration:none;font-weight:600;">الأقسام</a></header><main dir="rtl" style="max-width:1320px;margin:0 auto;padding:24px 16px;font-family:sans-serif;color:#252a31;"><h1 style="font-size:26px;font-weight:800;margin:0 0 8px;">${esc(siteData.heading)}</h1><p style="color:#4b5563;line-height:1.7;margin:0 0 18px;">${esc(siteData.desc)}</p>${navCollectionsHtml ? `<nav style="display:flex;flex-wrap:wrap;gap:8px;margin:0 0 22px;">${navCollectionsHtml}</nav>` : ''}${productsHtml ? `<section style="display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:16px;">${productsHtml}</section>` : ''}${paginationHtml}</main><footer style="max-width:1320px;margin:24px auto 0;padding:16px 24px;border-top:1px solid #f1f5f9;font-size:12px;color:#6b7280;display:flex;flex-wrap:wrap;gap:12px;justify-content:center;"><a href="/ar/contact-us">تواصل معنا</a><a href="/ar/terms">شروط الاستخدام</a><a href="/ar/privacy">سياسة الخصوصية</a><a href="/ar/refund">الاستبدال والاسترجاع</a><a href="/ar/shipping">الشحن والتوصيل</a>${contactSnippet ? `<span>${contactSnippet}</span>` : ''}</footer></div>`;
+  const ssrRootHtml = `<div id="root"><header style="max-width:1320px;margin:0 auto;padding:16px 24px;display:flex;flex-wrap:wrap;gap:14px;align-items:center;border-bottom:1px solid #f1f5f9;"><a href="/" style="display:inline-flex;align-items:center;gap:8px;font-weight:800;color:#252a31;text-decoration:none;"><img src="${esc(baseUrl)}/pwa/icon-512.png" alt="قمر للعطور | Qamar Fragrances" width="44" height="44" style="width:44px;height:44px;object-fit:contain;" /><span>${esc(siteData.storeName)} | Qamar Fragrances</span></a><a href="/ar/shop" style="color:#b45309;text-decoration:none;font-weight:700;">المتجر</a><a href="/ar/categories" style="color:#252a31;text-decoration:none;font-weight:600;">الأقسام</a></header><main dir="rtl" style="max-width:1320px;margin:0 auto;padding:24px 16px;font-family:sans-serif;color:#252a31;"><h1 style="font-size:26px;font-weight:800;margin:0 0 8px;">${esc(siteData.heading)}</h1><p style="color:#4b5563;line-height:1.7;margin:0 0 18px;">${esc(siteData.desc)}</p>${navCollectionsHtml ? `<nav style="display:flex;flex-wrap:wrap;gap:8px;margin:0 0 22px;">${navCollectionsHtml}</nav>` : ''}${productsHtml ? `<section style="display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:16px;">${productsHtml}</section>` : ''}${paginationHtml}</main><footer style="max-width:1320px;margin:24px auto 0;padding:16px 24px;border-top:1px solid #f1f5f9;font-size:12px;color:#6b7280;display:flex;flex-wrap:wrap;gap:12px;justify-content:center;"><a href="/ar/contact-us">تواصل معنا</a><a href="/ar/terms">شروط الاستخدام</a><a href="/ar/privacy">سياسة الخصوصية</a><a href="/ar/refund">الاستبدال والاسترجاع</a><a href="/ar/shipping">الشحن والتوصيل</a>${contactSnippet ? `<span>${contactSnippet}</span>` : ''}</footer></div>`;
 
   return html.replace(/<div\s+id="root"\s*><\/div>/i, ssrRootHtml);
 }
@@ -659,7 +668,7 @@ export default async function handler(req, res, deps) {
     const title = product ? `${product.name_ar}${arSuffix} | ${settings?.store_name_ar || 'قمر للعطور'}` : `${settings?.store_name_ar || 'قمر للعطور'} — عطور محاكاة فاخرة في مصر`;
     const desc = seo ? seo.desc : 'نؤمن أن العطر ليس مجرد رائحة، بل أثر يدوم مع كل حضور.';
     const firstImg = seo ? seo.imgs[0] : `${baseUrl}/pwa/icon-512.png`;
-    const canonicalUrl = seo ? seo.canonicalUrl : `${baseUrl}/ar`;
+    const canonicalUrl = seo ? seo.canonicalUrl : `${baseUrl}/`;
 
     res.setHeader('Cache-Control', 'public, s-maxage=3600, stale-while-revalidate=86400');
     return res.status(200).send(`<!doctype html>
@@ -764,7 +773,7 @@ export default async function handler(req, res, deps) {
   const catLinkHtml = product.category
     ? `<a href="/ar/product/${encodeURIComponent(product.category)}" style="color:#252a31;text-decoration:none;font-weight:600;">${esc(product.category.replace(/-/g, ' '))}</a>`
     : '';
-  const ssrRootHtml = `<div id="root"><header style="max-width:1320px;margin:0 auto;padding:16px 24px;display:flex;gap:16px;align-items:center;border-bottom:1px solid #f1f5f9;"><a href="/ar" style="font-weight:700;color:#252a31;text-decoration:none;">قمر للعطور | Qamar Fragrances</a><a href="/ar/shop" style="color:#fe9931;text-decoration:none;font-weight:600;">المتجر</a>${catLinkHtml}</header><main dir="rtl" style="max-width:1320px;margin:0 auto;padding:24px 16px;font-family:sans-serif;color:#252a31;"><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:32px;align-items:start;"><div>${seoData.imgs
+  const ssrRootHtml = `<div id="root"><header style="max-width:1320px;margin:0 auto;padding:16px 24px;display:flex;gap:16px;align-items:center;border-bottom:1px solid #f1f5f9;"><a href="/" style="font-weight:700;color:#252a31;text-decoration:none;">قمر للعطور | Qamar Fragrances</a><a href="/ar/shop" style="color:#fe9931;text-decoration:none;font-weight:600;">المتجر</a>${catLinkHtml}</header><main dir="rtl" style="max-width:1320px;margin:0 auto;padding:24px 16px;font-family:sans-serif;color:#252a31;"><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:32px;align-items:start;"><div>${seoData.imgs
     .map(
       (imgUrl, idx) =>
         `<img src="${esc(imgUrl)}" alt="${esc(idx === 0 ? imgAlt : `${product.name_ar} — صورة ${idx + 1} | قمر للعطور`)}" width="600" height="600" loading="${idx === 0 ? 'eager' : 'lazy'}" style="width:100%;max-width:520px;height:auto;border-radius:16px;object-fit:cover;display:${idx === 0 ? 'block' : 'inline-block'};margin-bottom:8px;" />`

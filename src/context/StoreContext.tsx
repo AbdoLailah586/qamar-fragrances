@@ -560,7 +560,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
     const seoPath =
       currentTab === 'home'
-        ? '/ar'
+        ? '/'
         : currentTab === 'shop'
           ? buildShopPath({ category: selectedCategory, search: searchQuery, page: shopPage, filters: shopFilters })
           : currentTab === 'categories'
@@ -749,7 +749,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setPendingHandle(options.productHandle);
     }
 
-    let nextPath = '/ar';
+    let nextPath = '/';
     const cat = options?.category ?? selectedCategory;
     const q = options?.search ?? searchQuery;
     if (tab === 'shop') {

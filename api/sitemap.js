@@ -37,7 +37,7 @@ export default async function handler(req, res) {
 
   const staticPaths = [
     {
-      path: '/ar',
+      path: '/',
       priority: '1.0',
       changefreq: 'daily',
       images: [

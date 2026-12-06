@@ -23,7 +23,7 @@ export const Footer: React.FC = () => {
         </button>
 
         <div className="flex flex-wrap items-center justify-center gap-6 sm:gap-8 text-sm font-semibold text-[#252a31]">
-          <a href="/ar" onClick={e => { e.preventDefault(); navigate('home'); }} className="hover:text-[#fe9931] transition">
+          <a href="/" onClick={e => { e.preventDefault(); navigate('home'); }} className="hover:text-[#fe9931] transition">
             الرئيسية
           </a>
           <a href="/ar/shop" onClick={e => { e.preventDefault(); navigate('shop', { category: 'all', search: '' }); }} className="hover:text-[#fe9931] transition">
