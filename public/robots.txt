@@ -5,6 +5,7 @@ Allow: /api/media
 Allow: /api/og-product
 Allow: /qamar-images/
 Allow: /pwa/
+Allow: /favicon.ico
 Allow: /google-merchant-feed.xml
 Disallow: /ar/admin
 Disallow: /ar/reset-password

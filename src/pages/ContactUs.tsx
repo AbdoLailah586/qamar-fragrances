@@ -4,6 +4,7 @@ import { useStore } from '../context/StoreContext';
 import { neonDb } from '../services/neonDb';
 import { whatsappUrl } from '../utils/whatsappService';
 import { formatPhoneDisplay, toTelHref } from '../utils/arabicNumbers';
+import { resolveStoreMapsUrl } from '../utils/storeLocation.js';
 
 export const ContactUs: React.FC = () => {
   const { settings } = useStore();
@@ -128,7 +129,14 @@ export const ContactUs: React.FC = () => {
               </div>
               <div>
                 <p className="text-xs text-gray-500 font-bold">العنوان</p>
-                <p className="text-sm font-semibold text-[#252a31] mt-0.5 leading-relaxed">{settings.address_ar}</p>
+                <a
+                  href={resolveStoreMapsUrl(settings)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="block text-sm font-semibold text-[#252a31] hover:text-[#fe9931] mt-0.5 leading-relaxed transition"
+                >
+                  {settings.address_ar}
+                </a>
               </div>
             </div>
 

@@ -161,11 +161,8 @@ export const ProductImageLightbox: React.FC<ProductImageLightboxProps> = ({
               <img
                 src={currentSrc}
                 alt={`${productName} — عرض مكبّر`}
-                draggable={false}
-                onDragStart={e => e.preventDefault()}
-                onContextMenu={e => e.preventDefault()}
                 onError={handleProductImageError}
-                className="w-[680px] sm:w-[940px] max-w-none h-auto block select-none"
+                className="w-[680px] sm:w-[940px] max-w-none h-auto block"
               />
               <WatermarkOverlay />
             </div>
@@ -181,11 +178,8 @@ export const ProductImageLightbox: React.FC<ProductImageLightboxProps> = ({
             <img
               src={currentSrc}
               alt={`${productName} — صورة كاملة ${safeIndex + 1}`}
-              draggable={false}
-              onDragStart={e => e.preventDefault()}
-              onContextMenu={e => e.preventDefault()}
               onError={handleProductImageError}
-              className="max-h-[74vh] max-w-[88vw] w-auto h-auto object-contain block select-none"
+              className="max-h-[74vh] max-w-[88vw] w-auto h-auto object-contain block"
             />
             <WatermarkOverlay />
           </div>
@@ -212,7 +206,6 @@ export const ProductImageLightbox: React.FC<ProductImageLightboxProps> = ({
                 <img
                   src={src}
                   alt=""
-                  draggable={false}
                   onError={handleProductImageError}
                   className="w-full h-full object-contain"
                 />

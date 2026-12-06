@@ -10,6 +10,7 @@ import { initMetaPixel, normalizeMetaPixelId, trackMetaEvent } from '../utils/me
 import { applyGoogleSiteVerificationMeta, initGa4, normalizeGa4Id, trackGa4Event } from '../utils/analytics';
 import { hasAnalyticsConsent, hasMarketingConsent } from '../components/CookieBanner';
 import { normalizeProductPricing } from '../utils/pricing';
+import { DEFAULT_STORE_MAPS_URL } from '../utils/storeLocation.js';
 
 export type AppTab =
   | 'home'
@@ -38,7 +39,7 @@ const defaultSettings: StoreSettings = {
   store_name_ar: 'قمر للعطور',
   tagline_ar: 'نحن علامة متخصصة في تقديم عطور تجمع بين الفخامة والثبات والهوية المميزة، بنفحات مختارة بعناية تناسب مختلف الأذواق والمناسبات، أثرًا يدوم مع كل حضور',
   logo_url: '/qamar-images/626c06f2fe557fd9.webp',
-  favicon_url: '/qamar-images/dcfeffa82651d149.png',
+  favicon_url: '/pwa/favicon-144.png',
   primary_color: '#fe9931',
   ink_normal: '#4f4335',
   ink_subdued: '#585757',
@@ -46,6 +47,7 @@ const defaultSettings: StoreSettings = {
   phone: '+20 10 03732029',
   email: 'qamaraboalnaga@gmail.com',
   address_ar: 'المنصورة - شارع الإمام محمد عبده - فى مقدمة شارع المدارس',
+  store_maps_url: DEFAULT_STORE_MAPS_URL,
   shipping_fee: 60,
   free_shipping_threshold: 1500,
   social_links: [
@@ -237,6 +239,10 @@ interface StoreContextType {
   cartSubtotal: number;
   isCartOpen: boolean;
   setIsCartOpen: (open: boolean) => void;
+  isMiniCartOpen: boolean;
+  setIsMiniCartOpen: (open: boolean) => void;
+  isProductStickyBarVisible: boolean;
+  setIsProductStickyBarVisible: (visible: boolean) => void;
 
   wishlist: string[];
   toggleWishlist: (productId: string) => void;
@@ -302,6 +308,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const [cart, setCart] = useState<CartItem[]>(() => readStoredArray<CartItem>('qamar_cart'));
   const [isCartOpen, setIsCartOpen] = useState(false);
+  const [isMiniCartOpen, setIsMiniCartOpen] = useState(false);
+  const [isProductStickyBarVisible, setIsProductStickyBarVisible] = useState(false);
   const [wishlist, setWishlist] = useState<string[]>(() => readStoredArray<string>('qamar_wishlist'));
   const [recentlyViewedIds, setRecentlyViewedIds] = useState<string[]>(() => readStoredArray<string>('qamar_recently_viewed'));
   const [visitorAttribution, setVisitorAttribution] = useState<VisitorAttribution>(() => getOrCaptureVisitorAttribution());
@@ -534,7 +542,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (currentTab === 'product' || currentTab === 'admin' || typeof window === 'undefined') return;
     const origin = window.location.origin;
     const titles: Record<string, string> = {
-      home: `${settings.store_name_ar || 'قمر للعطور'} | Qamar Fragrances — عطور محاكاة فاخرة`,
+      home: `${settings.store_name_ar || 'قمر للعطور'} — عطور محاكاة فاخرة في مصر | Qamar Fragrances`,
       categories: 'الأقسام | قمر للعطور',
       wishlist: 'المفضلة | قمر للعطور',
       shop: `${selectedCategory && selectedCategory !== 'all' ? selectedCategory.replace(/-/g, ' ') : 'جميع العطور'} | قمر للعطور`,
@@ -728,6 +736,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   ) => {
     setCurrentTab(tab);
+    setIsMiniCartOpen(false);
+    if (tab !== 'product') setIsProductStickyBarVisible(false);
     if (options?.category !== undefined) setSelectedCategory(options.category);
     if (options?.search !== undefined) setSearchQuery(options.search);
     if (options?.orderNumber !== undefined) setSelectedOrderNumber(options.orderNumber);
@@ -837,7 +847,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
       return [...prev, { product, quantity, selectedSize: size, variantId, unitPrice }];
     });
-    setIsCartOpen(true);
+    setIsMiniCartOpen(true);
     neonDb.trackActivity({ sessionId, customerId: account?.id, actionType: 'add_to_cart', targetId: product.id, metadata: { size } }).catch(() => {});
     if (activePixelId && hasMarketingConsent()) initMetaPixel(activePixelId);
     trackMetaEvent('AddToCart', {
@@ -884,11 +894,16 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       items: [{ item_id: product.id, item_name: product.name_ar, ...(size ? { item_variant: size } : {}), price: unitPrice, quantity }]
     });
     setIsCartOpen(false);
+    setIsMiniCartOpen(false);
     navigate('checkout');
   };
 
   const removeFromCart = (productId: string, selectedSize?: string) => {
-    setCart(prev => prev.filter(i => !(i.product.id === productId && (!selectedSize || i.selectedSize === selectedSize))));
+    setCart(prev => {
+      const next = prev.filter(i => !(i.product.id === productId && (!selectedSize || i.selectedSize === selectedSize)));
+      if (next.length === 0) setIsMiniCartOpen(false);
+      return next;
+    });
   };
 
   const updateCartQuantity = (productId: string, quantity: number, selectedSize?: string) => {
@@ -896,7 +911,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setCart(prev => prev.map(i => (i.product.id === productId && (!selectedSize || i.selectedSize === selectedSize)) ? { ...i, quantity } : i));
   };
 
-  const clearCart = () => setCart([]);
+  const clearCart = () => {
+    setCart([]);
+    setIsMiniCartOpen(false);
+  };
 
   const toggleWishlist = (productId: string) => {
     setWishlist(prev => prev.includes(productId) ? prev.filter(id => id !== productId) : [...prev, productId]);
@@ -1122,6 +1140,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     cartSubtotal,
     isCartOpen,
     setIsCartOpen,
+    isMiniCartOpen,
+    setIsMiniCartOpen,
+    isProductStickyBarVisible,
+    setIsProductStickyBarVisible,
     wishlist,
     toggleWishlist,
     isInWishlist: (id: string) => wishlist.includes(id),
@@ -1167,6 +1189,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     cartCount,
     cartSubtotal,
     isCartOpen,
+    isMiniCartOpen,
+    isProductStickyBarVisible,
     wishlist,
     orders,
     currentOrder,

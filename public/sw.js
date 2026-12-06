@@ -3,6 +3,11 @@ const CACHE_NAME = 'qamar-app-v4';
 const PRECACHE_URLS = [
   '/offline.html',
   '/manifest.webmanifest',
+  '/favicon.ico',
+  '/pwa/favicon-48.png',
+  '/pwa/favicon-96.png',
+  '/pwa/favicon-144.png',
+  '/pwa/favicon-192.png',
   '/pwa/icon-192.png',
   '/pwa/icon-512.png',
   '/pwa/apple-touch-icon.png',

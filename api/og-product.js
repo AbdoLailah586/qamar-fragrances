@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { isSearchEngineCrawlerUa, isSocialOgPreviewCrawlerUa } from '../lib/edgeShield.js';
 import { buildArabicTransliterationHint, buildRichProductSeoDescription } from '../src/utils/seoText.js';
+import { resolveStoreMapsUrl } from '../src/utils/storeLocation.js';
 
 const TEMPLATE_CACHE_TTL_MS = 10 * 60 * 1000;
 let cachedIndexTemplate = '';
@@ -56,10 +57,17 @@ const FALLBACK_SHELL_HTML = `<!doctype html>
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5, viewport-fit=cover" />
-    <title>قمر للعطور | Qamar Fragrances</title>
+    <title>قمر للعطور — عطور محاكاة فاخرة في مصر | Qamar Fragrances</title>
     <meta name="description" content="متجر قمر للعطور (Qamar Fragrances) — عطور محاكاة بجودة مطابقة للأوريجينال في مصر." />
+    <meta property="og:site_name" content="قمر للعطور" />
     <meta name="robots" content="index, follow, max-image-preview:large" />
     <meta name="facebook-domain-verification" content="iwz1wcqabub8v34pz4gn4jqqfwb7pr" />
+    <link rel="icon" href="/favicon.ico" sizes="48x48" />
+    <link rel="icon" type="image/png" sizes="48x48" href="/pwa/favicon-48.png" />
+    <link rel="icon" type="image/png" sizes="96x96" href="/pwa/favicon-96.png" />
+    <link rel="icon" type="image/png" sizes="144x144" href="/pwa/favicon-144.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/pwa/favicon-192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/pwa/apple-touch-icon.png" />
   </head>
   <body class="bg-[#FCFCFD] text-[#4f4335] antialiased">
     <div id="root"></div>
@@ -244,49 +252,54 @@ function buildProductSeoData(baseUrl, product, settings, approvedReviews, reques
 
 function buildSiteSeoData({ baseUrl, route, category, collection, products, collections, settings, page = 1, totalProducts = 0 }) {
   const storeName = settings?.store_name_ar || 'قمر للعطور';
+  const storeMapsUrl = resolveStoreMapsUrl(settings);
   let canonicalUrl = `${baseUrl}/ar`;
-  let pageTitle = `${storeName} | Qamar Fragrances — عطور محاكاة فاخرة في مصر`;
+  let pageTitle = `${storeName} — عطور محاكاة فاخرة في مصر | Qamar Fragrances`;
   let desc =
     settings?.tagline_ar ||
     'متجر قمر للعطور (Qamar Fragrances) — عطور محاكاة بجودة مطابقة للأوريجينال، عطور نيش وزيوت عطرية وفواحات بأعلى ثبات وفوحان وتوصيل لجميع محافظات مصر.';
-  let heading = settings?.hero_heading || `${storeName} | Qamar Fragrances`;
+  let heading = settings?.hero_heading || `${storeName} — عطور محاكاة فاخرة في مصر`;
   let ogImage = resolveSiteOgImage(baseUrl, settings);
 
   if (category && collection) {
     canonicalUrl = `${baseUrl}/ar/product/${encodeURIComponent(collection.handle)}`;
-    pageTitle = `${collection.title} | ${storeName} Qamar Fragrances`;
+    pageTitle = `${collection.title} | ${storeName}`;
     desc =
       String(collection.short_description || '').trim() ||
-      `تصفح تشكيلة ${collection.title} من ${storeName} Qamar Fragrances بأحجام 5ml و10ml و30ml و50ml و100ml وتوصيل لجميع محافظات مصر.`;
+      `تصفح تشكيلة ${collection.title} من ${storeName} (Qamar Fragrances) بأحجام 5ml و10ml و30ml و50ml و100ml وتوصيل لجميع محافظات مصر.`;
     heading = collection.title;
     if (collection.image) ogImage = toFullUrl(baseUrl, collection.image);
   } else if (route === 'shop') {
     canonicalUrl = page > 1 ? `${baseUrl}/ar/shop?page=${page}` : `${baseUrl}/ar/shop`;
-    pageTitle = `${page > 1 ? `جميع العطور — صفحة ${page}` : 'جميع العطور والمنتجات'} | ${storeName} Qamar Fragrances`;
+    pageTitle = `${page > 1 ? `جميع العطور — صفحة ${page}` : 'جميع العطور والمنتجات'} | ${storeName}`;
     desc = `تصفح جميع عطور ${storeName} (Qamar Fragrances) — عطور رجالية ونسائية ونيش وبخور وفواحات بأعلى جودة وثبات في مصر.`;
     heading = page > 1 ? `جميع العطور والمنتجات — صفحة ${page}` : 'جميع العطور والمنتجات';
   } else if (route === 'categories') {
     canonicalUrl = `${baseUrl}/ar/categories`;
-    pageTitle = `أقسام العطور | ${storeName} Qamar Fragrances`;
+    pageTitle = `أقسام العطور | ${storeName}`;
     desc = `استكشف أقسام ${storeName} (Qamar Fragrances): عطور رجالي ديزاينر، عطور نسائي، عطور نيش وعربية، مسك خام وفواحات.`;
     heading = 'أقسام قمر للعطور';
   } else if (category) {
     canonicalUrl = `${baseUrl}/ar/product/${encodeURIComponent(category)}`;
-    pageTitle = `${category.replace(/-/g, ' ')} | ${storeName} Qamar Fragrances`;
+    pageTitle = `${category.replace(/-/g, ' ')} | ${storeName}`;
     heading = category.replace(/-/g, ' ');
   }
 
   const storeSchema = {
     '@context': 'https://schema.org',
     '@type': 'Store',
-    name: `${storeName} | Qamar Fragrances`,
-    alternateName: 'Qamar Fragrances',
-    url: `${baseUrl}/ar`,
+    name: storeName,
+    alternateName: ['Qamar Fragrances', 'قمر للعطور - Qamar Fragrances'],
+    url: `${baseUrl}/`,
     logo: `${baseUrl}/pwa/icon-512.png`,
     image: ogImage,
     description: desc,
     telephone: settings?.phone || '+201003732029',
     email: settings?.email || 'qamaraboalnaga@gmail.com',
+    hasMap: storeMapsUrl,
+    currenciesAccepted: 'EGP',
+    priceRange: '$$',
+    areaServed: { '@type': 'Country', name: 'Egypt' },
     address: {
       '@type': 'PostalAddress',
       streetAddress: settings?.address_ar || 'شارع الإمام محمد عبده - المنصورة',
@@ -299,8 +312,9 @@ function buildSiteSeoData({ baseUrl, route, category, collection, products, coll
   const websiteSchema = {
     '@context': 'https://schema.org',
     '@type': 'WebSite',
-    name: `${storeName} | Qamar Fragrances`,
-    url: `${baseUrl}/ar`,
+    name: storeName,
+    alternateName: ['Qamar Fragrances'],
+    url: `${baseUrl}/`,
     potentialAction: {
       '@type': 'SearchAction',
       target: `${baseUrl}/ar/shop?q={search_term_string}`,
@@ -349,6 +363,7 @@ function renderSiteSsrHtml(baseHtml, baseUrl, siteData, settings) {
   html = upsertHeadTag(html, /<meta\s+name="description"[^>]*>/i, `<meta name="description" content="${esc(siteData.desc)}" />`);
   html = upsertHeadTag(html, /<link\s+rel="canonical"[^>]*>/i, `<link rel="canonical" href="${esc(siteData.canonicalUrl)}" />`);
   html = upsertHeadTag(html, /<meta\s+property="og:type"[^>]*>/i, `<meta property="og:type" content="website" />`);
+  html = upsertHeadTag(html, /<meta\s+property="og:site_name"[^>]*>/i, `<meta property="og:site_name" content="${esc(siteData.storeName)}" />`);
   html = upsertHeadTag(html, /<meta\s+property="og:title"[^>]*>/i, `<meta property="og:title" content="${esc(siteData.pageTitle)}" />`);
   html = upsertHeadTag(html, /<meta\s+property="og:description"[^>]*>/i, `<meta property="og:description" content="${esc(siteData.desc)}" />`);
   html = upsertHeadTag(html, /<meta\s+property="og:url"[^>]*>/i, `<meta property="og:url" content="${esc(siteData.canonicalUrl)}" />`);
@@ -483,7 +498,7 @@ export default async function handler(req, res, deps) {
       try {
         const sql = neon(process.env.DATABASE_URL);
         const [sRows, cRows] = await Promise.all([
-          sql`SELECT settings->>'store_name_ar' AS store_name_ar, settings->>'tagline_ar' AS tagline_ar, settings->>'hero_heading' AS hero_heading, settings->>'logo_url' AS logo_url, settings->>'gsc_verification_token' AS gsc_verification_token, settings->>'email' AS email, settings->>'phone' AS phone, settings->>'address_ar' AS address_ar FROM store_settings WHERE id = 'main' LIMIT 1`.catch(
+          sql`SELECT settings->>'store_name_ar' AS store_name_ar, settings->>'tagline_ar' AS tagline_ar, settings->>'hero_heading' AS hero_heading, settings->>'logo_url' AS logo_url, settings->>'gsc_verification_token' AS gsc_verification_token, settings->>'email' AS email, settings->>'phone' AS phone, settings->>'address_ar' AS address_ar, settings->>'store_maps_url' AS store_maps_url FROM store_settings WHERE id = 'main' LIMIT 1`.catch(
             () => []
           ),
           sql`SELECT handle, title, short_description, image FROM collections WHERE is_visible = true ORDER BY sort_order ASC`.catch(
@@ -559,7 +574,7 @@ export default async function handler(req, res, deps) {
   <meta name="description" content="${esc(siteData.desc)}" />
   <meta property="og:type" content="website" />
   <meta property="og:locale" content="ar_EG" />
-  <meta property="og:site_name" content="قمر للعطور | Qamar Fragrances" />
+  <meta property="og:site_name" content="${esc(siteData.storeName)}" />
   <meta property="og:title" content="${esc(siteData.pageTitle)}" />
   <meta property="og:description" content="${esc(siteData.desc)}" />
   <meta property="og:url" content="${esc(siteData.canonicalUrl)}" />
@@ -610,7 +625,7 @@ export default async function handler(req, res, deps) {
             AND is_active = true
           LIMIT 1
         `,
-        sql`SELECT settings->>'store_name_ar' AS store_name_ar, settings->>'gsc_verification_token' AS gsc_verification_token, settings->>'email' AS email, settings->>'phone' AS phone, settings->>'address_ar' AS address_ar FROM store_settings WHERE id = 'main' LIMIT 1`.catch(
+        sql`SELECT settings->>'store_name_ar' AS store_name_ar, settings->>'gsc_verification_token' AS gsc_verification_token, settings->>'email' AS email, settings->>'phone' AS phone, settings->>'address_ar' AS address_ar, settings->>'store_maps_url' AS store_maps_url FROM store_settings WHERE id = 'main' LIMIT 1`.catch(
           () => []
         )
       ]);
@@ -639,8 +654,9 @@ export default async function handler(req, res, deps) {
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
 
   if (!useSsrAppShell) {
-    const title = product ? `${product.name_ar} | قمر للعطور Qamar Fragrances` : 'قمر للعطور | Qamar Fragrances';
     const seo = product ? buildProductSeoData(baseUrl, product, settings, approvedReviews, requestedSize, notesEntry) : null;
+    const arSuffix = seo?.arabicHint && !/[\u0600-\u06FF]/.test(String(product?.name_ar || '')) ? ` (${seo.arabicHint})` : '';
+    const title = product ? `${product.name_ar}${arSuffix} | ${settings?.store_name_ar || 'قمر للعطور'}` : `${settings?.store_name_ar || 'قمر للعطور'} — عطور محاكاة فاخرة في مصر`;
     const desc = seo ? seo.desc : 'نؤمن أن العطر ليس مجرد رائحة، بل أثر يدوم مع كل حضور.';
     const firstImg = seo ? seo.imgs[0] : `${baseUrl}/pwa/icon-512.png`;
     const canonicalUrl = seo ? seo.canonicalUrl : `${baseUrl}/ar`;
@@ -655,7 +671,7 @@ export default async function handler(req, res, deps) {
   <link rel="canonical" href="${esc(canonicalUrl)}" />
   <meta name="description" content="${esc(desc)}" />
   <meta property="og:type" content="${product ? 'product' : 'website'}" />
-  <meta property="og:site_name" content="قمر للعطور | Qamar Fragrances" />
+  <meta property="og:site_name" content="${esc(settings?.store_name_ar || 'قمر للعطور')}" />
   <meta property="og:locale" content="ar_EG" />
   <meta property="og:title" content="${esc(title)}" />
   <meta property="og:description" content="${esc(desc)}" />
@@ -692,7 +708,9 @@ export default async function handler(req, res, deps) {
 
   const seoData = buildProductSeoData(baseUrl, product, settings, approvedReviews, requestedSize, notesEntry);
   const altTitle = product.name_en && product.name_en !== product.name_ar ? product.name_en : '';
-  const pageTitle = `${product.name_ar} | قمر للعطور Qamar Fragrances`;
+  const hasArabicInName = /[\u0600-\u06FF]/.test(String(product.name_ar || ''));
+  const titleHintPart = !hasArabicInName && seoData.arabicHint ? ` (${seoData.arabicHint})` : '';
+  const pageTitle = `${product.name_ar}${titleHintPart} | ${seoData.storeName}`;
   const imgAlt = `${product.name_ar}${altTitle ? ` — ${altTitle}` : ''}${product.brand ? ` — ${product.brand}` : ''} | قمر للعطور Qamar Fragrances`;
   const bilingualSubtitle = [altTitle, seoData.arabicHint ? `عطر ${seoData.arabicHint}` : ''].filter(Boolean).join(' · ');
   const variantsListHtml = Array.isArray(product.variants) && product.variants.length

@@ -724,9 +724,14 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
       incoming.governorate_shipping_rules !== undefined
         ? normalizeShippingConditionRules(incoming.governorate_shipping_rules)
         : current.governorate_shipping_rules;
+    const nextStoreMapsUrl =
+      incoming.store_maps_url !== undefined
+        ? sanitizeGoogleMapsUrl(incoming.store_maps_url)
+        : current.store_maps_url;
     // Keep server-side CRM and payment gateway secrets intact unless updated via their dedicated admin actions
     const merged = {
       ...incoming,
+      store_maps_url: nextStoreMapsUrl,
       shipping_fee: nextShippingFee,
       free_shipping_threshold: nextFreeThreshold,
       governorate_shipping_rates: nextGovRates,

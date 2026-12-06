@@ -10,7 +10,8 @@ import { PwaStatus } from './components/PwaControls';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { Home } from './pages/Home';
 import { CookieBanner } from './components/CookieBanner';
-import { ContentProtection } from './components/ContentProtection';
+import { MiniCartBar } from './components/MiniCartBar';
+import { FloatingWhatsAppButton } from './components/FloatingWhatsAppButton';
 import { AdminTableSkeleton, PageRouteSkeleton, ProductDetailSkeleton } from './components/Skeletons';
 
 const Shop = lazy(() => import('./pages/Shop').then(m => ({ default: m.Shop })));
@@ -51,10 +52,9 @@ const StorefrontRouter: React.FC = () => {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-white qamar-no-copy">
+    <div className="min-h-screen flex flex-col bg-white">
       <PwaStatus />
       <Navbar />
-      <ContentProtection />
       <main id="main-content" tabIndex={-1} key={routeKey} className="flex-1 qamar-page-enter focus:outline-none">
         {currentTab === 'home' && <Home />}
         <Suspense fallback={currentTab === 'product' ? <ProductDetailSkeleton /> : <PageRouteSkeleton />}>
@@ -78,6 +78,8 @@ const StorefrontRouter: React.FC = () => {
         </Suspense>
       </main>
       <Footer />
+      <MiniCartBar />
+      <FloatingWhatsAppButton />
       <MobileBottomNav />
       <CookieBanner />
       <CartDrawer />

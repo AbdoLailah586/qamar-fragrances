@@ -1,9 +1,10 @@
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
-import { ChevronLeft, ChevronRight, Clock, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Clock, ExternalLink, MapPin, Trash2 } from 'lucide-react';
 import { buildShopPath, useStore } from '../context/StoreContext';
 import { ProductCard } from '../components/ProductCard';
 import { CollectionStripSkeleton, ProductGridSkeleton } from '../components/Skeletons';
 import { whatsappUrl } from '../utils/whatsappService';
+import { resolveStoreMapsUrl } from '../utils/storeLocation.js';
 
 const AUTO_SLIDE_INTERVAL_MS = 3200;
 
@@ -132,8 +133,41 @@ export const Home: React.FC = () => {
       .slice(0, 8);
   }, [recentlyViewedIds, products]);
 
+  const storeMapsUrl = resolveStoreMapsUrl(settings);
+
   return (
     <main className="w-full bg-white pb-6 md:pb-0">
+      {/* 0. Store Location & Visit Invitation Banner */}
+      <section data-testid="home-store-visit-banner" className="max-w-[1320px] mx-auto px-3.5 sm:px-4 md:px-8 pt-3 md:pt-4 pb-3">
+        <div className="rounded-2xl border border-[#fe9931]/25 bg-gradient-to-l from-[#fffaf3] via-white to-[#fcf8f2] px-4 py-3 md:px-6 md:py-3.5 shadow-[0_2px_14px_rgba(79,67,53,0.05)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start sm:items-center gap-3 min-w-0">
+            <div className="w-9 h-9 md:w-10 md:h-10 rounded-full bg-[#fe9931]/15 text-[#b45309] flex items-center justify-center shrink-0">
+              <MapPin className="w-4 h-4 md:w-5 md:h-5" />
+            </div>
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-xs sm:text-sm font-extrabold text-[#252a31] leading-snug">
+                تنورونا في فرع قمر للعطور — يسعدنا تشريفكم وتجربة العطور براحتكم داخل المحل
+              </p>
+              <p className="text-[11px] sm:text-xs font-semibold text-[#585757]">
+                {settings.address_ar}
+              </p>
+            </div>
+          </div>
+
+          <a
+            href={storeMapsUrl}
+            target="_blank"
+            rel="noreferrer"
+            data-testid="home-store-maps-btn"
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-full bg-[#252a31] hover:bg-[#fe9931] text-white hover:text-[#181b20] text-xs font-bold transition-colors duration-200 shrink-0 shadow-xs"
+          >
+            <MapPin className="w-3.5 h-3.5 text-[#fe9931] group-hover:text-[#181b20]" />
+            <span>موقع المحل على الخريطة</span>
+            <ExternalLink className="w-3 h-3 opacity-80" />
+          </a>
+        </div>
+      </section>
+
       {/* 1. Hero Banner (Subtle Ken Burns settle + staggered CTA reveal on initial page open) */}
       <section className="relative w-full min-h-[260px] md:min-h-[340px] md:aspect-[16/5] flex items-center justify-center overflow-hidden bg-[#8b8175] rounded-b-3xl md:rounded-none shadow-sm md:shadow-none group">
         <img
@@ -141,8 +175,6 @@ export const Home: React.FC = () => {
           alt={settings.hero_heading}
           fetchPriority="high"
           decoding="async"
-          draggable={false}
-          onContextMenu={e => e.preventDefault()}
           className="hidden md:block absolute inset-0 w-full h-full object-cover qamar-hero-kenburns transition-transform duration-1000 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.03]"
         />
         <img
@@ -150,8 +182,6 @@ export const Home: React.FC = () => {
           alt={settings.hero_heading}
           fetchPriority="high"
           decoding="async"
-          draggable={false}
-          onContextMenu={e => e.preventDefault()}
           className="md:hidden absolute inset-0 w-full h-full object-cover qamar-hero-kenburns"
         />
         <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-black/30 to-black/15 md:bg-gradient-to-b md:from-black/20 md:via-black/25 md:to-black/40" />
@@ -450,6 +480,46 @@ export const Home: React.FC = () => {
           </div>
         </section>
       )}
+
+      {/* 5. Local Brand & FAQ Section for Egyptian Search Relevance */}
+      <section data-testid="home-egypt-seo-faq" className="max-w-[1320px] mx-auto px-4 md:px-8 pt-8 pb-6">
+        <div className="rounded-3xl border border-gray-100 bg-[#fcfaf7] p-5 md:p-8 space-y-5">
+          <div className="space-y-1.5">
+            <h2 className="text-lg md:text-xl font-extrabold text-[#252a31]">
+              قمر للعطور مصر — أسئلة شائعة عن الفروع والعطور والشحن
+            </h2>
+            <p className="text-xs md:text-sm text-[#585757]">
+              متجر قمر للعطور (Qamar Fragrances) في المنصورة يقدم عطور محاكاة بجودة مطابقة للأوريجينال بالجنيه المصري وتوصيل لجميع المحافظات.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+            <div className="bg-white rounded-2xl border border-gray-100 p-4 space-y-1">
+              <h3 className="text-xs md:text-sm font-extrabold text-[#252a31]">ما هو متجر قمر للعطور في مصر؟</h3>
+              <p className="text-xs text-gray-600 leading-relaxed">
+                قمر للعطور (Qamar Fragrances) هو متجر متخصص في عطور المحاكاة الفاخرة وعطور النيش والزيوت العطرية والفواحات في مصر بأسعار بالجنيه المصري.
+              </p>
+            </div>
+            <div className="bg-white rounded-2xl border border-gray-100 p-4 space-y-1">
+              <h3 className="text-xs md:text-sm font-extrabold text-[#252a31]">أين يقع فرع قمر للعطور؟</h3>
+              <p className="text-xs text-gray-600 leading-relaxed">
+                {settings.address_ar} — يسعدنا تشريفكم لزيارة المحل وتجربة العطور مباشرة براحتكم.
+              </p>
+            </div>
+            <div className="bg-white rounded-2xl border border-gray-100 p-4 space-y-1">
+              <h3 className="text-xs md:text-sm font-extrabold text-[#252a31]">ما هي الأحجام المتوفرة في قمر للعطور؟</h3>
+              <p className="text-xs text-gray-600 leading-relaxed">
+                تتوفر العطور بتقسيمات وأحجام متعددة: 5ml و10ml و30ml و50ml و100ml بالإضافة إلى عطور في الباكينج الأوريجينال.
+              </p>
+            </div>
+            <div className="bg-white rounded-2xl border border-gray-100 p-4 space-y-1">
+              <h3 className="text-xs md:text-sm font-extrabold text-[#252a31]">ما هي طرق الدفع والشحن المتاحة في مصر؟</h3>
+              <p className="text-xs text-gray-600 leading-relaxed">
+                نوفر الشحن السريع لجميع محافظات مصر مع الدفع عند الاستلام أو عبر البطاقات البنكية (فيزا وماستركارد وميزة) والمحافظ الإلكترونية.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
     </main>
   );
 };

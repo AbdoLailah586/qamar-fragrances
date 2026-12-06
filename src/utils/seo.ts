@@ -1,5 +1,6 @@
 import type { FragranceNotesEntry, Product, StoreSettings } from '../types';
 import { buildArabicTransliterationHint, buildRichProductSeoDescription } from './seoText.js';
+import { resolveStoreMapsUrl } from './storeLocation.js';
 
 export interface PageSeoPayload {
   title: string;
@@ -67,6 +68,7 @@ export function applyPageSeo(payload: PageSeoPayload) {
   document.title = payload.title;
   upsertCanonical(canonicalUrl);
   upsertMeta('name', 'description', payload.description);
+  upsertMeta('property', 'og:site_name', 'قمر للعطور');
   upsertMeta('property', 'og:type', payload.type || 'website');
   upsertMeta('property', 'og:title', payload.title);
   upsertMeta('property', 'og:description', payload.description);
@@ -90,7 +92,8 @@ export function applyPageSeo(payload: PageSeoPayload) {
 }
 
 export function buildStoreJsonLd(origin: string, settings: Partial<StoreSettings>) {
-  const storeName = settings.store_name_ar || 'قمر للعطور | Qamar Fragrances';
+  const storeName = settings.store_name_ar || 'قمر للعطور';
+  const storeMapsUrl = resolveStoreMapsUrl(settings);
   const sameAs = (settings.social_links || [])
     .map(s => s.link)
     .filter(l => typeof l === 'string' && l.startsWith('http'));
@@ -100,13 +103,17 @@ export function buildStoreJsonLd(origin: string, settings: Partial<StoreSettings
       '@context': 'https://schema.org',
       '@type': 'Store',
       name: storeName,
-      alternateName: 'Qamar Fragrances',
-      url: origin,
-      logo: `${origin}${settings.logo_url || '/qamar-images/626c06f2fe557fd9.webp'}`,
+      alternateName: ['Qamar Fragrances', 'قمر للعطور - Qamar Fragrances'],
+      url: `${origin}/`,
+      logo: `${origin}/pwa/icon-512.png`,
       image: `${origin}${settings.hero_image || '/qamar-images/a182f7810c27ec59.webp'}`,
       description: settings.tagline_ar || 'عطور محاكاة بجودة مطابقة للأوريجينال - قمر للعطور',
       telephone: settings.phone || '+201003732029',
       email: settings.email || 'qamaraboalnaga@gmail.com',
+      hasMap: storeMapsUrl,
+      currenciesAccepted: 'EGP',
+      priceRange: '$$',
+      areaServed: { '@type': 'Country', name: 'Egypt' },
       address: {
         '@type': 'PostalAddress',
         streetAddress: settings.address_ar || 'شارع الإمام محمد عبده - المنصورة',
@@ -120,12 +127,51 @@ export function buildStoreJsonLd(origin: string, settings: Partial<StoreSettings
       '@context': 'https://schema.org',
       '@type': 'WebSite',
       name: storeName,
-      url: origin,
+      alternateName: ['Qamar Fragrances'],
+      url: `${origin}/`,
       potentialAction: {
         '@type': 'SearchAction',
         target: `${origin}/ar/shop?q={search_term_string}`,
         'query-input': 'required name=search_term_string'
       }
+    },
+    {
+      '@context': 'https://schema.org',
+      '@type': 'FAQPage',
+      mainEntity: [
+        {
+          '@type': 'Question',
+          name: 'ما هو متجر قمر للعطور في مصر؟',
+          acceptedAnswer: {
+            '@type': 'Answer',
+            text: 'قمر للعطور (Qamar Fragrances) هو متجر متخصص في عطور المحاكاة الفاخرة المطابقة للأوريجينال وعطور النيش والزيوت العطرية والفواحات في مصر بأسعار بالجنيه المصري، مع فرع فعلي في المنصورة.'
+          }
+        },
+        {
+          '@type': 'Question',
+          name: 'أين يقع فرع قمر للعطور؟',
+          acceptedAnswer: {
+            '@type': 'Answer',
+            text: `${settings.address_ar || 'المنصورة - شارع الإمام محمد عبده - في مقدمة شارع المدارس'} — ويمكنكم زيارتنا لتجربة العطور مباشرة داخل المحل.`
+          }
+        },
+        {
+          '@type': 'Question',
+          name: 'ما هي الأحجام المتوفرة في قمر للعطور؟',
+          acceptedAnswer: {
+            '@type': 'Answer',
+            text: 'تتوفر العطور بتقسيمات وأحجام متعددة: 5ml و10ml و30ml و50ml و100ml بالإضافة إلى عطور في الباكينج الأوريجينال.'
+          }
+        },
+        {
+          '@type': 'Question',
+          name: 'ما هي طرق الدفع والشحن المتاحة في مصر؟',
+          acceptedAnswer: {
+            '@type': 'Answer',
+            text: 'نوفر الشحن السريع لجميع محافظات مصر مع الدفع عند الاستلام أو إلكترونياً عبر فيزا وماستركارد وميزة وفودافون كاش.'
+          }
+        }
+      ]
     }
   ];
 }

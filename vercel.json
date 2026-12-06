@@ -195,7 +195,7 @@
       "destination": "/api/og-product?route=categories&mode=site"
     },
     {
-      "source": "/((?!api/|assets/|qamar-images/|pwa/|sw\\.js$|manifest\\.webmanifest$|offline\\.html$|robots\\.txt$|sitemap\\.xml$|meta-feed\\.csv$|meta-feed\\.xml$|google-merchant-feed\\.xml$).*)",
+      "source": "/((?!api/|assets/|qamar-images/|pwa/|favicon\\.ico$|sw\\.js$|manifest\\.webmanifest$|offline\\.html$|robots\\.txt$|sitemap\\.xml$|meta-feed\\.csv$|meta-feed\\.xml$|google-merchant-feed\\.xml$).*)",
       "destination": "/index.html"
     }
   ],
@@ -215,7 +215,7 @@
       ]
     },
     {
-      "source": "/((?!api/|assets/|qamar-images/|pwa/|sw\\.js$|manifest\\.webmanifest$|offline\\.html$|robots\\.txt$|sitemap\\.xml$|meta-feed\\.csv$|meta-feed\\.xml$|google-merchant-feed\\.xml$).*)",
+      "source": "/((?!api/|assets/|qamar-images/|pwa/|favicon\\.ico$|sw\\.js$|manifest\\.webmanifest$|offline\\.html$|robots\\.txt$|sitemap\\.xml$|meta-feed\\.csv$|meta-feed\\.xml$|google-merchant-feed\\.xml$).*)",
       "headers": [
         { "key": "Cache-Control", "value": "no-cache, max-age=0, must-revalidate" }
       ]

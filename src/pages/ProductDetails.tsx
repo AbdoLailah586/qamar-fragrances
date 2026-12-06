@@ -29,6 +29,7 @@ export const ProductDetails: React.FC = () => {
     goBackToShop,
     isInWishlist,
     toggleWishlist,
+    setIsProductStickyBarVisible,
     sessionId
   } = useStore();
   const { user } = useAuth();
@@ -81,6 +82,11 @@ export const ProductDetails: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    setIsProductStickyBarVisible(showSticky);
+    return () => setIsProductStickyBarVisible(false);
+  }, [showSticky, setIsProductStickyBarVisible]);
+
+  useEffect(() => {
     if (!product || typeof window === 'undefined') return;
     const origin = window.location.origin;
     const urlSize = new URLSearchParams(window.location.search).get('size')?.trim();
@@ -88,13 +94,16 @@ export const ProductDetails: React.FC = () => {
       urlSize && Array.isArray(product.variants)
         ? product.variants[selectedVariantIdx] || null
         : null;
+    const storeName = settings.store_name_ar || 'قمر للعطور';
     const desc = buildRichProductSeoDescription(
       product,
       notesEntry,
-      settings.store_name_ar || 'قمر للعطور'
+      storeName
     );
+    const titleHint = buildArabicTransliterationHint(product);
+    const hasArabicName = /[\u0600-\u06FF]/.test(String(product.name_ar || ''));
     applyPageSeo({
-      title: `${product.name_ar} | قمر للعطور Qamar Fragrances`,
+      title: `${product.name_ar}${!hasArabicName && titleHint ? ` (${titleHint})` : ''} | ${storeName}`,
       description: desc.slice(0, 160),
       path: `/ar/product/all/${encodeURIComponent(product.handle)}`,
       image: product.images?.[0],
@@ -216,6 +225,13 @@ export const ProductDetails: React.FC = () => {
             {images.map((img, idx) => (
               <div
                 key={`${product.id}-slide-${idx}`}
+                onClick={() => {
+                  if (gallerySwipedRef.current) {
+                    gallerySwipedRef.current = false;
+                    return;
+                  }
+                  setIsLightboxOpen(true);
+                }}
                 className={`qamar-gallery-slide absolute inset-0 flex items-center justify-center transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                   activeImgIdx === idx
                     ? 'opacity-100 scale-100 translate-x-0 z-[1]'
@@ -233,9 +249,6 @@ export const ProductDetails: React.FC = () => {
                   }
                   loading={idx === 0 ? 'eager' : 'lazy'}
                   decoding="async"
-                  draggable={false}
-                  onDragStart={e => e.preventDefault()}
-                  onContextMenu={e => e.preventDefault()}
                   onError={handleProductImageError}
                   style={{
                     transformOrigin: zoomOrigin,
@@ -249,18 +262,6 @@ export const ProductDetails: React.FC = () => {
             <button
               type="button"
               data-testid="open-image-lightbox-btn"
-              aria-label="اضغط لعرض الصورة كاملة"
-              onClick={() => {
-                if (gallerySwipedRef.current) {
-                  gallerySwipedRef.current = false;
-                  return;
-                }
-                setIsLightboxOpen(true);
-              }}
-              className="absolute inset-0 z-[3] cursor-zoom-in focus:outline-none focus-visible:ring-2 focus-visible:ring-[#fe9931]"
-            />
-            <button
-              type="button"
               onClick={e => { e.stopPropagation(); setIsLightboxOpen(true); }}
               className="absolute bottom-3 left-3 px-3 py-1.5 rounded-full bg-white/90 hover:bg-white backdrop-blur-sm text-[11px] font-bold text-[#4f4335] shadow-sm z-10 inline-flex items-center gap-1.5 transition"
             >
@@ -602,30 +603,69 @@ export const ProductDetails: React.FC = () => {
         </section>
       )}
 
-      {/* Sticky Bottom Quick-Bar (Sits above bottom app bar on mobile, flush bottom on laptop) */}
+      {/* Sticky Bottom Quick-Bar (Right: product photo, name & price; Left: quantity stepper, Add to Cart & Buy Now) */}
       {showSticky && (
-        <div className="fixed bottom-16 md:bottom-0 inset-x-0 z-30 bg-white border-t border-gray-200 shadow-lg py-2.5 px-4">
-          <div className="max-w-[1320px] mx-auto flex items-center justify-between gap-4">
+        <div
+          data-testid="product-sticky-quick-bar"
+          className="fixed bottom-[86px] md:bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-gray-200 shadow-[0_-8px_28px_rgba(24,27,32,0.08)] py-2.5 px-3 sm:px-4"
+        >
+          <div className="max-w-[1320px] mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-4">
             <div className="flex items-center gap-3 min-w-0">
-              <img src={images[0]} alt="" className="w-11 h-11 rounded-lg object-cover border border-gray-100 shrink-0" />
+              <img src={images[0]} alt={product.name_ar} className="w-11 h-11 rounded-lg object-cover border border-gray-100 shrink-0" />
               <div className="min-w-0">
-                <p className="text-sm font-bold text-[#252a31] truncate">{product.name_ar}</p>
-                <p className="text-xs text-gray-500">
+                <p className="text-xs sm:text-sm font-bold text-[#252a31] truncate">{product.name_ar}</p>
+                <p className="text-[11px] sm:text-xs text-gray-500">
                   {activeVariant?.label ? `${activeVariant.label} · ` : ''}
-                  <span className="font-bold text-[#252a31]">{formatEGP(activePrice)}</span>
+                  <span className="font-extrabold text-[#252a31]">{formatEGP(activePrice)}</span>
                   {activeCompareAtPrice && (
                     <span className="text-gray-400 line-through mr-1.5">{formatEGP(activeCompareAtPrice)}</span>
                   )}
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => addToCart(product, 1, activeVariant)}
-              className="px-6 py-2.5 rounded-full bg-[#fe9931] hover:bg-[#e88722] text-white text-sm font-bold shrink-0"
-            >
-              أضف إلى السلَّة
-            </button>
+
+            <div className="flex items-center gap-2 shrink-0 justify-between sm:justify-end">
+              <div className="inline-flex items-center border border-gray-300 rounded-full h-9 px-1 bg-white">
+                <button
+                  type="button"
+                  onClick={() => setQty(q => Math.max(1, q - 1))}
+                  aria-label="تقليل الكمية"
+                  className="w-7 h-7 flex items-center justify-center text-gray-600 hover:text-[#fe9931]"
+                >
+                  <Minus className="w-3.5 h-3.5" />
+                </button>
+                <span className="w-7 text-center font-bold text-xs text-[#252a31]">{toArabicDigits(qty)}</span>
+                <button
+                  type="button"
+                  onClick={() => setQty(q => q + 1)}
+                  aria-label="زيادة الكمية"
+                  className="w-7 h-7 flex items-center justify-center text-gray-600 hover:text-[#fe9931]"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <button
+                type="button"
+                disabled={!product.in_stock}
+                data-testid="sticky-add-to-cart-btn"
+                onClick={() => addToCart(product, qty, activeVariant)}
+                className="flex-1 sm:flex-none px-4 sm:px-5 h-9 rounded-full bg-[#fe9931] hover:bg-[#e88722] text-[#181b20] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition disabled:opacity-50 shrink-0"
+              >
+                <ShoppingCart className="w-3.5 h-3.5 shrink-0" />
+                <span>أضف إلى السلَّة</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={!product.in_stock}
+                data-testid="sticky-buy-now-btn"
+                onClick={() => buyNow(product, qty, activeVariant)}
+                className="px-4 sm:px-5 h-9 rounded-full border border-[#252a31] bg-[#252a31] hover:bg-black text-white text-xs font-bold transition disabled:opacity-50 shrink-0"
+              >
+                اشتري الآن
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -1762,7 +1762,7 @@ describe('Online Payment Gateway Infrastructure (Kashier / Paymob) & Liquid Glas
     assert.equal(getSettingsRes.statusCode, 200);
     assert.equal(getSettingsRes.body.result.meta_feed_token, undefined);
 
-    // 6. Frontend watermark, anti-copy deterrent, BotID client init, and disabled sourcemaps present
+    // 6. Frontend watermark, unrestricted right-click/copy, BotID client init, and disabled sourcemaps present
     const cardSrc = readFileSync(resolve(ROOT, 'src/components/ProductCard.tsx'), 'utf8');
     const detailsSrc = readFileSync(resolve(ROOT, 'src/pages/ProductDetails.tsx'), 'utf8');
     const appSrc = readFileSync(resolve(ROOT, 'src/App.tsx'), 'utf8');
@@ -1770,7 +1770,7 @@ describe('Online Payment Gateway Infrastructure (Kashier / Paymob) & Liquid Glas
     const viteSrc = readFileSync(resolve(ROOT, 'vite.config.ts'), 'utf8');
     assert.match(cardSrc, /WatermarkOverlay/);
     assert.match(detailsSrc, /WatermarkOverlay/);
-    assert.match(appSrc, /ContentProtection/);
+    assert.doesNotMatch(appSrc, /ContentProtection|qamar-no-copy/);
     assert.match(mainSrc, /initBotId/);
     assert.doesNotMatch(mainSrc, /path:\s*'\/api\/store',\s*method:\s*'\*'/);
     assert.match(mainSrc, /path:\s*'\/api\/store',\s*method:\s*'POST'/);

@@ -1,6 +1,6 @@
 {
   "id": "/ar",
-  "name": "قمر للعطور | Qamar Fragrances",
+  "name": "قمر للعطور",
   "short_name": "قمر للعطور",
   "description": "عطور محاكاة ونيش بجودة مطابقة للأوريجينال — قمر للعطور",
   "start_url": "/ar",
@@ -13,6 +13,12 @@
   "theme_color": "#fe9931",
   "categories": ["shopping", "lifestyle"],
   "icons": [
+    {
+      "src": "/pwa/favicon-144.png",
+      "sizes": "144x144",
+      "type": "image/png",
+      "purpose": "any"
+    },
     {
       "src": "/pwa/icon-192.png",
       "sizes": "192x192",

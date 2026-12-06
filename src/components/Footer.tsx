@@ -1,11 +1,15 @@
 import React from 'react';
+import { MapPin } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { InstallAppButton } from './PwaControls';
 import { SocialIconLinks } from './SocialIcons';
-import { formatPhoneDisplay, toTelHref } from '../utils/arabicNumbers';
+import { formatPhoneDisplay } from '../utils/arabicNumbers';
+import { whatsappUrl } from '../utils/whatsappService';
+import { resolveStoreMapsUrl } from '../utils/storeLocation.js';
 
 export const Footer: React.FC = () => {
   const { settings, navigate } = useStore();
+  const storeMapsUrl = resolveStoreMapsUrl(settings);
 
   return (
     <footer className="bg-white border-t border-[#eaeaea] mt-12 md:mt-16 pt-10 pb-24 md:py-12 px-4">
@@ -49,30 +53,68 @@ export const Footer: React.FC = () => {
           <a href="/ar/shipping" onClick={e => { e.preventDefault(); navigate('shipping'); }} className="hover:text-[#b45309] transition">
             الشحن والتوصيل
           </a>
-          <a href="/ar/report-breach" onClick={e => { e.preventDefault(); navigate('report-breach'); }} className="hover:text-red-700 transition">
-            الإبلاغ عن حادث أمني
-          </a>
-          <a href="/ar/unsubscribe" onClick={e => { e.preventDefault(); navigate('unsubscribe'); }} className="hover:text-[#b45309] transition">
-            إلغاء الاشتراك التسويقي
-          </a>
         </div>
 
         <SocialIconLinks variant="footer" />
+
+        <div data-testid="footer-payment-methods" className="w-full max-w-2xl space-y-2">
+          <p className="text-[11px] font-bold text-gray-500">
+            طرق الدفع المتاحة
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-gray-200 bg-gray-50 text-[11px] font-extrabold text-[#1A1F71]">
+              VISA
+            </span>
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-gray-200 bg-gray-50 text-[11px] font-bold text-[#252a31]">
+              <span className="inline-flex items-center" aria-hidden="true">
+                <span className="w-3 h-3 rounded-full bg-[#EB001B]" />
+                <span className="w-3 h-3 rounded-full bg-[#F79E1B] -mr-1 opacity-90" />
+              </span>
+              <span>Mastercard</span>
+            </span>
+            <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full border border-purple-200 bg-purple-50/70 text-[11px] font-extrabold text-[#5b21b6]">
+              ميزة · Meeza
+            </span>
+            <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full border border-red-200 bg-red-50/70 text-[11px] font-extrabold text-[#b91c1c]">
+              فودافون كاش
+            </span>
+            <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full border border-indigo-200 bg-indigo-50/70 text-[11px] font-extrabold text-[#4338ca]">
+              إنستاباي · InstaPay
+            </span>
+            <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full border border-amber-200 bg-amber-50/70 text-[11px] font-bold text-[#92400e]">
+              الدفع عند الاستلام
+            </span>
+          </div>
+        </div>
 
         <InstallAppButton />
 
         <div className="space-y-1.5 text-xs text-gray-500">
           <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
-            <span>{settings.address_ar}</span>
+            {settings.address_ar && (
+              <a
+                href={storeMapsUrl}
+                target="_blank"
+                rel="noreferrer"
+                data-testid="footer-address-link"
+                className="inline-flex items-center gap-1 font-semibold text-[#252a31] hover:text-[#fe9931] transition"
+              >
+                <MapPin className="w-3.5 h-3.5 text-[#fe9931] shrink-0" />
+                <span>{settings.address_ar}</span>
+              </a>
+            )}
             {settings.phone && (
               <>
                 <span aria-hidden="true">•</span>
                 <a
-                  href={toTelHref(settings.phone)}
+                  href={whatsappUrl(settings.whatsapp_number || settings.phone)}
+                  target="_blank"
+                  rel="noreferrer"
                   dir="ltr"
                   style={{ unicodeBidi: 'isolate' }}
                   data-testid="footer-phone-link"
-                  className="inline-block font-bold text-[#252a31] hover:text-[#fe9931] tracking-wide transition"
+                  aria-label="تواصل عبر واتساب"
+                  className="inline-block font-bold text-[#252a31] hover:text-[#25D366] tracking-wide transition"
                 >
                   {formatPhoneDisplay(settings.phone)}
                 </a>
