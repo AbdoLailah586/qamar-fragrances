@@ -267,7 +267,6 @@ export interface StoreSettings {
   address_ar: string;
   store_maps_url?: string;
   shipping_fee: number;
-  free_shipping_threshold: number;
   governorate_shipping_rates?: GovernorateShippingRatesMap;
   custom_governorates?: CustomGovernorateEntry[];
   governorate_shipping_rules?: ShippingConditionRule[];

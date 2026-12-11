@@ -177,7 +177,7 @@ export const EInvoiceModal: React.FC<Props> = ({ order, settings, onClose }) => 
               </div>
               <div className="flex justify-between">
                 <span className="text-gray-600">رسوم الشحن:</span>
-                <span className="font-bold">{order.shipping_fee === 0 ? 'مجاني' : formatEGP(order.shipping_fee)}</span>
+                <span className="font-bold">{formatEGP(order.shipping_fee)}</span>
               </div>
               {vatRate > 0 && (
                 <div className="flex justify-between">

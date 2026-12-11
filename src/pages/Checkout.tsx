@@ -219,7 +219,7 @@ export const Checkout: React.FC = () => {
                   const hasZones = activeShippingRules.some(
                     r => normalizeLocationMatchText(r.governorate) === normalizeLocationMatchText(g.name_ar)
                   );
-                  const feeLabel = g.shipping_fee === 0 ? 'توصيل مجاني' : `${g.shipping_fee} ج.م`;
+                  const feeLabel = `${g.shipping_fee} ج.م`;
                   return (
                     <option key={g.name_ar} value={g.name_ar}>
                       {g.name_ar} ({hasZones ? `اختر النطاق يدوياً · ${feeLabel}` : `${feeLabel} — ${g.eta_days}`})
@@ -259,11 +259,7 @@ export const Checkout: React.FC = () => {
                       >
                         <span>{title}</span>
                         <span>
-                          {shippingDetails.isFreeShippingByThreshold
-                            ? 'مجاني'
-                            : zone.shipping_fee === 0
-                              ? 'توصيل مجاني'
-                              : `${zone.shipping_fee} ج.م`}
+                          {`${zone.shipping_fee} ج.م`}
                           {zone.eta_days ? ` (${zone.eta_days})` : ''}
                         </span>
                       </button>
@@ -439,11 +435,7 @@ export const Checkout: React.FC = () => {
                 )}
               </span>
               <span className="font-bold">
-                {!selectedGov
-                  ? 'اختر منطقة التوصيل'
-                  : shippingFee === 0
-                    ? 'شحن مجاني'
-                    : formatEGP(shippingFee)}
+                {!selectedGov ? 'اختر منطقة التوصيل' : formatEGP(shippingFee)}
               </span>
             </div>
             {vatRate > 0 && (

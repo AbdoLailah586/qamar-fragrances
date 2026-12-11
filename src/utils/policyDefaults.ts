@@ -17,10 +17,9 @@ export const POLICY_META: Record<PolicyKey, { tabLabel: string; defaultHeading: 
 
 export function getDefaultPolicyDoc(
   key: PolicyKey,
-  options?: { storeName?: string; freeThreshold?: string }
+  options?: { storeName?: string }
 ): PolicyDocContent {
   const storeName = options?.storeName || 'قمر للعطور';
-  const freeThreshold = options?.freeThreshold || '1500 ج.م';
 
   if (key === 'terms') {
     return {
@@ -103,9 +102,9 @@ export function getDefaultPolicyDoc(
       '- القاهرة الكبرى والجيزة والإسكندرية ومحافظات الدلتا والقناة: خلال 2 إلى 4 أيام عمل.',
       '- محافظات الصعيد والبحر الأحمر ومطروح وسيناء والوادي الجديد: خلال 3 إلى 6 أيام عمل.',
       '',
-      '### 2. رسوم الشحن والشحن المجاني',
+      '### 2. رسوم الشحن',
       '- تُحدد تكلفة الشحن تلقائياً وفق المحافظة المختارة في صفحة إتمام الطلب.',
-      `- الشحن مجاني تماماً للطلبات التي تصل قيمتها إلى ${freeThreshold} أو أكثر.`,
+      '- تظهر تكلفة الشحن بوضوح في ملخص الطلب قبل تأكيده وإتمام الدفع.',
       '',
       '### 3. المتابعة والدفع والاستلام',
       '- يتاح الدفع عند الاستلام (كاش) أو الدفع الإلكتروني عبر إنستاباي وفودافون كاش أو البطاقة.',

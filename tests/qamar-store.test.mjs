@@ -26,7 +26,7 @@ registerHooks({
       const code = readFileSync(fileURLToPath(url), 'utf8');
       return {
         format: 'module',
-        source: stripTypeScriptTypes(code, { mode: 'transform', sourceUrl: url }),
+        source: stripTypeScriptTypes(code, { mode: 'strip', sourceUrl: url }),
         shortCircuit: true
       };
     }
@@ -2873,7 +2873,7 @@ describe('Strict Order Links, Admin Corporate Email OTP, Categories & Media Uplo
   });
 
   test('Governorate shipping overrides normalize, persist via updateStoreSettings, expose publicly, and resolve at checkout', async () => {
-    // 1. Normalization & 0 EGP free-governorate support + free_shipping_threshold precedence
+    // 1. Normalization & 0 EGP override support; free_shipping_threshold is completely removed/ignored
     const normalized = governoratesMod.normalizeGovernorateShippingRates({
       'الدقهلية - المنصورة': { shipping_fee: 0, eta_days: 'نفس اليوم' },
       القاهرة: { shipping_fee: 85.5 },
@@ -2893,12 +2893,12 @@ describe('Strict Order Links, Admin Corporate Email OTP, Categories & Media Uplo
     assert.equal(effective.find(g => g.name_ar === 'القاهرة')?.shipping_fee, 85.5);
     assert.equal(effective.find(g => g.name_ar === 'الجيزة')?.shipping_fee, 60);
 
-    // Subtotal below threshold uses custom rate (including 0); >= threshold forces 0
+    // High subtotals (e.g. 1600+) keep governorate shipping fee; legacy free_shipping_threshold is ignored
     assert.equal(governoratesMod.resolveShippingFeeForGovernorate('القاهرة', 500, settingsMock), 85.5);
     assert.equal(governoratesMod.resolveShippingFeeForGovernorate('الدقهلية - المنصورة', 500, settingsMock), 0);
-    assert.equal(governoratesMod.resolveShippingFeeForGovernorate('القاهرة', 1600, settingsMock), 0);
+    assert.equal(governoratesMod.resolveShippingFeeForGovernorate('القاهرة', 1600, settingsMock), 85.5);
 
-    // 2. API persistence + secret preservation + public read
+    // 2. API persistence + secret & legacy-threshold stripping + public read
     let persistedSettings = {
       shipping_fee: 60,
       free_shipping_threshold: 1500,
@@ -2958,19 +2958,27 @@ describe('Strict Order Links, Admin Corporate Email OTP, Categories & Media Uplo
     assert.equal(pubRes.statusCode, 200);
     assert.deepEqual(pubRes.body.result.governorate_shipping_rates, persistedSettings.governorate_shipping_rates);
     assert.equal(pubRes.body.result.resend_api_key, undefined);
+    assert.equal(pubRes.body.result.free_shipping_threshold, undefined);
+    assert.equal(persistedSettings.free_shipping_threshold, undefined);
 
-    // 3. UI wiring verification
+    // 3. UI wiring verification & free-shipping UI removal
     const checkoutSrc = readFileSync(resolve(ROOT, 'src/pages/Checkout.tsx'), 'utf8');
     assert.match(checkoutSrc, /getEffectiveGovernorates\(settings\)/);
     assert.match(checkoutSrc, /resolveShippingDetails/);
     assert.match(checkoutSrc, /manual-zone-selector/);
     assert.doesNotMatch(checkoutSrc, /if\s*\(\s*geo\.governorate\s*\)\s*setGovernorate/);
+    assert.doesNotMatch(checkoutSrc, /isFreeShippingByThreshold|شحن مجاني|توصيل مجاني/);
     const profileSrc = readFileSync(resolve(ROOT, 'src/pages/Profile.tsx'), 'utf8');
     assert.match(profileSrc, /getEffectiveGovernorates\(settings\)/);
     const editorSrc = readFileSync(resolve(ROOT, 'src/pages/admin/GovernorateShippingRatesCard.tsx'), 'utf8');
     assert.match(editorSrc, /save-governorate-shipping-btn/);
     assert.match(editorSrc, /btn-add-governorate/);
     assert.match(editorSrc, /btn-add-shipping-rule/);
+    assert.doesNotMatch(editorSrc, /free_shipping_threshold|حد الشحن المجاني/);
+    const sysAdminSrc = readFileSync(resolve(ROOT, 'src/pages/admin/SystemAdminPanel.tsx'), 'utf8');
+    assert.doesNotMatch(sysAdminSrc, /free_shipping_threshold|حد الشحن المجاني/);
+    const policyDefaultsSrc = readFileSync(resolve(ROOT, 'src/utils/policyDefaults.ts'), 'utf8');
+    assert.doesNotMatch(policyDefaultsSrc, /الشحن المجاني|الشحن مجاني/);
   });
 
   test('Custom governorates (e.g. الدقهلية - خارج المنصورة) and manual sub-zone choices evaluate strictly without GPS override', async () => {
@@ -3019,7 +3027,6 @@ describe('Strict Order Links, Admin Corporate Email OTP, Categories & Media Uplo
 
     const settingsObj = {
       shipping_fee: 60,
-      free_shipping_threshold: 1500,
       governorate_shipping_rates: { 'الدقهلية - المنصورة': { shipping_fee: 35 } },
       custom_governorates: customGovs,
       governorate_shipping_rules: rules
@@ -3046,11 +3053,11 @@ describe('Strict Order Links, Admin Corporate Email OTP, Categories & Media Uplo
     assert.equal(torielUnpicked.matchedRule, null);
     assert.equal(torielUnpicked.shippingFee, 35);
 
-    // Disabled rule ignored & free shipping threshold still overrides to 0
+    // Disabled rule ignored & high subtotals do not trigger free shipping
     assert.equal(governoratesMod.resolveShippingFeeForGovernorate('القاهرة', 400, settingsObj, 'r-disabled'), 60);
-    assert.equal(governoratesMod.resolveShippingFeeForGovernorate('الدقهلية - المنصورة', 1600, settingsObj, 'r-dakahlia-other'), 0);
+    assert.equal(governoratesMod.resolveShippingFeeForGovernorate('الدقهلية - المنصورة', 1600, settingsObj, 'r-dakahlia-other'), 60);
 
-    // API persistence round-trip preserves custom_governorates & governorate_shipping_rules
+    // API persistence round-trip preserves custom_governorates & governorate_shipping_rules and drops legacy threshold
     let stored = { shipping_fee: 60, free_shipping_threshold: 1500 };
     const fakeStore = {
       async getStoreSettings() { return { ...stored }; },

@@ -237,6 +237,7 @@ function safeSettings(settings: any) {
   delete copy.whatsapp_automation_email;
   delete copy.whatsapp_automation_pass;
   delete copy.meta_feed_token;
+  delete copy.free_shipping_threshold;
   copy.payment_gateway_public = toPublicPaymentGatewayState(settings);
   return copy;
 }
@@ -704,14 +705,11 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
     const current = (await store.getStoreSettings().catch(() => null)) || {};
     const incoming = args[0] && typeof args[0] === 'object' ? { ...args[0] } : {};
     delete incoming.payment_gateway_public;
+    delete incoming.free_shipping_threshold;
     const nextShippingFee =
       incoming.shipping_fee !== undefined && Number.isFinite(Number(incoming.shipping_fee))
         ? Math.max(0, Math.round(Number(incoming.shipping_fee) * 100) / 100)
         : current.shipping_fee;
-    const nextFreeThreshold =
-      incoming.free_shipping_threshold !== undefined && Number.isFinite(Number(incoming.free_shipping_threshold))
-        ? Math.max(0, Math.round(Number(incoming.free_shipping_threshold) * 100) / 100)
-        : current.free_shipping_threshold;
     const nextGovRates =
       incoming.governorate_shipping_rates !== undefined
         ? normalizeGovernorateShippingRates(incoming.governorate_shipping_rates)
@@ -733,7 +731,6 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
       ...incoming,
       store_maps_url: nextStoreMapsUrl,
       shipping_fee: nextShippingFee,
-      free_shipping_threshold: nextFreeThreshold,
       governorate_shipping_rates: nextGovRates,
       custom_governorates: nextCustomGovs,
       governorate_shipping_rules: nextShippingRules,

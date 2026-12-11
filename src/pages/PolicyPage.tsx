@@ -1,7 +1,6 @@
 import React from 'react';
 import { ShieldCheck, FileText, RotateCcw, Truck, ArrowRight, MessageCircle, Phone, Mail, MapPin } from 'lucide-react';
 import { useStore, type AppTab } from '../context/StoreContext';
-import { formatEGP } from '../utils/arabicNumbers';
 import { whatsappUrl } from '../utils/whatsappService';
 import { POLICY_META, getDefaultPolicyDoc, parsePolicyBody, type PolicyKey, type ParsedPolicySection } from '../utils/policyDefaults';
 
@@ -27,12 +26,11 @@ interface PolicyDoc {
 export const PolicyPage: React.FC<{ activePolicy: PolicyTabKey }> = ({ activePolicy }) => {
   const { settings, navigate } = useStore();
   const storeName = settings.store_name_ar || 'قمر للعطور';
-  const freeThreshold = formatEGP(settings.free_shipping_threshold || 1500);
 
   const policyKeys: PolicyKey[] = ['terms', 'privacy', 'refund', 'shipping'];
 
   const docs: PolicyDoc[] = policyKeys.map(key => {
-    const def = getDefaultPolicyDoc(key, { storeName, freeThreshold });
+    const def = getDefaultPolicyDoc(key, { storeName });
     const custom = settings.policy_pages?.[key];
     const heading = custom?.heading?.trim() || def.heading;
     const intro = custom?.intro?.trim() || def.intro;

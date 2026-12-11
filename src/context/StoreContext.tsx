@@ -49,7 +49,6 @@ const defaultSettings: StoreSettings = {
   address_ar: 'المنصورة - شارع الإمام محمد عبده - فى مقدمة شارع المدارس',
   store_maps_url: DEFAULT_STORE_MAPS_URL,
   shipping_fee: 60,
-  free_shipping_threshold: 1500,
   social_links: [
     { name: 'facebook', link: 'https://web.facebook.com/QamarPerfu/' },
     { name: 'instagram', link: 'https://www.instagram.com/qamar_fragrances' },
@@ -280,6 +279,14 @@ interface StoreContextType {
   clearRecentlyViewed: () => void;
 }
 
+function stripLegacyStoreSettings<T extends Partial<StoreSettings>>(raw: T): Omit<T, 'free_shipping_threshold'> {
+  if (!raw || typeof raw !== 'object' || !('free_shipping_threshold' in raw)) {
+    return raw;
+  }
+  const { free_shipping_threshold: _ignored, ...rest } = raw as T & { free_shipping_threshold?: unknown };
+  return rest as Omit<T, 'free_shipping_threshold'>;
+}
+
 const StoreContext = createContext<StoreContextType | undefined>(undefined);
 
 export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -291,7 +298,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [collections, setCollections] = useState<StoreCollection[]>(defaultCollections);
   const [settings, setSettings] = useState<StoreSettings>(() => ({
     ...defaultSettings,
-    ...readStoredJson<Partial<StoreSettings>>('qamar_store_settings', {})
+    ...stripLegacyStoreSettings(readStoredJson<Partial<StoreSettings>>('qamar_store_settings', {}))
   }));
   const [isCatalogLoading, setIsCatalogLoading] = useState(true);
   const [isOfflineCatalog, setIsOfflineCatalog] = useState(!deviceIsOnline());
@@ -387,7 +394,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         if (Array.isArray(cols) && cols.length > 0) setCollections(cols);
         if (remoteSettings && typeof remoteSettings === 'object') {
           setSettings(prev => {
-            const merged = { ...prev, ...remoteSettings };
+            const merged = { ...prev, ...stripLegacyStoreSettings(remoteSettings) };
             writeStoredJson('qamar_store_settings', merged);
             return merged;
           });
@@ -1088,7 +1095,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const refreshSettings = async (): Promise<StoreSettings | null> => {
     const fresh = await neonDb.getStoreSettings({ bypassCache: true }).catch(() => null);
     if (fresh && typeof fresh === 'object') {
-      const merged = { ...defaultSettings, ...fresh };
+      const merged = { ...defaultSettings, ...stripLegacyStoreSettings(fresh) };
       setSettings(merged);
       writeStoredJson('qamar_store_settings', merged);
       return merged;
@@ -1098,7 +1105,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const updateSettings = async (next: Partial<StoreSettings>) => {
     const prevSettings = settings;
-    const merged = { ...settings, ...next };
+    const merged = { ...stripLegacyStoreSettings(settings), ...stripLegacyStoreSettings(next) };
     setSettings(merged);
     writeStoredJson('qamar_store_settings', merged);
     const res = await neonDb.updateStoreSettings(merged);

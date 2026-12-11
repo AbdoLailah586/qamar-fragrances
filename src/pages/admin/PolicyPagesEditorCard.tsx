@@ -26,16 +26,15 @@ export const PolicyPagesEditorCard: React.FC<PolicyPagesEditorCardProps> = ({
   const [savedBanner, setSavedBanner] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const freeThreshold = `${Number(settings.free_shipping_threshold || 1500).toLocaleString()} ج.م`;
   const storeName = settings.store_name_ar || 'قمر للعطور';
 
   useEffect(() => {
-    const def = getDefaultPolicyDoc(selectedKey, { storeName, freeThreshold });
+    const def = getDefaultPolicyDoc(selectedKey, { storeName });
     const custom = settings.policy_pages?.[selectedKey];
     setHeading(custom?.heading ?? def.heading);
     setIntro(custom?.intro ?? def.intro);
     setBody(custom?.body ?? def.body);
-  }, [selectedKey, settings.policy_pages, settings.store_name_ar, settings.free_shipping_threshold]);
+  }, [selectedKey, settings.policy_pages, settings.store_name_ar]);
 
   const handleSaveCurrent = async () => {
     setSaving(true);
@@ -60,7 +59,7 @@ export const PolicyPagesEditorCard: React.FC<PolicyPagesEditorCardProps> = ({
     setSaving(true);
     setSavedBanner(null);
     try {
-      const def = getDefaultPolicyDoc(selectedKey, { storeName, freeThreshold });
+      const def = getDefaultPolicyDoc(selectedKey, { storeName });
       setHeading(def.heading);
       setIntro(def.intro);
       setBody(def.body);

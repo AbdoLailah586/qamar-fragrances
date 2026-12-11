@@ -62,7 +62,6 @@ export interface ResolvedShippingDetails {
   availableZones: ShippingConditionRuleEntry[];
   hasCityRulesForGovernorate: boolean;
   cityMissingForRules: boolean;
-  isFreeShippingByThreshold: boolean;
 }
 
 /**
@@ -250,10 +249,9 @@ export function getManualZonesForGovernorate(
  */
 export function resolveShippingDetails(
   governorateName: string,
-  subtotal: number,
+  _subtotal: number,
   settings?: {
     shipping_fee?: number;
-    free_shipping_threshold?: number;
     governorate_shipping_rates?: Record<string, { shipping_fee?: number; eta_days?: string }>;
     custom_governorates?: Array<{ name_ar?: string; name_en?: string; shipping_fee?: number; eta_days?: string }>;
     governorate_shipping_rules?: ShippingConditionRuleEntry[];
@@ -270,7 +268,6 @@ export function resolveShippingDetails(
       availableZones: [],
       hasCityRulesForGovernorate: false,
       cityMissingForRules: false,
-      isFreeShippingByThreshold: false,
     };
   }
   const normGov = normalizeLocationMatchText(normalizedName);
@@ -308,33 +305,27 @@ export function resolveShippingDetails(
 
   const cityMissingForRules = hasCityRulesForGovernorate && !matchedRule;
 
-  const rawThreshold = Number(settings?.free_shipping_threshold);
-  const freeThreshold = Number.isFinite(rawThreshold) && rawThreshold > 0 ? rawThreshold : 1500;
-  const isFreeShippingByThreshold = Number.isFinite(subtotal) && subtotal >= freeThreshold;
-
-  const feeBeforeThreshold = matchedRule ? matchedRule.shipping_fee : baseFee;
+  const shippingFee = matchedRule ? matchedRule.shipping_fee : baseFee;
   const etaDays = (matchedRule?.eta_days && matchedRule.eta_days.trim()) || baseEta;
 
   return {
-    shippingFee: isFreeShippingByThreshold ? 0 : feeBeforeThreshold,
+    shippingFee,
     etaDays,
     matchedRule,
     availableZones,
     hasCityRulesForGovernorate,
     cityMissingForRules,
-    isFreeShippingByThreshold,
   };
 }
 
 /**
- * Resolves exact customer shipping fee for a selected governorate, optional city, and cart subtotal.
+ * Resolves exact customer shipping fee for a selected governorate and optional city.
  */
 export function resolveShippingFeeForGovernorate(
   governorateName: string,
   subtotal: number,
   settings?: {
     shipping_fee?: number;
-    free_shipping_threshold?: number;
     governorate_shipping_rates?: Record<string, { shipping_fee?: number; eta_days?: string }>;
     custom_governorates?: Array<{ name_ar?: string; name_en?: string; shipping_fee?: number; eta_days?: string }>;
     governorate_shipping_rules?: ShippingConditionRuleEntry[];

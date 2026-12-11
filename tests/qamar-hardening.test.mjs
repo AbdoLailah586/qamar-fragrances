@@ -26,7 +26,7 @@ registerHooks({
       const code = readFileSync(fileURLToPath(url), 'utf8');
       return {
         format: 'module',
-        source: stripTypeScriptTypes(code, { mode: 'transform', sourceUrl: url }),
+        source: stripTypeScriptTypes(code, { mode: 'strip', sourceUrl: url }),
         shortCircuit: true
       };
     }
@@ -172,7 +172,7 @@ describe('Qamar Production Security, Integrity & Compliance Hardening', () => {
       resTamperShip,
       {
         sql: fakeSql,
-        store: { async getStoreSettings() { return { free_shipping_threshold: 5000, shipping_fee: 60 }; } },
+        store: { async getStoreSettings() { return { shipping_fee: 60 }; } },
         user: null,
         skipRateLimit: true,
         skipBotId: true,

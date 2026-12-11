@@ -784,7 +784,6 @@ export const GovernorateShippingRatesCard: React.FC<GovernorateShippingRatesCard
                     eta_days: gov.eta_days,
                   };
                   const numFee = Number(row.shipping_fee);
-                  const isZero = row.shipping_fee.trim() !== '' && numFee === 0;
                   const isCustomRate =
                     numFee !== gov.shipping_fee ||
                     (row.eta_days.trim() || gov.eta_days) !== gov.eta_days;
@@ -846,11 +845,7 @@ export const GovernorateShippingRatesCard: React.FC<GovernorateShippingRatesCard
                       </td>
                       <td className="p-2.5 text-center">
                         <div className="inline-flex items-center gap-1.5">
-                          {isZero ? (
-                            <span className="px-2 py-0.5 rounded-full bg-green-100 text-green-700 font-bold text-[10px]">
-                              مجاني
-                            </span>
-                          ) : gov.is_custom ? (
+                          {gov.is_custom ? (
                             <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-bold text-[10px]">
                               مضافة
                             </span>
@@ -896,7 +891,7 @@ export const GovernorateShippingRatesCard: React.FC<GovernorateShippingRatesCard
 
       <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
         <p className="text-[11px] text-gray-500">
-          ملاحظة: يظل الشحن مجانياً تلقائياً للطلبات التي تصل إلى حد الشحن المجاني ({Number(settings.free_shipping_threshold || 1500).toLocaleString()} ج.م).
+          ملاحظة: تُطبق أسعار التوصيل المحددة لكل محافظة أو منطقة على جميع الطلبات مهما كانت قيمتها.
         </p>
         <button
           type="button"

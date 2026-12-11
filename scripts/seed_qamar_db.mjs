@@ -252,7 +252,6 @@ async function run() {
     email: 'qamaraboalnaga@gmail.com',
     address_ar: store.location?.address || 'المنصورة - شارع الإمام محمد عبده - فى مقدمة شارع المدارس',
     shipping_fee: 60,
-    free_shipping_threshold: 1500,
     social_links: store.socialMedia || [],
     hero_heading: hero.headingText || 'عطور محاكاة بجودة مطابقة للأوريجينال',
     hero_subheading: hero.subHeadingText || store.description,
