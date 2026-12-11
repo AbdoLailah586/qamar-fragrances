@@ -597,7 +597,7 @@ describe('Qamar Production Security, Integrity & Compliance Hardening', () => {
       }
     );
     assert.equal(resSsr.statusCode, 200);
-    assert.match(resSsr.body, /<title>Stronger With You Tobacco Armani \| قمر للعطور Qamar Fragrances<\/title>/);
+    assert.match(resSsr.body, /<title>Stronger With You Tobacco Armani \(سترونجر وذ يو توباكو أرماني\) \| قمر للعطور<\/title>/);
     assert.match(resSsr.body, /<link rel="canonical" href="https:\/\/qamar-fragrances\.com\/ar\/product\/all\/Stronger%20With%20You%20Tobacco%20Armani" \/>/);
     assert.match(resSsr.body, /property="og:image" content="https:\/\/qamar-fragrances\.com\/qamar-images\/dual-549c3f7f17a78a66\.webp"/);
     assert.match(resSsr.body, /<img src="https:\/\/qamar-fragrances\.com\/qamar-images\/dual-549c3f7f17a78a66\.webp" alt="Stronger With You Tobacco Armani — Armani \| قمر للعطور Qamar Fragrances"/);

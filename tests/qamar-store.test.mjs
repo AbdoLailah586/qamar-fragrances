@@ -3104,7 +3104,8 @@ describe('Strict Order Links, Admin Corporate Email OTP, Categories & Media Uplo
       '../utils/metaPixel': noopMod,
       '../utils/analytics': noopMod,
       '../components/CookieBanner': noopMod,
-      '../utils/pricing': noopMod
+      '../utils/pricing': noopMod,
+      '../utils/storeLocation.js': { DEFAULT_STORE_MAPS_URL: 'https://maps.app.goo.gl/o2gi1iCL5DnNUYxM6' }
     };
     new Function('require', 'module', 'exports', code)(id => mocks[id] || req(id), mod, mod.exports);
 
