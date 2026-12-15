@@ -5,6 +5,7 @@ import { processDueBackgroundJobs } from '../../server/jobs.js';
 import { neonDb } from '../../server/store.js';
 import { recordSystemError } from '../../lib/monitoring.js';
 import { dispatchWhatsAppViaCrm, resolveCrmConfig } from '../../server/whatsappCrm.js';
+import { monitorNeonLimits, runScheduledBackupIfDue } from '../../lib/neonOps.js';
 
 function isAuthorizedCron(req: any, user: any): boolean {
   const cronSecret = String(process.env.CRON_SECRET || '').trim();
@@ -28,12 +29,22 @@ export default async function handler(req: any, res: any, deps?: any) {
   }
 
   const sql = deps?.sql || database();
-  const user = deps && 'user' in deps ? deps.user : await currentUser(req, sql).catch(() => null);
-  if (!isAuthorizedCron(req, user)) {
+  const bearerAuthorized = isAuthorizedCron(req, null);
+  const user = bearerAuthorized
+    ? null
+    : (deps && 'user' in deps ? deps.user : await currentUser(req, sql).catch(() => null));
+  if (!bearerAuthorized && !isAuthorizedCron(req, user)) {
     return res.status(401).json({ error: 'Unauthorized cron execution' });
   }
 
   try {
+    const reqUrl = new URL(String(req?.url || '/api/cron/jobs'), 'http://localhost');
+    const skipOps = deps?.skipOps === true || reqUrl.searchParams.get('skipOps') === '1';
+    const skipMonitor = skipOps || reqUrl.searchParams.get('skipMonitor') === '1';
+    const skipBackup = skipOps || reqUrl.searchParams.get('skipBackup') === '1';
+    const forceMonitor = reqUrl.searchParams.get('monitor') === 'force';
+    const forceBackup = reqUrl.searchParams.get('backup') === 'force';
+
     const jobsRes = await processDueBackgroundJobs(sql, 30, deps);
     const purgedRateLimits = await purgeExpiredRateLimits(sql);
     const retentionRes = await neonDb.runRetentionCleanup();
@@ -73,13 +84,107 @@ export default async function handler(req: any, res: any, deps?: any) {
       }
     }
 
+    // Neon Free Tier 80% Usage Monitor + Scheduled DB Backup to Google Drive + WhatsApp CRM
+    let neonMonitor: any = { skipped: true, reason: 'skipped' };
+    if (!skipMonitor) {
+      const runMonitor = deps?.monitorNeonLimits || monitorNeonLimits;
+      try {
+        neonMonitor = await runMonitor({
+          sql,
+          env: process.env,
+          fetchFn: deps?.fetchFn,
+          allowLocalFiles: false,
+          writeLocalFile: false,
+          throwOnMissingKey: false,
+          forceAlert: forceMonitor
+        });
+        if (neonMonitor?.alertTriggered && !neonMonitor?.whatsappSent) {
+          await recordSystemError(sql, {
+            severity: 'warn',
+            source: 'cron/jobs:neon_monitor_whatsapp',
+            message: neonMonitor.whatsappError || 'Failed to send Neon 80% alert via WhatsApp CRM',
+            context: { projectId: neonMonitor.projectId, metrics: neonMonitor.metrics },
+            alertAdmin: true,
+            alertDedupKey: 'neon_monitor_whatsapp_fail'
+          }).catch(() => {});
+        }
+      } catch (monErr: any) {
+        neonMonitor = { error: String(monErr?.message || 'Neon monitor failed') };
+        await recordSystemError(sql, {
+          severity: 'warn',
+          source: 'cron/jobs:neon_monitor',
+          message: neonMonitor.error,
+          alertAdmin: true,
+          alertDedupKey: 'neon_monitor_fail'
+        }).catch(() => {});
+      }
+    }
+
+    let neonBackup: any = { skipped: true, reason: 'skipped' };
+    if (!skipBackup) {
+      const runScheduled = deps?.runScheduledBackupIfDue || runScheduledBackupIfDue;
+      try {
+        neonBackup = await runScheduled({
+          sql,
+          env: process.env,
+          fetchFn: deps?.fetchFn,
+          allowLocalFiles: false,
+          writeLocalFile: false,
+          throwOnMissingConfig: false,
+          force: forceBackup,
+          alreadyBackedUp: Boolean(neonMonitor?.triggeredBackup),
+          source: 'vercel_cron'
+        });
+        if (neonBackup?.ran && (neonBackup?.driveError || !neonBackup?.whatsappResult?.sent)) {
+          await recordSystemError(sql, {
+            severity: 'warn',
+            source: 'cron/jobs:neon_backup',
+            message:
+              neonBackup.driveError ||
+              neonBackup.whatsappResult?.reason ||
+              'Scheduled backup completed with delivery warnings',
+            context: {
+              zipFileName: neonBackup.zipFileName,
+              driveUploaded: Boolean(neonBackup.driveFile?.id),
+              whatsappSent: Boolean(neonBackup.whatsappResult?.sent)
+            },
+            alertAdmin: true,
+            alertDedupKey: 'neon_backup_warn'
+          }).catch(() => {});
+        }
+      } catch (bakErr: any) {
+        neonBackup = { error: String(bakErr?.message || 'Neon backup failed') };
+        await recordSystemError(sql, {
+          severity: 'error',
+          source: 'cron/jobs:neon_backup',
+          message: neonBackup.error,
+          alertAdmin: true,
+          alertDedupKey: 'neon_backup_fail'
+        }).catch(() => {});
+      }
+    }
+
     return res.status(200).json({
       ok: true,
       jobs: jobsRes,
       purgedRateLimits,
       retention: retentionRes,
       openCriticalErrors: Number(criticalErrors?.[0]?.cnt || 0),
-      urgentBreaches: urgentBreaches?.length || 0
+      urgentBreaches: urgentBreaches?.length || 0,
+      neonMonitor,
+      neonBackup: neonBackup?.ran
+        ? {
+            ran: true,
+            zipFileName: neonBackup.zipFileName,
+            sizeKb: neonBackup.sizeKb,
+            totalRows: neonBackup.manifest?.totalRows ?? 0,
+            driveUploaded: Boolean(neonBackup.driveFile?.id),
+            driveLink: neonBackup.driveFile?.webViewLink || null,
+            driveError: neonBackup.driveError || null,
+            whatsappSent: Boolean(neonBackup.whatsappResult?.sent),
+            whatsappError: neonBackup.whatsappResult?.sent ? null : neonBackup.whatsappResult?.reason || null
+          }
+        : neonBackup
     });
   } catch (err: any) {
     return res.status(500).json({ error: 'Cron execution failed' });

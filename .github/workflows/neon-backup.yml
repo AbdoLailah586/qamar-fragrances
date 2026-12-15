@@ -1,0 +1,85 @@
+name: Scheduled Neon DB Backup & 80% Limit Monitor
+
+on:
+  schedule:
+    # Monitor Neon limits every 6 hours and send Drive + WhatsApp backup when due (every BACKUP_INTERVAL_DAYS, default 3)
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backup-and-monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run Neon backup, upload to Google Drive, and send WhatsApp alert
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          GOOGLE_DRIVE_CREDENTIALS_JSON: ${{ secrets.GOOGLE_DRIVE_CREDENTIALS_JSON }}
+          GOOGLE_DRIVE_TOKEN_JSON: ${{ secrets.GOOGLE_DRIVE_TOKEN_JSON }}
+          GOOGLE_DRIVE_BACKUP_FOLDER: ${{ secrets.GOOGLE_DRIVE_BACKUP_FOLDER || 'QAMAR_Backups' }}
+          BACKUP_INTERVAL_DAYS: ${{ secrets.BACKUP_INTERVAL_DAYS || '3' }}
+          WHATSAPP_CRM_URL: ${{ secrets.WHATSAPP_CRM_URL }}
+          WHATSAPP_CRM_EMAIL: ${{ secrets.WHATSAPP_CRM_EMAIL }}
+          WHATSAPP_CRM_PASSWORD: ${{ secrets.WHATSAPP_CRM_PASSWORD }}
+          WHATSAPP_CRM_TO: ${{ secrets.WHATSAPP_CRM_TO }}
+          BACKUP_STRICT: 'true'
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            node scripts/backup_neon_to_drive.mjs
+          else
+            node scripts/backup_neon_to_drive.mjs --if-due
+          fi
+
+      - name: Monitor Neon Free-Tier limits (>=80% WhatsApp alert + auto-backup)
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID || 'shy-heart-69185036' }}
+          NEON_ALERT_THRESHOLD_PCT: ${{ secrets.NEON_ALERT_THRESHOLD_PCT || '80' }}
+          GOOGLE_DRIVE_CREDENTIALS_JSON: ${{ secrets.GOOGLE_DRIVE_CREDENTIALS_JSON }}
+          GOOGLE_DRIVE_TOKEN_JSON: ${{ secrets.GOOGLE_DRIVE_TOKEN_JSON }}
+          GOOGLE_DRIVE_BACKUP_FOLDER: ${{ secrets.GOOGLE_DRIVE_BACKUP_FOLDER || 'QAMAR_Backups' }}
+          WHATSAPP_CRM_URL: ${{ secrets.WHATSAPP_CRM_URL }}
+          WHATSAPP_CRM_EMAIL: ${{ secrets.WHATSAPP_CRM_EMAIL }}
+          WHATSAPP_CRM_PASSWORD: ${{ secrets.WHATSAPP_CRM_PASSWORD }}
+          WHATSAPP_CRM_TO: ${{ secrets.WHATSAPP_CRM_TO }}
+        run: |
+          if [ -n "$NEON_API_KEY" ]; then
+            node scripts/monitor_neon_limits.mjs
+          else
+            echo "NEON_API_KEY secret not set; skipping usage check."
+          fi
+
+      - name: Drain queued background jobs via production Vercel endpoint
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -n "$CRON_SECRET" ]; then
+            curl -fsSL -H "Authorization: Bearer $CRON_SECRET" "https://qamar-fragrances.com/api/cron/jobs?skipOps=1" || true
+          else
+            echo "CRON_SECRET secret not set; skipping cron drain."
+          fi
+
+      - name: Upload backup archive artifact (30-day fallback)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qamar-neon-backup-${{ github.run_number }}
+          path: backups/qamar_neon_backup_*.zip
+          retention-days: 30
+          if-no-files-found: ignore

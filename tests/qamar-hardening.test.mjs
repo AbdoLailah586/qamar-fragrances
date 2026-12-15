@@ -42,6 +42,7 @@ const paymentCallbackApi = await import(pathToFileURL(resolve(ROOT, 'api/payment
 const metaFeedApi = await import(pathToFileURL(resolve(ROOT, 'api/meta-feed.js')).href);
 const cronJobsApi = await import(pathToFileURL(resolve(ROOT, 'api/cron/jobs.ts')).href);
 const healthApi = await import(pathToFileURL(resolve(ROOT, 'api/health.js')).href);
+const neonOps = await import(pathToFileURL(resolve(ROOT, 'lib/neonOps.js')).href);
 
 function createMockRes() {
   const headers = {};
@@ -810,5 +811,258 @@ describe('Qamar Production Security, Integrity & Compliance Hardening', () => {
     assert.doesNotMatch(resFeedSingle.body, /<g:size>/);
     assert.match(resFeedSingle.body, /<g:price>350\.00 EGP<\/g:price>/);
     assert.match(resFeedSingle.body, /Home &amp; Garden &gt; Home Fragrances &gt; Incense/);
+  });
+
+  test('Neon 80% limit monitor, Google Drive backup, WhatsApp CRM alerts, and Vercel cron orchestration work end-to-end', async () => {
+    // 1. parseJsonEnv & WhatsApp phone normalization handle .env wrapping quotes and local Egyptian numbers
+    const wrapped = neonOps.parseJsonEnv(`'{"installed":{"client_id":"cid-1","client_secret":"sec-1"}}'`);
+    assert.equal(wrapped.installed.client_id, 'cid-1');
+    assert.deepEqual(neonOps.normalizeWhatsAppRecipients('01554826209, +201003732029, 01554826209'), [
+      '201554826209',
+      '201003732029'
+    ]);
+
+    // In-memory mock PostgreSQL with system_ops_state persistence
+    const opsStore = new Map();
+    const mockRows = {
+      products: [{ id: 'p1', name_ar: 'عطر مسك قمر', price: 450, tags: ['oud', 'musk'] }],
+      orders: [{ id: 'o1', order_number: 'QMR-1', total: 510 }]
+    };
+    const fakeSql = Object.assign(
+      async () => [],
+      {
+        async query(sqlStr, params = []) {
+          const s = String(sqlStr);
+          if (s.includes('CREATE TABLE IF NOT EXISTS system_ops_state')) return [];
+          if (s.includes('FROM system_ops_state WHERE key = $1')) {
+            return opsStore.has(params[0]) ? [{ value: opsStore.get(params[0]) }] : [];
+          }
+          if (s.includes('INSERT INTO system_ops_state')) {
+            opsStore.set(params[0], JSON.parse(params[1]));
+            return [];
+          }
+          if (s.includes('FROM information_schema.tables')) {
+            return [{ table_name: 'products' }, { table_name: 'orders' }];
+          }
+          if (s.includes('FROM information_schema.columns')) {
+            return [
+              { table_name: 'products', column_name: 'id', data_type: 'character varying', udt_name: 'varchar', is_nullable: 'NO', column_default: null, exact_type: 'character varying(120)' },
+              { table_name: 'products', column_name: 'name_ar', data_type: 'text', udt_name: 'text', is_nullable: 'NO', column_default: null, exact_type: 'text' },
+              { table_name: 'products', column_name: 'price', data_type: 'numeric', udt_name: 'numeric', is_nullable: 'NO', column_default: '0', exact_type: 'numeric' },
+              { table_name: 'products', column_name: 'tags', data_type: 'ARRAY', udt_name: '_text', is_nullable: 'YES', column_default: null, exact_type: 'text[]' },
+              { table_name: 'orders', column_name: 'id', data_type: 'character varying', udt_name: 'varchar', is_nullable: 'NO', column_default: null, exact_type: 'character varying(120)' },
+              { table_name: 'orders', column_name: 'order_number', data_type: 'text', udt_name: 'text', is_nullable: 'NO', column_default: null, exact_type: 'text' },
+              { table_name: 'orders', column_name: 'total', data_type: 'numeric', udt_name: 'numeric', is_nullable: 'NO', column_default: '0', exact_type: 'numeric' }
+            ];
+          }
+          if (s.includes('SELECT * FROM "products"')) return mockRows.products;
+          if (s.includes('SELECT * FROM "orders"')) return mockRows.orders;
+          return [];
+        }
+      }
+    );
+
+    let egressBytes = Math.round(1.0 * 1024 ** 3); // 20%
+    let periodEnd = '2027-01-01T00:00:00Z';
+    let failWhatsAppSend = false;
+    let failProjectApi = false;
+    const sentWhatsAppMessages = [];
+    const uploadedFiles = [];
+
+    const mockFetch = async (url, init = {}) => {
+      const u = String(url);
+      if (u === 'https://console.neon.tech/api/v2/projects') {
+        return new Response(JSON.stringify({ message: 'not allowed; subject_project_id:"shy-heart-69185036"' }), { status: 404 });
+      }
+      if (u === 'https://console.neon.tech/api/v2/projects/shy-heart-69185036') {
+        if (failProjectApi) {
+          return new Response(JSON.stringify({ message: 'Invalid API key' }), { status: 401 });
+        }
+        return new Response(JSON.stringify({
+          project: {
+            id: 'shy-heart-69185036',
+            name: 'qamer 2',
+            data_transfer_bytes: egressBytes,
+            compute_time_seconds: 10 * 3600,
+            branch_logical_size_limit_bytes: 1024 * 1024 * 1024,
+            consumption_period_end: periodEnd
+          }
+        }), { status: 200 });
+      }
+      if (u === 'https://console.neon.tech/api/v2/projects/shy-heart-69185036/branches') {
+        return new Response(JSON.stringify({ branches: [{ id: 'br-1', primary: true, logical_size: 40 * 1024 * 1024 }] }), { status: 200 });
+      }
+      if (u === 'https://oauth2.googleapis.com/token') {
+        return new Response(JSON.stringify({ access_token: 'drive-tok-123' }), { status: 200 });
+      }
+      if (u.startsWith('https://www.googleapis.com/drive/v3/files?q=')) {
+        return new Response(JSON.stringify({ files: [{ id: 'folder-qamar-1', name: 'QAMAR_Backups' }] }), { status: 200 });
+      }
+      if (u.startsWith('https://www.googleapis.com/upload/drive/v3/files')) {
+        uploadedFiles.push({ len: init.body?.length || 0 });
+        return new Response(JSON.stringify({
+          id: `drive-file-${uploadedFiles.length}`,
+          name: 'qamar_neon_backup.zip',
+          webViewLink: `https://drive.google.com/file/d/drive-file-${uploadedFiles.length}/view`
+        }), { status: 200 });
+      }
+      if (u === 'https://crm.example.com/api/auth/login') {
+        return new Response(JSON.stringify({ token: 'crm-jwt-1' }), { status: 200 });
+      }
+      if (u === 'https://crm.example.com/api/send') {
+        if (failWhatsAppSend) {
+          return new Response('CRM temporary error', { status: 500 });
+        }
+        sentWhatsAppMessages.push(JSON.parse(init.body));
+        return new Response(JSON.stringify({ success: true }), { status: 200 });
+      }
+      throw new Error(`Unexpected fetch URL in test: ${u}`);
+    };
+
+    const baseEnv = {
+      DATABASE_URL: 'postgresql://user:pass@localhost/db',
+      NEON_API_KEY: 'napi_test_scoped',
+      NEON_ALERT_THRESHOLD_PCT: '80',
+      BACKUP_INTERVAL_DAYS: '3',
+      WHATSAPP_CRM_URL: 'https://crm.example.com',
+      WHATSAPP_CRM_EMAIL: '201554826209@whatsapp.pro',
+      WHATSAPP_CRM_PASSWORD: 'secret',
+      WHATSAPP_CRM_TO: '201554826209',
+      GOOGLE_DRIVE_BACKUP_FOLDER: 'QAMAR_Backups',
+      GOOGLE_DRIVE_CREDENTIALS_JSON: `'{"installed":{"client_id":"cid","client_secret":"sec"}}'`,
+      GOOGLE_DRIVE_TOKEN_JSON: `'{"refresh_token":"ref-1"}'`
+    };
+
+    // 2. Throws cleanly when Neon API rejects (never silently reports 0%)
+    failProjectApi = true;
+    await assert.rejects(
+      () => neonOps.monitorNeonLimits({ sql: fakeSql, env: baseEnv, fetchFn: mockFetch, allowLocalFiles: false, writeLocalFile: false }),
+      /401/
+    );
+    failProjectApi = false;
+
+    // 3. Below 80%: resolves subject_project_id automatically, no alert, no emergency backup
+    const lowRes = await neonOps.monitorNeonLimits({
+      sql: fakeSql,
+      env: baseEnv,
+      fetchFn: mockFetch,
+      allowLocalFiles: false,
+      writeLocalFile: false
+    });
+    assert.equal(lowRes.projectId, 'shy-heart-69185036');
+    assert.equal(lowRes.alertTriggered, false);
+    assert.equal(sentWhatsAppMessages.length, 0);
+    assert.equal(uploadedFiles.length, 0);
+
+    // 4. Scheduled backup runs first time via runScheduledBackupIfDue, skips when recent, runs when forced
+    const bak1 = await neonOps.runScheduledBackupIfDue({
+      sql: fakeSql,
+      env: baseEnv,
+      fetchFn: mockFetch,
+      allowLocalFiles: false,
+      writeLocalFile: false,
+      includeMigrations: false
+    });
+    assert.equal(bak1.ran, true);
+    assert.equal(bak1.whatsappResult.sent, true);
+    assert.equal(sentWhatsAppMessages.length, 1);
+    assert.equal(uploadedFiles.length, 1);
+
+    const bak2 = await neonOps.runScheduledBackupIfDue({
+      sql: fakeSql,
+      env: baseEnv,
+      fetchFn: mockFetch,
+      allowLocalFiles: false,
+      writeLocalFile: false,
+      includeMigrations: false
+    });
+    assert.equal(bak2.ran, false);
+    assert.equal(bak2.reason, 'not_due');
+
+    const bakForced = await neonOps.runScheduledBackupIfDue({
+      sql: fakeSql,
+      env: baseEnv,
+      fetchFn: mockFetch,
+      allowLocalFiles: false,
+      writeLocalFile: false,
+      includeMigrations: false,
+      force: true
+    });
+    assert.equal(bakForced.ran, true);
+    assert.equal(sentWhatsAppMessages.length, 2);
+
+    // 5. At 81% when WhatsApp fails transiently: tier must NOT be marked alerted so next run retries
+    egressBytes = Math.round(4.05 * 1024 ** 3); // 81%
+    failWhatsAppSend = true;
+    const failedWaRes = await neonOps.monitorNeonLimits({
+      sql: fakeSql,
+      env: baseEnv,
+      fetchFn: mockFetch,
+      allowLocalFiles: false,
+      writeLocalFile: false,
+      includeMigrations: false
+    });
+    assert.equal(failedWaRes.alertTriggered, true);
+    assert.equal(failedWaRes.whatsappSent, false);
+    assert.equal(failedWaRes.alertedTier, 0);
+    assert.equal(uploadedFiles.length, 3);
+
+    // 6. Retry at 81% succeeds -> marks tier 80 alerted & sends Drive link; 82% in same period dedups
+    failWhatsAppSend = false;
+    const alertRes = await neonOps.monitorNeonLimits({
+      sql: fakeSql,
+      env: baseEnv,
+      fetchFn: mockFetch,
+      allowLocalFiles: false,
+      writeLocalFile: false,
+      includeMigrations: false
+    });
+    assert.equal(alertRes.alertTriggered, true);
+    assert.equal(alertRes.whatsappSent, true);
+    assert.equal(alertRes.alertedTier, 80);
+    assert.equal(sentWhatsAppMessages.length, 3);
+    assert.match(sentWhatsAppMessages[2].text, /80%/);
+    assert.match(sentWhatsAppMessages[2].text, /drive\.google\.com/);
+
+    egressBytes = Math.round(4.1 * 1024 ** 3); // 82% (still tier 80)
+    const dedupRes = await neonOps.monitorNeonLimits({
+      sql: fakeSql,
+      env: baseEnv,
+      fetchFn: mockFetch,
+      allowLocalFiles: false,
+      writeLocalFile: false,
+      includeMigrations: false
+    });
+    assert.equal(dedupRes.alertTriggered, false);
+    assert.equal(sentWhatsAppMessages.length, 3);
+
+    // 7. /api/cron/jobs authorizes CRON_SECRET Bearer token and invokes monitor + scheduled backup
+    const prevCronSecret = process.env.CRON_SECRET;
+    process.env.CRON_SECRET = 'test-qamar-cron-secret-123';
+    try {
+      const resCronOk = createMockRes();
+      await cronJobsApi.default(
+        createMockReq({
+          method: 'GET',
+          url: '/api/cron/jobs',
+          headers: { authorization: 'Bearer test-qamar-cron-secret-123' }
+        }),
+        resCronOk,
+        {
+          sql: fakeSql,
+          monitorNeonLimits: async () => ({ projectId: 'shy-heart-69185036', alertTriggered: false, metrics: { egressPct: 12.4 } }),
+          runScheduledBackupIfDue: async () => ({ ran: true, zipFileName: 'qamar_neon_backup_test.zip', sizeKb: 12.5, manifest: { totalRows: 2 }, driveFile: { id: 'df1', webViewLink: 'https://drive.google.com/file/d/df1/view' }, whatsappResult: { sent: true } })
+        }
+      );
+      assert.equal(resCronOk.statusCode, 200);
+      assert.equal(resCronOk.body.ok, true);
+      assert.equal(resCronOk.body.neonMonitor.projectId, 'shy-heart-69185036');
+      assert.equal(resCronOk.body.neonBackup.ran, true);
+      assert.equal(resCronOk.body.neonBackup.driveUploaded, true);
+      assert.equal(resCronOk.body.neonBackup.whatsappSent, true);
+    } finally {
+      if (prevCronSecret === undefined) delete process.env.CRON_SECRET;
+      else process.env.CRON_SECRET = prevCronSecret;
+    }
   });
 });
