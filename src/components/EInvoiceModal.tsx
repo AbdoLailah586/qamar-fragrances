@@ -14,11 +14,13 @@ export const EInvoiceModal: React.FC<Props> = ({ order, settings, onClose }) => 
   const origin = typeof window !== 'undefined' ? window.location.origin : 'https://qamar-fragrances.com';
   const invoiceNumber = order.invoice_number || `INV-${String(order.order_number || order.id).replace(/^QMR-/, '')}`;
   const vatRate = Number(order.vat_rate ?? settings.vat_rate ?? 0) || 0;
+  const orderDiscount = Math.max(0, Number(order.discount || 0));
+  const netSubtotal = Math.max(0, Number(order.subtotal || 0) - orderDiscount);
   const vatAmount =
     Number(order.vat_amount) > 0
       ? Number(order.vat_amount)
       : vatRate > 0
-        ? Math.round(Number(order.subtotal || 0) * (vatRate / 100) * 100) / 100
+        ? Math.round(netSubtotal * (vatRate / 100) * 100) / 100
         : 0;
   const issuedDate = order.invoice_issued_at || order.created_at;
 
@@ -175,6 +177,12 @@ export const EInvoiceModal: React.FC<Props> = ({ order, settings, onClose }) => 
                 <span className="text-gray-600">المجموع الفرعي:</span>
                 <span className="font-bold">{formatEGP(order.subtotal)}</span>
               </div>
+              {orderDiscount > 0 && (
+                <div className="flex justify-between text-emerald-700 font-bold">
+                  <span>خصم العروض:</span>
+                  <span>-{formatEGP(orderDiscount)}</span>
+                </div>
+              )}
               <div className="flex justify-between">
                 <span className="text-gray-600">رسوم الشحن:</span>
                 <span className="font-bold">{formatEGP(order.shipping_fee)}</span>

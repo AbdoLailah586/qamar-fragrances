@@ -96,18 +96,18 @@ function createMockReq({ method = 'GET', query = {}, body = undefined, headers =
 }
 
 describe('RBAC & Access Policy (lib/access.js)', () => {
-  test('defines all 22 perfume ERP sections and exact owner email', () => {
+  test('defines all 23 perfume ERP sections and exact owner email', () => {
     assert.equal(access.OWNER_EMAIL, 'qamaraboalnaga@gmail.com');
-    assert.equal(access.ADMIN_SECTIONS.length, 22);
-    for (const sec of ['oils', 'notes_finder', 'pricing', 'labels', 'products', 'orders', 'security', 'settings']) {
+    assert.equal(access.ADMIN_SECTIONS.length, 23);
+    for (const sec of ['oils', 'offers', 'notes_finder', 'pricing', 'labels', 'products', 'orders', 'security', 'settings']) {
       assert.ok(access.ADMIN_SECTIONS.includes(sec), `Missing section ${sec}`);
     }
   });
 
-  test('full admin gets all 22 sections; unprivileged customer gets zero sections', () => {
+  test('full admin gets all 23 sections; unprivileged customer gets zero sections', () => {
     const admin = { email: 'qamaraboalnaga@gmail.com', role: 'admin', admin_permissions: [] };
     assert.equal(access.isFullAdmin(admin), true);
-    assert.equal(access.permittedSections(admin).length, 22);
+    assert.equal(access.permittedSections(admin).length, 23);
 
     const customer = { email: 'client@example.com', role: 'customer', admin_permissions: [] };
     assert.equal(access.isFullAdmin(customer), false);
@@ -3105,6 +3105,7 @@ describe('Strict Order Links, Admin Corporate Email OTP, Categories & Media Uplo
       '../utils/analytics': noopMod,
       '../components/CookieBanner': noopMod,
       '../utils/pricing': noopMod,
+      '../utils/bundleOffers': noopMod,
       '../utils/storeLocation.js': { DEFAULT_STORE_MAPS_URL: 'https://maps.app.goo.gl/o2gi1iCL5DnNUYxM6' }
     };
     new Function('require', 'module', 'exports', code)(id => mocks[id] || req(id), mod, mod.exports);

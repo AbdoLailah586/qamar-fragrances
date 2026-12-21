@@ -1,9 +1,10 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { SlidersHorizontal, X, ChevronLeft, ChevronRight, ChevronDown } from 'lucide-react';
+import { SlidersHorizontal, X, ChevronLeft, ChevronRight, ChevronDown, Gift } from 'lucide-react';
 import { buildShopPath, useStore } from '../context/StoreContext';
 import { ProductCard } from '../components/ProductCard';
 import { ProductGridSkeleton } from '../components/Skeletons';
 import { toArabicDigits } from '../utils/arabicNumbers';
+import { getActiveBundleOffers, getOfferRuleExplanation, getOfferShopLinkOptions } from '../utils/bundleOffers';
 import { useDebounce } from '../hooks/useDebounce';
 
 const PER_PAGE = 24;
@@ -12,6 +13,7 @@ export const Shop: React.FC = () => {
   const {
     products,
     collections,
+    settings,
     selectedCategory,
     searchQuery,
     shopPage,
@@ -22,6 +24,10 @@ export const Shop: React.FC = () => {
     clearShopFilters,
     isCatalogLoading
   } = useStore();
+  const shopBannerOffers = useMemo(
+    () => getActiveBundleOffers(settings?.bundle_offers).filter(o => o.show_banner !== false),
+    [settings?.bundle_offers]
+  );
 
   const { sortBy, size: selectedSize, minPrice, maxPrice } = shopFilters;
   const [isFilterOpen, setIsFilterOpen] = useState<boolean>(false);
@@ -103,6 +109,34 @@ export const Shop: React.FC = () => {
 
   return (
     <main className="max-w-[1320px] mx-auto px-3.5 sm:px-4 md:px-8 py-5 md:py-8 min-h-[70vh]">
+      {shopBannerOffers.length > 0 && (
+        <div className="mb-4 space-y-2">
+          {shopBannerOffers.slice(0, 2).map(offer => (
+            <div
+              key={offer.id}
+              className="rounded-2xl border border-emerald-200 bg-emerald-50/80 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+            >
+              <div className="flex items-center gap-2 text-emerald-900 font-bold">
+                <Gift className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span>{offer.title}</span>
+                <span className="hidden md:inline text-emerald-700 font-normal">
+                  — {offer.description || getOfferRuleExplanation(offer)}
+                </span>
+              </div>
+              {offer.size_scope === 'specific' && offer.size_labels.length === 1 && (
+                <button
+                  type="button"
+                  onClick={() => updateShopFilters(getOfferShopLinkOptions(offer).filters)}
+                  className="px-3 py-1 rounded-full bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-[11px]"
+                >
+                  عرض حجم {offer.size_labels[0]} فقط
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* Mobile Quick Collection Chips */}
       <div className="md:hidden flex items-center gap-2 overflow-x-auto no-scrollbar pb-3 mb-3 border-b border-gray-100">
         <button

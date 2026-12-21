@@ -307,6 +307,7 @@ export function buildServerOrderWhatsAppMessage(
     items: itemsText || 'منتجات متجر قمر للعطور',
     shipping_fee: String(Math.round(Number(order.shipping_fee || 0))),
     subtotal: String(Math.round(Number(order.subtotal || 0))),
+    discount: String(Math.round(Number(order.discount || 0))),
     total: String(Math.round(effectiveTotalNum)),
     payment_method: paymentLabel,
     payment_reference: paymentReference,
@@ -333,6 +334,13 @@ export function buildServerOrderWhatsAppMessage(
 
   if (!customText) {
     const extras: string[] = [];
+    const orderDiscount = Number(order.discount || 0);
+    if (orderDiscount > 0 && (type === 'order_confirmed' || type === 'admin_new_order') && !rendered.includes('خصم العروض')) {
+      const offerTitles = Array.isArray(order.applied_offers) && order.applied_offers.length > 0
+        ? ` (${order.applied_offers.map(o => o.title).filter(Boolean).join('، ')})`
+        : '';
+      extras.push(`🎁 خصم العروض${offerTitles}: -${Math.round(orderDiscount)} ج.م.`);
+    }
     if (type === 'admin_new_order') {
       if (order.payment_reference && !rendered.includes(order.payment_reference)) {
         extras.push(`🧾 مرجع الدفع: ${order.payment_reference}`);

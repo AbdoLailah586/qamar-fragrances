@@ -347,6 +347,18 @@ export const OrderDetails: React.FC = () => {
           )}
           <div className="pt-2 border-t border-gray-100 space-y-1 text-xs text-gray-600">
             <div className="flex justify-between"><span>المجموع الفرعي:</span><span>{formatEGP(order.subtotal)}</span></div>
+            {Number(order.discount || 0) > 0 && (
+              <div className="flex justify-between text-emerald-700 font-bold">
+                <span>
+                  🎁 خصم العروض
+                  {Array.isArray(order.applied_offers) && order.applied_offers.length > 0
+                    ? ` (${order.applied_offers.map(o => o.title).join('، ')})`
+                    : ''}
+                  :
+                </span>
+                <span>-{formatEGP(Number(order.discount))}</span>
+              </div>
+            )}
             <div className="flex justify-between"><span>رسوم الشحن:</span><span>{formatEGP(order.shipping_fee)}</span></div>
             {Number(order.vat_rate || 0) > 0 && (
               <div className="flex justify-between">

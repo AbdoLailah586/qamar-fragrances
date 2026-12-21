@@ -7,6 +7,7 @@ import { OilsAndBottlesPanel } from './OilsAndBottlesPanel';
 import { FragranceNotesPanel } from './FragranceNotesPanel';
 import { PerfumeOperationsPanels } from './PerfumePricingAndLabelsPanel';
 import { InventoryAndCatalogPanel } from './InventoryAndCatalogPanel';
+import { OffersPanel } from './OffersPanel';
 import { OrdersCrmSupportPanel } from './OrdersCrmSupportPanel';
 import { SystemAdminPanel } from './SystemAdminPanel';
 
@@ -65,6 +66,7 @@ export const AdminDashboard: React.FC = () => {
       onBackToStore={() => navigate('home')}
     >
       {section === 'oils' && <OilsAndBottlesPanel />}
+      {section === 'offers' && <OffersPanel />}
       {section === 'notes_finder' && <FragranceNotesPanel />}
       {(section === 'pricing' || section === 'labels' || section === 'quality' || section === 'stocktake' || section === 'reorder' || section === 'suppliers') && (
         <PerfumeOperationsPanels section={section} />

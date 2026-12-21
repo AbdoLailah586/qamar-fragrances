@@ -17,6 +17,7 @@ import { generateTotpSecret, totpAuthUrl, verifyTotpCode } from '../lib/totp.js'
 import { randomBytes, createHash, randomInt, timingSafeEqual } from 'node:crypto';
 import { canAccessSection, isFullAdmin, normalizePermissions, publicUser, OWNER_EMAIL } from '../lib/access.js';
 import { normalizePhone, sanitizeGoogleMapsUrl } from '../src/utils/deliveryAddress.js';
+import { evaluateBundleOffers, normalizeBundleOffers } from '../src/utils/bundleOffers.js';
 import {
   normalizeCustomGovernorates,
   normalizeGovernorateShippingRates,
@@ -198,6 +199,7 @@ const policies: Record<string, string[]> = {
   closeSupportTicket: ['support'],
   getWishlistGap: ['overview', 'analytics'],
   updateStoreSettings: ['overview', 'products', 'settings'],
+  saveBundleOffers: ['offers', 'settings'],
   getAllProductReviews: ['overview', 'products'],
   updateProductReviewStatus: ['overview', 'products'],
   deleteProductReview: ['overview', 'products'],
@@ -726,6 +728,10 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
       incoming.store_maps_url !== undefined
         ? sanitizeGoogleMapsUrl(incoming.store_maps_url)
         : current.store_maps_url;
+    const nextBundleOffers =
+      incoming.bundle_offers !== undefined
+        ? normalizeBundleOffers(incoming.bundle_offers)
+        : normalizeBundleOffers(current.bundle_offers);
     // Keep server-side CRM and payment gateway secrets intact unless updated via their dedicated admin actions
     const merged = {
       ...incoming,
@@ -734,6 +740,7 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
       governorate_shipping_rates: nextGovRates,
       custom_governorates: nextCustomGovs,
       governorate_shipping_rules: nextShippingRules,
+      bundle_offers: nextBundleOffers,
       whatsapp_auto_triggers: incoming.whatsapp_auto_triggers ?? current.whatsapp_auto_triggers,
       policy_pages: incoming.policy_pages ?? current.policy_pages,
       meta_feed_token: current.meta_feed_token,
@@ -766,6 +773,33 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
       payment_gateway_enable_instapay: current.payment_gateway_enable_instapay
     };
     return store.updateStoreSettings(merged);
+  }
+
+  if (method === 'saveBundleOffers') {
+    if (!Array.isArray(args[0])) throw fail(400, 'قائمة العروض غير صالحة.');
+    const current = (await store.getStoreSettings().catch(() => null)) || {};
+    const beforeOffers = normalizeBundleOffers(current.bundle_offers);
+    const nextOffers = normalizeBundleOffers(args[0]);
+    const merged = {
+      ...current,
+      bundle_offers: nextOffers
+    };
+    const result = await store.updateStoreSettings(merged);
+    if (result && result.success === false) {
+      throw fail(500, result.error || 'تعذر حفظ العروض.');
+    }
+    if (!deps) {
+      await logAudit({
+        actorId: user?.id,
+        actorName: user?.name,
+        action: 'BUNDLE_OFFERS_UPDATED',
+        entity: 'settings',
+        entityId: 'bundle_offers',
+        before: { count: beforeOffers.length, active: beforeOffers.filter(o => o.enabled).length },
+        after: { count: nextOffers.length, active: nextOffers.filter(o => o.enabled).length }
+      });
+    }
+    return { success: true, bundle_offers: nextOffers };
   }
 
   if (method === 'getAllUsers') {
@@ -1486,9 +1520,21 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
     ) / 100;
     if (Math.abs(serverSubtotal - order.subtotal) > 0.011) throw fail(400, 'راجع إجمالي المنتجات في السلة.');
 
+    const offerEvaluation = evaluateBundleOffers(resolvedItems, orderSettings?.bundle_offers);
+    const serverDiscount = offerEvaluation.totalDiscount;
+    const appliedOffers = offerEvaluation.appliedOffers;
+    const submittedDiscount = Number(order.discount || 0);
+    if (
+      (serverDiscount > 0 || (Number.isFinite(submittedDiscount) && submittedDiscount > 0)) &&
+      (!Number.isFinite(submittedDiscount) || Math.abs(submittedDiscount - serverDiscount) > 0.011)
+    ) {
+      throw fail(400, 'تم تحديث العروض المفعّلة أو قيمة الخصم غير مطابقة. حدّث السلة وأعد المحاولة.');
+    }
+    const netSubtotal = Math.max(0, Math.round((serverSubtotal - serverDiscount) * 100) / 100);
+
     const shippingCalc = resolveShippingDetails(
       safeGov,
-      serverSubtotal,
+      netSubtotal,
       orderSettings,
       String(order.selected_zone_id || safeCity || '')
     );
@@ -1498,10 +1544,10 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
     }
     const serverShippingFee = enforceServerShipping ? shippingCalc.shippingFee : Number(order.shipping_fee);
     const vatRate = Math.max(0, Math.min(30, Number(orderSettings?.vat_rate || 0) || 0));
-    const vatAmount = vatRate > 0 ? Math.round(serverSubtotal * (vatRate / 100) * 100) / 100 : 0;
-    const serverTotal = Math.round((serverSubtotal + serverShippingFee + vatAmount) * 100) / 100;
-    if (Math.abs(Number(order.total) - serverTotal) > 0.011 && vatAmount === 0) {
-      throw fail(400, 'إجمالي الطلب غير صالح.');
+    const vatAmount = vatRate > 0 ? Math.round(netSubtotal * (vatRate / 100) * 100) / 100 : 0;
+    const serverTotal = Math.round((netSubtotal + serverShippingFee + vatAmount) * 100) / 100;
+    if (Math.abs(Number(order.total) - serverTotal) > 0.011 && (vatAmount === 0 || serverDiscount > 0)) {
+      throw fail(400, 'إجمالي الطلب غير صالح أو تم تحديث العروض. أعد تحميل السلة وأعد المحاولة.');
     }
 
     const safeOrderNumber = /^QMR-[A-Z0-9-]{4,80}$/.test(String(order.order_number || '').trim())
@@ -1529,6 +1575,8 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
       google_maps_url: safeMapsUrl || undefined,
       items: resolvedItems,
       subtotal: serverSubtotal,
+      discount: serverDiscount,
+      applied_offers: appliedOffers,
       shipping_fee: serverShippingFee,
       vat_rate: vatRate,
       vat_amount: vatAmount,
@@ -1558,7 +1606,7 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
           customerEmail: user?.email || order.customer_email,
           actionType: 'order_placed',
           targetId: safeOrderNumber,
-          metadata: { total: serverTotal, payment_method: order.payment_method }
+          metadata: { total: serverTotal, discount: serverDiscount, payment_method: order.payment_method }
         })
         .catch(() => {});
     }
@@ -1573,6 +1621,8 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
       city: safeCity,
       address_details: safeAddressDetails,
       subtotal: serverSubtotal,
+      discount: serverDiscount,
+      applied_offers: appliedOffers,
       shipping_fee: serverShippingFee,
       vat_rate: vatRate,
       vat_amount: vatAmount,
@@ -1644,8 +1694,8 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
             enqueueBackgroundJob(sql, 'customer_email', {
               to: fullOrder.customer_email,
               subject: `تأكيد طلبك ${safeOrderNumber} وفاتورتك الإلكترونية — قمر للعطور`,
-              text: `شكراً لطلبك من قمر للعطور!\nرقم الطلب: ${safeOrderNumber}\nرقم الفاتورة: ${invoiceNumber}\nالإجمالي: ${serverTotal} ج.م\nمتابعة الطلب والفاتورة: ${orderUrl}`,
-              html: `<div dir="rtl" style="font-family:Cairo,Tahoma,sans-serif;max-width:560px;margin:auto;padding:24px;background:#fff;border:1px solid #eee;border-radius:16px;"><h2>تم استلام طلبك بنجاح 🎉</h2><p>رقم الطلب: <strong>${safeOrderNumber}</strong></p><p>رقم الفاتورة الإلكترونية: <strong>${invoiceNumber}</strong></p><p>الإجمالي: <strong>${serverTotal} ج.م</strong></p><p><a href="${orderUrl}" style="display:inline-block;background:#fe9931;color:#fff;padding:10px 22px;border-radius:999px;text-decoration:none;font-weight:bold;">عرض الطلب والفاتورة QR</a></p></div>`,
+              text: `شكراً لطلبك من قمر للعطور!\nرقم الطلب: ${safeOrderNumber}\nرقم الفاتورة: ${invoiceNumber}\n${serverDiscount > 0 ? `خصم العروض: -${serverDiscount} ج.م\n` : ''}الإجمالي: ${serverTotal} ج.م\nمتابعة الطلب والفاتورة: ${orderUrl}`,
+              html: `<div dir="rtl" style="font-family:Cairo,Tahoma,sans-serif;max-width:560px;margin:auto;padding:24px;background:#fff;border:1px solid #eee;border-radius:16px;"><h2>تم استلام طلبك بنجاح 🎉</h2><p>رقم الطلب: <strong>${safeOrderNumber}</strong></p><p>رقم الفاتورة الإلكترونية: <strong>${invoiceNumber}</strong></p>${serverDiscount > 0 ? `<p style="color:#047857;">خصم العروض: <strong>-${serverDiscount} ج.م</strong></p>` : ''}<p>الإجمالي: <strong>${serverTotal} ج.م</strong></p><p><a href="${orderUrl}" style="display:inline-block;background:#fe9931;color:#fff;padding:10px 22px;border-radius:999px;text-decoration:none;font-weight:bold;">عرض الطلب والفاتورة QR</a></p></div>`,
               settings: orderSettings
             })
           );

@@ -3,6 +3,7 @@ import type {
   Order,
   StoreCollection,
   StoreSettings,
+  BundleOffer,
   OilReserve,
   BottleSupply,
   FragranceNotesEntry
@@ -366,6 +367,10 @@ export const neonDb = {
 
   async updateStoreSettings(settings: Partial<StoreSettings>) {
     return callAction('updateStoreSettings', [settings]);
+  },
+
+  async saveBundleOffers(offers: BundleOffer[]) {
+    return callAction('saveBundleOffers', [offers]);
   },
 
   async createOrder(order: Order): Promise<any> { return callStore('createOrder', [order]); },

@@ -139,6 +139,12 @@ export const OrderSuccess: React.FC = () => {
           <div className="bg-gray-50 rounded-2xl p-4 text-right text-sm space-y-2">
             <div className="flex justify-between"><span className="text-gray-500">الاسم:</span><span className="font-bold">{displayOrder.customer_name}</span></div>
             <div className="flex justify-between"><span className="text-gray-500">الهاتف:</span><span className="font-bold" dir="ltr">{displayOrder.customer_phone}</span></div>
+            {Number(displayOrder.discount || 0) > 0 && (
+              <div className="flex justify-between text-emerald-700 font-bold">
+                <span>🎁 خصم العروض:</span>
+                <span>-{formatEGP(Number(displayOrder.discount))}</span>
+              </div>
+            )}
             <div className="flex justify-between"><span className="text-gray-500">الإجمالي:</span><span className="font-bold text-[#fe9931]">{formatEGP(displayOrder.total)}</span></div>
             {displayOrder.google_maps_url && (
               <div className="flex justify-between items-center pt-1">

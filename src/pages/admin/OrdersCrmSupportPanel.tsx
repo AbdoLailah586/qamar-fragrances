@@ -453,9 +453,17 @@ export const OrdersCrmSupportPanel: React.FC<{
                       {inspectTxn.failure_reason && <div className="text-red-600 font-bold">سبب الفشل: {inspectTxn.failure_reason}</div>}
                     </div>
                   )}
-                  <div className="pt-2 border-t flex justify-between font-extrabold text-sm">
-                    <span>الإجمالي:</span>
-                    <span className="text-[#fe9931]">{formatEGP(inspectOrder.total, false)}</span>
+                  <div className="pt-2 border-t space-y-1">
+                    {Number(inspectOrder.discount || 0) > 0 && (
+                      <div className="flex justify-between text-xs font-bold text-emerald-700">
+                        <span>🎁 خصم العروض:</span>
+                        <span>-{formatEGP(Number(inspectOrder.discount), false)}</span>
+                      </div>
+                    )}
+                    <div className="flex justify-between font-extrabold text-sm">
+                      <span>الإجمالي:</span>
+                      <span className="text-[#fe9931]">{formatEGP(inspectOrder.total, false)}</span>
+                    </div>
                   </div>
                 </div>
               </div>

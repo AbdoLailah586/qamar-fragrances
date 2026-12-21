@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import confetti from 'canvas-confetti';
-import { Truck, CreditCard, ShieldCheck, CheckCircle2 } from 'lucide-react';
+import { Truck, CreditCard, ShieldCheck, CheckCircle2, Gift } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -12,10 +12,23 @@ import {
 import { formatEGP } from '../utils/arabicNumbers';
 import { normalizePhone } from '../utils/deliveryAddress';
 import { neonDb } from '../services/neonDb';
+import { buildCartLineKey } from '../utils/bundleOffers';
 import type { PaymentMethod } from '../types';
 
 export const Checkout: React.FC = () => {
-  const { cart, cartSubtotal, settings, createOrder, navigate, sessionId, visitorAttribution } = useStore();
+  const {
+    cart,
+    cartSubtotal,
+    cartDiscount = 0,
+    cartNetSubtotal = cartSubtotal,
+    appliedOffers = [],
+    offerEvaluation,
+    settings,
+    createOrder,
+    navigate,
+    sessionId,
+    visitorAttribution
+  } = useStore();
   const { user } = useAuth();
 
   const [customerName, setCustomerName] = useState(user?.name || '');
@@ -59,14 +72,14 @@ export const Checkout: React.FC = () => {
     [settings.governorate_shipping_rules]
   );
   const shippingDetails = useMemo(
-    () => resolveShippingDetails(governorate, cartSubtotal, settings, selectedZoneId),
-    [governorate, cartSubtotal, settings, selectedZoneId]
+    () => resolveShippingDetails(governorate, cartNetSubtotal, settings, selectedZoneId),
+    [governorate, cartNetSubtotal, settings, selectedZoneId]
   );
   const shippingFee = selectedGov ? shippingDetails.shippingFee : 0;
   const vatRate = Math.max(0, Number(settings.vat_rate || 0) || 0);
-  const vatAmount = vatRate > 0 ? Math.round(cartSubtotal * (vatRate / 100) * 100) / 100 : 0;
-  const total = Math.round((cartSubtotal + shippingFee + vatAmount) * 100) / 100;
-  const cartFingerprint = `${cart.map(c => `${c.product.id}:${c.selectedSize}:${c.quantity}`).join('|')}|${governorate}|${selectedZoneId}|${paymentMethod}`;
+  const vatAmount = vatRate > 0 ? Math.round(cartNetSubtotal * (vatRate / 100) * 100) / 100 : 0;
+  const total = Math.round((cartNetSubtotal + shippingFee + vatAmount) * 100) / 100;
+  const cartFingerprint = `${cart.map(c => `${c.product.id}:${c.selectedSize}:${c.quantity}`).join('|')}|${cartDiscount}|${governorate}|${selectedZoneId}|${paymentMethod}`;
   const idemRef = React.useRef<{ fp: string; key: string }>({ fp: '', key: '' });
   if (idemRef.current.fp !== cartFingerprint) {
     idemRef.current = {
@@ -131,7 +144,8 @@ export const Checkout: React.FC = () => {
         shipping_fee: shippingFee,
         vat_rate: vatRate,
         vat_amount: vatAmount,
-        discount: 0,
+        discount: cartDiscount,
+        applied_offers: appliedOffers,
         total,
         payment_method: paymentMethod,
         payment_reference: paymentReference.trim() || undefined
@@ -402,24 +416,64 @@ export const Checkout: React.FC = () => {
         <div className="lg:col-span-5 bg-white border border-gray-200 rounded-2xl p-6 space-y-4 sticky top-24">
           <h2 className="font-bold text-lg text-[#252a31]">ملخص طلبك</h2>
           <div className="max-h-64 overflow-y-auto divide-y divide-gray-100">
-            {cart.map(item => (
+            {cart.map(item => {
+              const freeQty = offerEvaluation?.freeUnitCountByLine?.[buildCartLineKey(item.product.id, item.selectedSize)] || 0;
+              return (
               <div key={`${item.product.id}-${item.selectedSize || ''}`} className="py-3 flex items-center justify-between gap-3 text-sm">
                 <div className="min-w-0">
                   <p className="font-medium text-[#252a31] truncate">{item.product.name_ar}</p>
                   <p className="text-xs text-gray-500">
                     {item.selectedSize ? `${item.selectedSize} × ` : 'الكمية: '}{item.quantity}
+                    {freeQty > 0 && (
+                      <span className="mr-2 px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                        منها {freeQty} مجاناً
+                      </span>
+                    )}
                   </p>
                 </div>
                 <span className="font-bold text-[#252a31] shrink-0">{formatEGP(item.unitPrice * item.quantity)}</span>
               </div>
-            ))}
+              );
+            })}
           </div>
+
+          {offerEvaluation?.progress?.some(p => p.missingUnits > 0) && (
+            <div className="p-3 rounded-xl bg-amber-50 border border-[#fe9931]/35 text-xs font-bold text-[#92400e] flex items-start gap-2">
+              <Gift className="w-4 h-4 text-[#fe9931] shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                {offerEvaluation.progress.filter(p => p.missingUnits > 0).map(p => (
+                  <p key={p.offer.id}>
+                    أضف {p.missingUnits} قطعة أخرى
+                    {p.offer.size_scope === 'specific' && p.offer.size_labels.length > 0 ? ` (${p.offer.size_labels.join(' / ')})` : ''}
+                    {' '}للاستفادة من "{p.offer.title}"!
+                  </p>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="border-t border-gray-100 pt-3 space-y-2 text-sm">
             <div className="flex justify-between">
               <span className="text-gray-500">المجموع الفرعي</span>
               <span className="font-bold">{formatEGP(cartSubtotal)}</span>
             </div>
+            {cartDiscount > 0 && (
+              <div className="space-y-1.5 rounded-xl bg-emerald-50 border border-emerald-200 p-2.5">
+                {appliedOffers.map(ao => (
+                  <div key={ao.offer_id} className="text-xs text-emerald-800">
+                    <div className="flex justify-between font-bold gap-2">
+                      <span>🎁 {ao.title}</span>
+                      <span className="shrink-0">-{formatEGP(ao.discount_amount)}</span>
+                    </div>
+                    {ao.free_items.length > 0 && (
+                      <p className="text-[11px] text-emerald-700 mt-0.5">
+                        الهدية: {ao.free_items.map(fi => `${fi.name_ar}${fi.selected_size ? ` (${fi.selected_size})` : ''} × ${fi.quantity}`).join('، ')}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
             <div className="flex justify-between">
               <span className="text-gray-500">
                 {selectedGov ? (

@@ -809,7 +809,8 @@ export const SystemAdminPanel: React.FC<{ section: 'users' | 'security' | 'setti
           setMsg('');
           setErrMsg('');
           try {
-            await updateSettings(formSettings);
+            const { bundle_offers: _ignoredOffers, ...restSettings } = formSettings;
+            await updateSettings(restSettings);
             setMsg('تم حفظ الإعدادات وتحديثها في قاعدة البيانات.');
           } catch (err: any) {
             setErrMsg(err?.message || 'تعذر حفظ الإعدادات. راجع صلاحيات الحساب.');
@@ -869,7 +870,8 @@ export const SystemAdminPanel: React.FC<{ section: 'users' | 'security' | 'setti
         settings={settings}
         onSavePolicyPages={async (nextPolicyPages: PolicyPagesConfig) => {
           setFormSettings(prev => ({ ...prev, policy_pages: nextPolicyPages }));
-          await updateSettings({ ...formSettings, policy_pages: nextPolicyPages });
+          const { bundle_offers: _ignoredOffers, ...restSettings } = formSettings;
+          await updateSettings({ ...restSettings, policy_pages: nextPolicyPages });
         }}
       />
     </div>

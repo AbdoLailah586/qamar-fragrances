@@ -179,6 +179,7 @@ describe('Storefront UX, Favicons, Google Site Name, Copy Freedom & Mini-Cart Up
       './deliveryAddress': deliveryMod
     });
     const locMod = await import(pathToFileURL(resolve(ROOT, 'src/utils/storeLocation.js')).href);
+    const offersMod = loadTsxComponent('src/utils/bundleOffers.ts', {});
 
     const { Home } = loadTsxComponent('src/pages/Home.tsx', {
       react: React,
@@ -207,7 +208,8 @@ describe('Storefront UX, Favicons, Google Site Name, Copy Freedom & Mini-Cart Up
         ProductGridSkeleton: () => React.createElement('div')
       },
       '../utils/whatsappService': waMod,
-      '../utils/storeLocation.js': locMod
+      '../utils/storeLocation.js': locMod,
+      '../utils/bundleOffers': offersMod
     });
 
     const html = renderToStaticMarkup(React.createElement(Home));

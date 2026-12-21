@@ -9,6 +9,9 @@ export const MiniCartBar: React.FC = () => {
     cart,
     cartCount,
     cartSubtotal,
+    cartDiscount = 0,
+    cartNetSubtotal = cartSubtotal,
+    offerEvaluation,
     isMiniCartOpen,
     setIsMiniCartOpen,
     isProductStickyBarVisible,
@@ -36,7 +39,14 @@ export const MiniCartBar: React.FC = () => {
           </span>
         </div>
         <div className="flex items-center gap-2.5 shrink-0">
-          <span className="text-xs font-extrabold text-[#b45309]">{formatEGP(cartSubtotal)}</span>
+          {cartDiscount > 0 ? (
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] text-gray-400 line-through">{formatEGP(cartSubtotal)}</span>
+              <span className="text-xs font-extrabold text-emerald-700">{formatEGP(cartNetSubtotal)}</span>
+            </div>
+          ) : (
+            <span className="text-xs font-extrabold text-[#b45309]">{formatEGP(cartSubtotal)}</span>
+          )}
           <button
             type="button"
             onClick={() => setIsMiniCartOpen(false)}
@@ -47,6 +57,24 @@ export const MiniCartBar: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {offerEvaluation?.progress?.[0] && (
+        <div
+          className={`px-3.5 py-1.5 text-[11px] font-bold border-b ${
+            offerEvaluation.progress[0].missingUnits === 0 || cartDiscount > 0
+              ? 'bg-emerald-50 text-emerald-800 border-emerald-100'
+              : 'bg-amber-50 text-[#92400e] border-amber-100'
+          }`}
+        >
+          {cartDiscount > 0
+            ? `🎁 تم تطبيق العرض — وفّرت ${formatEGP(cartDiscount)}!`
+            : `🎁 أضف ${toArabicDigits(offerEvaluation.progress[0].missingUnits)} قطعة أخرى${
+                offerEvaluation.progress[0].offer.size_scope === 'specific' && offerEvaluation.progress[0].offer.size_labels.length > 0
+                  ? ` (${offerEvaluation.progress[0].offer.size_labels.join(' / ')})`
+                  : ''
+              } للحصول على الأقل سعراً مجاناً!`}
+        </div>
+      )}
 
       <div className="max-h-[138px] overflow-y-auto divide-y divide-gray-100 px-3.5">
         {cart.map(item => (

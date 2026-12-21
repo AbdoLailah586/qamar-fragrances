@@ -4,6 +4,7 @@ import type { Product } from '../types';
 import { useStore } from '../context/StoreContext';
 import { formatEGP, toArabicDigits } from '../utils/arabicNumbers';
 import { getProductDiscountSummary } from '../utils/pricing';
+import { getActiveBundleOffers, getMatchingOffersForProduct, getOfferBadgeText } from '../utils/bundleOffers';
 import { WatermarkOverlay } from './WatermarkOverlay';
 import { handleProductImageError } from '../utils/imageFallback';
 
@@ -13,10 +14,11 @@ interface Props {
 }
 
 export const ProductCard: React.FC<Props> = React.memo(({ product, index = 0 }) => {
-  const { openProduct, buyNow, isInWishlist, toggleWishlist } = useStore();
+  const { openProduct, buyNow, isInWishlist, toggleWishlist, settings } = useStore();
   const hasMultipleVariants = (product.variants?.length || 0) > 1;
   const fav = isInWishlist(product.id);
   const discount = getProductDiscountSummary(product);
+  const matchedOffers = getMatchingOffersForProduct(product, getActiveBundleOffers(settings?.bundle_offers));
   const primaryImage = product.images?.[0] || '/qamar-images/626c06f2fe557fd9.webp';
   const secondaryImage =
     product.images?.[1] && product.images[1] !== primaryImage ? product.images[1] : null;
@@ -110,13 +112,18 @@ export const ProductCard: React.FC<Props> = React.memo(({ product, index = 0 }) 
           </h3>
         </a>
 
-        <div className="mt-1 md:mt-1.5 mb-2.5 md:mb-3 flex items-center gap-2">
+        <div className="mt-1 md:mt-1.5 mb-2.5 md:mb-3 flex flex-wrap items-center gap-2">
           <span className="text-[14px] md:text-[16px] font-bold text-[#252a31]">
             {formatEGP(product.price)}
           </span>
           {discount.startingOriginalPrice && discount.startingOriginalPrice > product.price && (
             <span className="text-[11px] md:text-xs text-gray-400 line-through">
               {formatEGP(discount.startingOriginalPrice)}
+            </span>
+          )}
+          {matchedOffers[0] && (
+            <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-bold">
+              🎁 {getOfferBadgeText(matchedOffers[0])}
             </span>
           )}
         </div>

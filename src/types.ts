@@ -112,6 +112,46 @@ export interface DeliveryAddressFields {
   longitude?: number;
 }
 
+export type BundleProductScope = 'all' | 'specific';
+export type BundleSizeScope = 'all' | 'specific';
+
+export interface BundleOffer {
+  id: string;
+  title: string;
+  description?: string;
+  enabled: boolean;
+  buy_quantity: number;
+  free_quantity: number;
+  product_scope: BundleProductScope;
+  product_ids: string[];
+  size_scope: BundleSizeScope;
+  size_labels: string[];
+  max_applications?: number | null;
+  show_banner?: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface AppliedBundleOfferFreeItem {
+  product_id: string;
+  name_ar: string;
+  selected_size: string;
+  unit_price: number;
+  quantity: number;
+}
+
+export interface AppliedBundleOffer {
+  offer_id: string;
+  title: string;
+  buy_quantity: number;
+  free_quantity: number;
+  group_size: number;
+  applications: number;
+  free_units_count: number;
+  discount_amount: number;
+  free_items: AppliedBundleOfferFreeItem[];
+}
+
 export interface Order {
   id: string;
   order_number: string;
@@ -130,6 +170,7 @@ export interface Order {
   subtotal: number;
   shipping_fee: number;
   discount: number;
+  applied_offers?: AppliedBundleOffer[];
   vat_rate?: number;
   vat_amount?: number;
   invoice_number?: string;
@@ -309,6 +350,7 @@ export interface StoreSettings {
   whatsapp_templates?: WhatsAppTemplates;
   whatsapp_auto_triggers?: WhatsAppAutoTriggers;
   policy_pages?: PolicyPagesConfig;
+  bundle_offers?: BundleOffer[];
   whatsapp_automation_url?: string;
   whatsapp_automation_email?: string;
   whatsapp_automation_pass?: string;

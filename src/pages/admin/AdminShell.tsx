@@ -3,7 +3,7 @@ import {
   LayoutDashboard, BarChart3, Package, Boxes, FlaskConical, Droplets,
   Sparkles, Calculator, Tag, ClipboardCheck, AlertTriangle, Truck,
   ShoppingBag, MessageSquare, Users, Mail, MessageCircle, Shield, Settings,
-  Wrench, Store
+  Wrench, Store, Gift
 } from 'lucide-react';
 
 export interface AdminNavItem {
@@ -19,6 +19,7 @@ export const ADMIN_NAV_ITEMS: AdminNavItem[] = [
   { id: 'crm', label: 'السلات النشطة والمتروكة', group: 'التقارير والتحليل', icon: ShoppingBag },
 
   { id: 'products', label: 'كتالوج العطور والأحجام', group: 'الكتالوج والزيوت', icon: Sparkles },
+  { id: 'offers', label: 'العروض والباقات (2+1 هدية)', group: 'الكتالوج والزيوت', icon: Gift },
   { id: 'oils', label: 'الزيوت الخام والزجاجات', group: 'الكتالوج والزيوت', icon: Droplets },
   { id: 'notes_finder', label: 'دليل النوتات والبدائل', group: 'الكتالوج والزيوت', icon: FlaskConical },
   { id: 'pricing', label: 'تسعير الملي والهامش', group: 'الكتالوج والزيوت', icon: Calculator },

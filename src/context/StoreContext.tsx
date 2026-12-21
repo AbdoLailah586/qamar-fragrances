@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useMemo } from 'react';
-import type { Product, CartItem, Order, StoreCollection, StoreSettings, ProductVariant } from '../types';
+import type { Product, CartItem, Order, StoreCollection, StoreSettings, ProductVariant, BundleOffer, AppliedBundleOffer } from '../types';
 import { neonDb } from '../services/neonDb';
 import { useAuth } from './AuthContext';
 import { deviceIsOnline, readOfflineCatalog, saveOfflineCatalog } from '../services/offlineCatalog';
@@ -10,6 +10,7 @@ import { initMetaPixel, normalizeMetaPixelId, trackMetaEvent } from '../utils/me
 import { applyGoogleSiteVerificationMeta, initGa4, normalizeGa4Id, trackGa4Event } from '../utils/analytics';
 import { hasAnalyticsConsent, hasMarketingConsent } from '../components/CookieBanner';
 import { normalizeProductPricing } from '../utils/pricing';
+import { evaluateBundleOffers, normalizeBundleOffers, type BundleOfferEvaluation } from '../utils/bundleOffers';
 import { DEFAULT_STORE_MAPS_URL } from '../utils/storeLocation.js';
 
 export type AppTab =
@@ -62,7 +63,8 @@ const defaultSettings: StoreSettings = {
   collections_heading: 'مجوعاتنا المميزة لك',
   featured_heading: 'عطورنا الفائقة',
   announcement_enabled: false,
-  announcement_text: 'لا تنسى السؤال عن عروضنا المستمرة'
+  announcement_text: 'لا تنسى السؤال عن عروضنا المستمرة',
+  bundle_offers: []
 };
 
 const defaultCollections: StoreCollection[] = [
@@ -227,6 +229,7 @@ interface StoreContextType {
   duplicateProduct: (id: string) => Promise<void>;
   bulkAddProducts: (items: Product[]) => Promise<{ inserted: number; errors: number }>;
   updateSettings: (next: Partial<StoreSettings>) => Promise<void>;
+  saveBundleOffers: (offers: BundleOffer[]) => Promise<BundleOffer[]>;
 
   cart: CartItem[];
   addToCart: (product: Product, quantity?: number, variant?: ProductVariant | null) => void;
@@ -236,6 +239,11 @@ interface StoreContextType {
   clearCart: () => void;
   cartCount: number;
   cartSubtotal: number;
+  cartDiscount: number;
+  cartNetSubtotal: number;
+  activeOffers: BundleOffer[];
+  appliedOffers: AppliedBundleOffer[];
+  offerEvaluation: BundleOfferEvaluation;
   isCartOpen: boolean;
   setIsCartOpen: (open: boolean) => void;
   isMiniCartOpen: boolean;
@@ -633,12 +641,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
       if (currentTab === 'checkout' && cart.length > 0 && lastTrackedPixelCheckoutRef.current !== activePixelId) {
         lastTrackedPixelCheckoutRef.current = activePixelId;
+        const grossCheckout = cart.reduce((s, c) => s + c.unitPrice * c.quantity, 0);
+        const discCheckout = evaluateBundleOffers(cart, settings.bundle_offers).totalDiscount;
         trackMetaEvent('InitiateCheckout', {
           content_ids: cart.map(c => c.product.id),
           content_type: 'product',
           contents: cart.map(c => ({ id: c.product.id, quantity: c.quantity, item_price: c.unitPrice })),
           num_items: cart.reduce((s, c) => s + c.quantity, 0),
-          value: cart.reduce((s, c) => s + c.unitPrice * c.quantity, 0),
+          value: Math.max(0, Math.round((grossCheckout - discCheckout) * 100) / 100),
           currency: 'EGP'
         });
       }
@@ -661,9 +671,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
       }
       if (currentTab === 'checkout' && cart.length > 0) {
+        const grossCheckout = cart.reduce((s, c) => s + c.unitPrice * c.quantity, 0);
+        const discCheckout = evaluateBundleOffers(cart, settings.bundle_offers).totalDiscount;
         trackGa4Event('begin_checkout', {
           currency: 'EGP',
-          value: cart.reduce((s, c) => s + c.unitPrice * c.quantity, 0),
+          value: Math.max(0, Math.round((grossCheckout - discCheckout) * 100) / 100),
           items: cart.map(c => ({ item_id: c.product.id, item_name: c.product.name_ar, price: c.unitPrice, quantity: c.quantity }))
         });
       }
@@ -932,7 +944,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const orderId = `ord-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const orderNumber = `QMR-${new Date().getFullYear()}-${String(Math.floor(100000 + Math.random() * 900000))}`;
     const vatRate = Math.max(0, Number(settings.vat_rate || 0) || 0);
-    const vatAmount = vatRate > 0 ? Math.round(Number(orderData.subtotal || 0) * (vatRate / 100) * 100) / 100 : 0;
+    const netSubtotal = Math.max(0, Number(orderData.subtotal || 0) - Number(orderData.discount || 0));
+    const vatAmount = vatRate > 0 ? Math.round(netSubtotal * (vatRate / 100) * 100) / 100 : 0;
     const invoiceNumber = `INV-${orderNumber.replace(/^QMR-/, '')}`;
     const order: Order = {
       ...orderData,
@@ -1117,7 +1130,40 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const cartCount = useMemo(() => cart.reduce((s, i) => s + i.quantity, 0), [cart]);
-  const cartSubtotal = useMemo(() => cart.reduce((s, i) => s + i.unitPrice * i.quantity, 0), [cart]);
+  const cartSubtotal = useMemo(() => Math.round(cart.reduce((s, i) => s + i.unitPrice * i.quantity, 0) * 100) / 100, [cart]);
+  const offerEvaluation = useMemo(
+    () => evaluateBundleOffers(cart, settings.bundle_offers),
+    [cart, settings.bundle_offers]
+  );
+  const cartDiscount = offerEvaluation.totalDiscount;
+  const cartNetSubtotal = Math.max(0, Math.round((cartSubtotal - cartDiscount) * 100) / 100);
+  const activeOffers = offerEvaluation.activeOffers;
+  const appliedOffers = offerEvaluation.appliedOffers;
+
+  const saveBundleOffers = async (offers: BundleOffer[]): Promise<BundleOffer[]> => {
+    const prevSettings = settings;
+    const normalized = normalizeBundleOffers(offers);
+    setSettings(prev => {
+      const next = { ...prev, bundle_offers: normalized };
+      writeStoredJson('qamar_store_settings', next);
+      return next;
+    });
+    const res = await neonDb.saveBundleOffers(normalized);
+    if (!res || (res as any).success === false) {
+      setSettings(prevSettings);
+      writeStoredJson('qamar_store_settings', prevSettings);
+      throw new Error((res as any)?.error || 'تعذر حفظ العروض في قاعدة البيانات.');
+    }
+    const saved = Array.isArray((res as any).bundle_offers)
+      ? normalizeBundleOffers((res as any).bundle_offers)
+      : normalized;
+    setSettings(prev => {
+      const next = { ...prev, bundle_offers: saved };
+      writeStoredJson('qamar_store_settings', next);
+      return next;
+    });
+    return saved;
+  };
 
   const contextValue = useMemo(() => ({
     products,
@@ -1137,6 +1183,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     duplicateProduct,
     bulkAddProducts,
     updateSettings,
+    saveBundleOffers,
     cart,
     addToCart,
     buyNow,
@@ -1145,6 +1192,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     clearCart,
     cartCount,
     cartSubtotal,
+    cartDiscount,
+    cartNetSubtotal,
+    activeOffers,
+    appliedOffers,
+    offerEvaluation,
     isCartOpen,
     setIsCartOpen,
     isMiniCartOpen,
@@ -1195,6 +1247,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     cart,
     cartCount,
     cartSubtotal,
+    cartDiscount,
+    cartNetSubtotal,
+    offerEvaluation,
     isCartOpen,
     isMiniCartOpen,
     isProductStickyBarVisible,

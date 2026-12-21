@@ -1,10 +1,11 @@
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
-import { ChevronLeft, ChevronRight, Clock, ExternalLink, MapPin, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Clock, ExternalLink, Gift, MapPin, Trash2 } from 'lucide-react';
 import { buildShopPath, useStore } from '../context/StoreContext';
 import { ProductCard } from '../components/ProductCard';
 import { CollectionStripSkeleton, ProductGridSkeleton } from '../components/Skeletons';
 import { whatsappUrl } from '../utils/whatsappService';
 import { resolveStoreMapsUrl } from '../utils/storeLocation.js';
+import { getActiveBundleOffers, getOfferRuleExplanation, getOfferShopLinkOptions } from '../utils/bundleOffers';
 
 const AUTO_SLIDE_INTERVAL_MS = 3200;
 
@@ -134,6 +135,10 @@ export const Home: React.FC = () => {
   }, [recentlyViewedIds, products]);
 
   const storeMapsUrl = resolveStoreMapsUrl(settings);
+  const bannerOffers = useMemo(
+    () => getActiveBundleOffers(settings.bundle_offers).filter(o => o.show_banner !== false),
+    [settings.bundle_offers]
+  );
 
   return (
     <main className="w-full bg-white pb-6 md:pb-0">
@@ -167,6 +172,39 @@ export const Home: React.FC = () => {
           </a>
         </div>
       </section>
+
+      {/* 0b. Active Bundle Offers Banner */}
+      {bannerOffers.length > 0 && (
+        <section data-testid="home-bundle-offers-banner" className="max-w-[1320px] mx-auto px-3.5 sm:px-4 md:px-8 pb-3 space-y-2">
+          {bannerOffers.slice(0, 2).map(offer => (
+            <div
+              key={offer.id}
+              className="rounded-2xl border border-emerald-200 bg-gradient-to-l from-[#1f2937] via-[#252a31] to-[#3b2f21] text-white px-4 py-3.5 md:px-6 md:py-4 shadow-[0_6px_22px_rgba(24,27,32,0.12)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            >
+              <div className="flex items-start sm:items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-full bg-[#fe9931]/20 text-[#fe9931] border border-[#fe9931]/40 flex items-center justify-center shrink-0">
+                  <Gift className="w-5 h-5" />
+                </div>
+                <div className="min-w-0 space-y-0.5">
+                  <p className="text-sm md:text-base font-extrabold text-white leading-snug">
+                    {offer.title}
+                  </p>
+                  <p className="text-[11px] md:text-xs text-gray-200">
+                    {offer.description || getOfferRuleExplanation(offer)}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate('shop', getOfferShopLinkOptions(offer))}
+                className="px-5 py-2.5 rounded-full bg-[#fe9931] hover:bg-[#e88722] text-[#181b20] text-xs font-extrabold shrink-0 transition"
+              >
+                تسوق العرض الآن
+              </button>
+            </div>
+          ))}
+        </section>
+      )}
 
       {/* 1. Hero Banner (Subtle Ken Burns settle + staggered CTA reveal on initial page open) */}
       <section className="relative w-full min-h-[260px] md:min-h-[340px] md:aspect-[16/5] flex items-center justify-center overflow-hidden bg-[#8b8175] rounded-b-3xl md:rounded-none shadow-sm md:shadow-none group">

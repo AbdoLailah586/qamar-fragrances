@@ -16,6 +16,7 @@ export function buildQamarOrderWhatsAppMessage(order: Order): string {
     `🛍️ *العطور المطلوبة:*`,
     lines,
     ``,
+    ...(Number(order.discount || 0) > 0 ? [`🎁 خصم العروض: -${Math.round(Number(order.discount))} ج.م.`] : []),
     `🚚 الشحن: ${order.shipping_fee} ج.م.`,
     `💰 *الإجمالي: ${order.total} ج.م.*`,
     `💳 طريقة الدفع: ${order.payment_method === 'cod' ? 'الدفع عند الاستلام' : order.payment_method}`
@@ -60,6 +61,7 @@ export function buildQamarCustomerMessage(
       items: itemsText,
       shipping_fee: String(Math.round(order.shipping_fee || 0)),
       subtotal: String(Math.round(order.subtotal || 0)),
+      discount: String(Math.round(order.discount || 0)),
       total: String(Math.round(order.total || 0)),
       payment_method: paymentLabel,
       cod_due: codDue,
@@ -147,6 +149,7 @@ export function buildQamarCustomerMessage(
     `🛍️ *تفاصيل العطور:*`,
     itemsText,
     ``,
+    ...(Number(order.discount || 0) > 0 ? [`🎁 خصم العروض: *-${Math.round(Number(order.discount))} ج.م.*`] : []),
     `🚚 الشحن (${order.governorate}): *${Math.round(order.shipping_fee)} ج.م.*`,
     `💰 *الإجمالي النهائي:* *${Math.round(order.total)} ج.م.* (${paymentLabel})`,
     `📍 العنوان: ${[order.governorate, order.city, order.address_details].filter(Boolean).join(' - ')}`,

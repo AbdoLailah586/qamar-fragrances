@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { ChevronRight, ChevronLeft, Plus, Minus, ShoppingCart, Star, Heart, Share2, Check, Maximize2 } from 'lucide-react';
+import { ChevronRight, ChevronLeft, Plus, Minus, ShoppingCart, Star, Heart, Share2, Check, Maximize2, Gift } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { useAuth } from '../context/AuthContext';
 import { neonDb } from '../services/neonDb';
@@ -9,6 +9,12 @@ import {
   getLargerSizesValueNote,
   parseHighlightVolumeMl
 } from '../utils/pricing';
+import {
+  getActiveBundleOffers,
+  getMatchingOffersForVariant,
+  getOfferRuleExplanation,
+  getOfferShopLinkOptions
+} from '../utils/bundleOffers';
 import { applyPageSeo, buildProductJsonLd } from '../utils/seo';
 import { buildArabicTransliterationHint, buildRichProductSeoDescription } from '../utils/seoText.js';
 import { buildProductAdUrl } from '../utils/adLinks';
@@ -157,6 +163,12 @@ export const ProductDetails: React.FC = () => {
   const activeDiscountPct = calcDiscountPercentage(activeCompareAtPrice, activePrice);
   const largerSizesNote = getLargerSizesValueNote(variants);
   const has100MlOption = variants.some(v => parseHighlightVolumeMl(v.label) === 100);
+  const activeBundleOffers = getActiveBundleOffers(settings?.bundle_offers);
+  const activeVariantOffers = getMatchingOffersForVariant(
+    product.id,
+    activeVariant?.label || product.size_options?.[0] || '',
+    activeBundleOffers
+  );
   const arabicHint = buildArabicTransliterationHint(product);
   const richDescription = buildRichProductSeoDescription(product, notesEntry, settings.store_name_ar || 'قمر للعطور');
   const images = product.images?.length ? product.images : ['/qamar-images/626c06f2fe557fd9.webp'];
@@ -361,6 +373,7 @@ export const ProductDetails: React.FC = () => {
                   const selected = idx === selectedVariantIdx;
                   const vDisc = calcDiscountPercentage(v.compareAtPrice, v.price);
                   const volMl = parseHighlightVolumeMl(v.label);
+                  const varOffers = getMatchingOffersForVariant(product.id, v.label, activeBundleOffers);
                   const valueTag =
                     !vDisc && volMl === 100
                       ? 'توفير أقصى'
@@ -379,6 +392,11 @@ export const ProductDetails: React.FC = () => {
                       }`}
                     >
                       <span>{v.label}</span>
+                      {varOffers.length > 0 && (
+                        <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                          {varOffers[0].buy_quantity}+{varOffers[0].free_quantity} هدية
+                        </span>
+                      )}
                       {vDisc ? (
                         <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-50 text-[#b45309]">
                           -{toArabicDigits(vDisc)}٪
@@ -422,6 +440,33 @@ export const ProductDetails: React.FC = () => {
               </>
             )}
           </div>
+
+          {activeVariantOffers.length > 0 && (
+            <div data-testid="product-offer-callout" className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 space-y-2">
+              {activeVariantOffers.map(offer => (
+                <div key={offer.id} className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                    <div className="w-8 h-8 rounded-full bg-emerald-100 text-emerald-800 flex items-center justify-center shrink-0 mt-0.5">
+                      <Gift className="w-4 h-4" />
+                    </div>
+                    <div className="space-y-0.5">
+                      <p className="text-xs sm:text-sm font-extrabold text-emerald-900">{offer.title}</p>
+                      <p className="text-[11px] sm:text-xs text-emerald-800">
+                        {offer.description || getOfferRuleExplanation(offer)}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => navigate('shop', getOfferShopLinkOptions(offer))}
+                    className="px-3.5 py-1.5 rounded-full bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold shrink-0 transition"
+                  >
+                    تصفح أصناف العرض
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
 
           {/* Stepper + Add to Cart + Buy Now */}
           <div className="flex flex-wrap items-center gap-3 pt-1">
