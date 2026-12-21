@@ -273,6 +273,45 @@ describe('Bundle Offers Pricing Engine (src/utils/bundleOffers.ts)', () => {
     assert.equal(evalRes.totalDiscount, 1000);
     assert.equal(evalRes.appliedOffers.length, 1);
   });
+
+  test('builds natural Arabic progress and rule messages without mentioning lowest/cheapest price', () => {
+    const offer21 = {
+      id: 'b2g1-100',
+      title: 'عرض 2+1',
+      enabled: true,
+      buy_quantity: 2,
+      free_quantity: 1,
+      product_scope: 'all',
+      product_ids: [],
+      size_scope: 'specific',
+      size_labels: ['100ml']
+    };
+    const oneBottle = bundleOffers.evaluateBundleOffers([makeItem('p1', 'أ', '100ml', 1000, 1)], [offer21]);
+    assert.equal(
+      bundleOffers.getOfferProgressMessage(oneBottle.progress[0]),
+      'أضف واحدة كمان (100ml) للحصول على الثالثة مجاناً!'
+    );
+
+    const twoBottles = bundleOffers.evaluateBundleOffers([makeItem('p1', 'أ', '100ml', 1000, 2)], [offer21]);
+    assert.equal(
+      bundleOffers.getOfferProgressMessage(twoBottles.progress[0]),
+      'أضف الثالثة (100ml) للحصول عليها مجاناً!'
+    );
+
+    const ruleMsg = bundleOffers.getOfferRuleExplanation(offer21);
+    assert.doesNotMatch(ruleMsg, /الأقل|الأرخص|أغلى/);
+    assert.match(ruleMsg, /الثالثة مجاناً/);
+
+    const offer31 = { ...offer21, buy_quantity: 3, free_quantity: 1, size_labels: ['50ml'] };
+    const threeBottles = bundleOffers.evaluateBundleOffers([makeItem('p1', 'أ', '50ml', 600, 3)], [offer31]);
+    assert.equal(
+      bundleOffers.getOfferProgressMessage(threeBottles.progress[0]),
+      'أضف الرابعة (50ml) للحصول عليها مجاناً!'
+    );
+
+    const detailsSrc = readFileSync(resolve(ROOT, 'src/pages/ProductDetails.tsx'), 'utf8');
+    assert.doesNotMatch(detailsSrc, /varOffers\[0\]\.buy_quantity\}\+\{varOffers\[0\]\.free_quantity\} هدية/);
+  });
 });
 
 describe('Server RBAC, Order Validation, Notes Persistence & UI for Bundle Offers', () => {

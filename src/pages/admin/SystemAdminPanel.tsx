@@ -287,8 +287,26 @@ export const SystemAdminPanel: React.FC<{ section: 'users' | 'security' | 'setti
         </div>
 
         <div className="bg-white border rounded-2xl p-5 space-y-3 text-xs">
-          <p className="font-bold text-sm flex items-center gap-2"><KeyRound className="w-4 h-4 text-[#fe9931]" /> تفعيل TOTP 2FA لحسابك</p>
-          {!totpSecret ? (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="font-bold text-sm flex items-center gap-2"><KeyRound className="w-4 h-4 text-[#fe9931]" /> المصادقة الثنائية TOTP 2FA لحسابك</p>
+            <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${user?.totp_enabled ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-100 text-gray-600'}`}>
+              {user?.totp_enabled ? 'مفعّلة' : 'غير مفعّلة'}
+            </span>
+          </div>
+          {user?.totp_enabled ? (
+            <div className="space-y-2">
+              <p className="text-gray-600">المصادقة الثنائية عبر تطبيق Authenticator مفعّلة حالياً على حسابك. لتعطيلها أدخل كود الـ 6 أرقام من التطبيق:</p>
+              <div className="flex flex-wrap gap-2">
+                <input type="text" value={totpCode} onChange={e => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="كود التطبيق 6 أرقام" className="px-3 py-1.5 border rounded-xl" dir="ltr" />
+                <button type="button" onClick={async () => {
+                  if (!user) return;
+                  const r = await neonDb.disableTotp(user.id, totpCode);
+                  setMsg(r.success ? 'تم تعطيل المصادقة الثنائية (TOTP 2FA) بنجاح. أعد تحميل الصفحة.' : r.error || 'كود المصادقة غير صحيح.');
+                  if (r.success) setTotpCode('');
+                }} className="px-4 py-1.5 rounded-full bg-red-600 hover:bg-red-700 text-white font-bold">تعطيل 2FA</button>
+              </div>
+            </div>
+          ) : !totpSecret ? (
             <button type="button" onClick={async () => {
               if (!user) return;
               const res = await neonDb.setupTotp(user.id);

@@ -23,6 +23,7 @@ export interface User {
   admin_permissions?: string[];
   provider: 'google' | 'email';
   email_verified?: boolean;
+  totp_enabled?: boolean;
   addresses: UserAddress[];
   created_at: string;
 }

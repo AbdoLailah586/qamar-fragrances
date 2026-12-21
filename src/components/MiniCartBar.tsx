@@ -3,6 +3,7 @@ import { CheckCircle2, Minus, Plus, ShoppingCart, Trash2, X } from 'lucide-react
 import { useStore } from '../context/StoreContext';
 import { formatEGP, toArabicDigits } from '../utils/arabicNumbers';
 import { handleProductImageError } from '../utils/imageFallback';
+import { getOfferProgressMessage } from '../utils/bundleOffers';
 
 export const MiniCartBar: React.FC = () => {
   const {
@@ -68,11 +69,7 @@ export const MiniCartBar: React.FC = () => {
         >
           {cartDiscount > 0
             ? `🎁 تم تطبيق العرض — وفّرت ${formatEGP(cartDiscount)}!`
-            : `🎁 أضف ${toArabicDigits(offerEvaluation.progress[0].missingUnits)} قطعة أخرى${
-                offerEvaluation.progress[0].offer.size_scope === 'specific' && offerEvaluation.progress[0].offer.size_labels.length > 0
-                  ? ` (${offerEvaluation.progress[0].offer.size_labels.join(' / ')})`
-                  : ''
-              } للحصول على الأقل سعراً مجاناً!`}
+            : `🎁 ${getOfferProgressMessage(offerEvaluation.progress[0])}`}
         </div>
       )}
 

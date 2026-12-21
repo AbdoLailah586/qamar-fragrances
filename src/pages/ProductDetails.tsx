@@ -373,7 +373,6 @@ export const ProductDetails: React.FC = () => {
                   const selected = idx === selectedVariantIdx;
                   const vDisc = calcDiscountPercentage(v.compareAtPrice, v.price);
                   const volMl = parseHighlightVolumeMl(v.label);
-                  const varOffers = getMatchingOffersForVariant(product.id, v.label, activeBundleOffers);
                   const valueTag =
                     !vDisc && volMl === 100
                       ? 'توفير أقصى'
@@ -392,11 +391,6 @@ export const ProductDetails: React.FC = () => {
                       }`}
                     >
                       <span>{v.label}</span>
-                      {varOffers.length > 0 && (
-                        <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
-                          {varOffers[0].buy_quantity}+{varOffers[0].free_quantity} هدية
-                        </span>
-                      )}
                       {vDisc ? (
                         <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-50 text-[#b45309]">
                           -{toArabicDigits(vDisc)}٪

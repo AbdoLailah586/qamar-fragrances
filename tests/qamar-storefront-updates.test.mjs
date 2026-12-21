@@ -270,7 +270,8 @@ describe('Storefront UX, Favicons, Google Site Name, Copy Freedom & Mini-Cart Up
         })
       },
       '../utils/arabicNumbers': arabicMod,
-      '../utils/imageFallback': { handleProductImageError: () => {} }
+      '../utils/imageFallback': { handleProductImageError: () => {} },
+      '../utils/bundleOffers': { getOfferProgressMessage: () => '' }
     });
     const miniHtml = renderToStaticMarkup(React.createElement(MiniCartBar));
     assert.match(miniHtml, /data-testid="mini-cart-bar"/);

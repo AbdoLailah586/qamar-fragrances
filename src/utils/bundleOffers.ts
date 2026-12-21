@@ -225,11 +225,26 @@ export function getMatchingOffersForVariant(
   );
 }
 
+function getArabicOrdinal(n: number): string {
+  const map: Record<number, string> = {
+    2: 'الثانية',
+    3: 'الثالثة',
+    4: 'الرابعة',
+    5: 'الخامسة',
+    6: 'السادسة',
+    7: 'السابعة',
+    8: 'الثامنة',
+    9: 'التاسعة',
+    10: 'العاشرة'
+  };
+  return map[n] || `رقم ${n}`;
+}
+
 export function getOfferBadgeText(offer: BundleOffer): string {
   if (offer.size_scope === 'specific' && offer.size_labels.length === 1) {
     return `عرض ${offer.buy_quantity}+${offer.free_quantity} (${offer.size_labels[0]})`;
   }
-  return `عرض ${offer.buy_quantity}+${offer.free_quantity} مجاناً`;
+  return `عرض ${offer.buy_quantity}+${offer.free_quantity}`;
 }
 
 export function getOfferRuleExplanation(offer: BundleOffer): string {
@@ -242,11 +257,42 @@ export function getOfferRuleExplanation(offer: BundleOffer): string {
     offer.size_scope === 'specific'
       ? `حجم ${offer.size_labels.join(' أو ')}`
       : 'أي حجم';
-  const freeLabel =
-    offer.free_quantity === 1
-      ? 'القطعة الأقل سعراً مجاناً'
-      : `أقل ${offer.free_quantity} قطع سعراً مجاناً`;
-  return `خذ أي ${total} قطع ${scopePart} (${sizePart}) وحاسب على أغلى ${offer.buy_quantity} — ${freeLabel}.`;
+  if (offer.free_quantity === 1) {
+    return `اشترِ ${offer.buy_quantity} ${scopePart} (${sizePart}) واحصل على ${getArabicOrdinal(total)} مجاناً.`;
+  }
+  return `اشترِ ${offer.buy_quantity} ${scopePart} (${sizePart}) واحصل على ${offer.free_quantity} مجاناً.`;
+}
+
+/**
+ * Customer-facing cart nudge copy without mentioning "cheapest" / "lowest price".
+ * Examples (2+1 on 100ml):
+ *   - 2 in cart (missing 1): "أضف الثالثة (100ml) للحصول عليها مجاناً!"
+ *   - 1 in cart (missing 2): "أضف واحدة كمان (100ml) للحصول على الثالثة مجاناً!"
+ */
+export function getOfferProgressMessage(progress: BundleOfferProgress): string {
+  const { offer, missingUnits } = progress;
+  if (!offer || missingUnits <= 0) return '';
+  const sizePart =
+    offer.size_scope === 'specific' && offer.size_labels.length > 0
+      ? ` (${offer.size_labels.join(' / ')})`
+      : '';
+  const groupSize = offer.buy_quantity + offer.free_quantity;
+  if (offer.free_quantity === 1) {
+    const ordinal = getArabicOrdinal(groupSize);
+    if (missingUnits === 1) {
+      return `أضف ${ordinal}${sizePart} للحصول عليها مجاناً!`;
+    }
+    if (missingUnits === 2) {
+      return `أضف واحدة كمان${sizePart} للحصول على ${ordinal} مجاناً!`;
+    }
+    const extraNeeded = missingUnits - 1;
+    const extraText = extraNeeded === 2 ? 'زجاجتين كمان' : `${extraNeeded} قطع كمان`;
+    return `أضف ${extraText}${sizePart} للحصول على ${ordinal} مجاناً!`;
+  }
+  if (missingUnits === 1) {
+    return `أضف قطعة كمان${sizePart} للحصول على ${offer.free_quantity} مجاناً!`;
+  }
+  return `أضف ${missingUnits} قطع كمان${sizePart} للحصول على ${offer.free_quantity} مجاناً!`;
 }
 
 export function getOfferShopLinkOptions(offer: BundleOffer): {

@@ -3,7 +3,7 @@ import { Trash2, Plus, Minus, ShoppingBag, Gift } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { formatEGP, toArabicDigits } from '../utils/arabicNumbers';
 import { getCartItemCompareAtPrice } from '../utils/pricing';
-import { buildCartLineKey } from '../utils/bundleOffers';
+import { buildCartLineKey, getOfferProgressMessage } from '../utils/bundleOffers';
 
 export const CartPage: React.FC = () => {
   const {
@@ -58,11 +58,7 @@ export const CartPage: React.FC = () => {
                       )}
                       {p.missingUnits > 0 && (
                         <p className="text-xs">
-                          أضف {toArabicDigits(p.missingUnits)} قطعة أخرى
-                          {p.offer.size_scope === 'specific' && p.offer.size_labels.length > 0
-                            ? ` (${p.offer.size_labels.join(' / ')})`
-                            : ''}
-                          {' '}واحصل على الأقل سعراً مجاناً!
+                          {getOfferProgressMessage(p)}
                         </p>
                       )}
                     </div>

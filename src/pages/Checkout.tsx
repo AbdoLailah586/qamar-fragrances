@@ -12,7 +12,7 @@ import {
 import { formatEGP } from '../utils/arabicNumbers';
 import { normalizePhone } from '../utils/deliveryAddress';
 import { neonDb } from '../services/neonDb';
-import { buildCartLineKey } from '../utils/bundleOffers';
+import { buildCartLineKey, getOfferProgressMessage } from '../utils/bundleOffers';
 import type { PaymentMethod } from '../types';
 
 export const Checkout: React.FC = () => {
@@ -443,9 +443,7 @@ export const Checkout: React.FC = () => {
               <div className="space-y-0.5">
                 {offerEvaluation.progress.filter(p => p.missingUnits > 0).map(p => (
                   <p key={p.offer.id}>
-                    أضف {p.missingUnits} قطعة أخرى
-                    {p.offer.size_scope === 'specific' && p.offer.size_labels.length > 0 ? ` (${p.offer.size_labels.join(' / ')})` : ''}
-                    {' '}للاستفادة من "{p.offer.title}"!
+                    {getOfferProgressMessage(p)}
                   </p>
                 ))}
               </div>
