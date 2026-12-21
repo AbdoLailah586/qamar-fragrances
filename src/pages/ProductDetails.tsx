@@ -50,7 +50,6 @@ export const ProductDetails: React.FC = () => {
   const gallerySwipedRef = useRef(false);
   const [selectedVariantIdx, setSelectedVariantIdx] = useState(0);
   const [qty, setQty] = useState(1);
-  const [activeTab, setActiveTab] = useState<'desc' | 'reviews'>('desc');
   const [showSticky, setShowSticky] = useState(false);
   const [reviews, setReviews] = useState<any[]>([]);
   const [notesEntry, setNotesEntry] = useState<FragranceNotesEntry | null>(null);
@@ -170,7 +169,6 @@ export const ProductDetails: React.FC = () => {
     activeBundleOffers
   );
   const arabicHint = buildArabicTransliterationHint(product);
-  const richDescription = buildRichProductSeoDescription(product, notesEntry, settings.store_name_ar || 'قمر للعطور');
   const images = product.images?.length ? product.images : ['/qamar-images/626c06f2fe557fd9.webp'];
   const fav = isInWishlist(product.id);
 
@@ -504,68 +502,16 @@ export const ProductDetails: React.FC = () => {
         </div>
       </div>
 
-      {/* Description & Reviews Card ("وصف المنتج") */}
+      {/* Customer Reviews Card */}
       <section className="mt-10 border border-gray-200 rounded-2xl bg-white overflow-hidden">
         <div className="border-b border-gray-200 px-6 flex items-center gap-6">
-          <button
-            type="button"
-            onClick={() => setActiveTab('desc')}
-            className={`py-4 text-sm font-bold border-b-2 transition ${
-              activeTab === 'desc' ? 'border-[#fe9931] text-[#fe9931]' : 'border-transparent text-gray-500'
-            }`}
-          >
-            وصف المنتج
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('reviews')}
-            className={`py-4 text-sm font-bold border-b-2 transition ${
-              activeTab === 'reviews' ? 'border-[#fe9931] text-[#fe9931]' : 'border-transparent text-gray-500'
-            }`}
-          >
+          <h2 className="py-4 text-sm font-bold border-b-2 border-[#fe9931] text-[#fe9931]">
             تقييمات العملاء ({reviews.length})
-          </button>
+          </h2>
         </div>
 
         <div className="p-6 text-sm text-[#4f4335] leading-relaxed space-y-4">
-          {activeTab === 'desc' ? (
-            <>
-              <h3 className="font-bold text-base text-[#252a31]">{product.name_ar}</h3>
-              <p>{richDescription}</p>
-              {variants.length > 0 && (
-                <div>
-                  <p className="font-bold text-[#252a31] mb-1">الأحجام المتاحة:</p>
-                  <div className="flex flex-wrap gap-2">
-                    {variants.map(v => (
-                      <span key={v.id} className="px-3 py-1 rounded-full bg-gray-100 text-xs font-medium inline-flex items-center gap-1.5">
-                        <span>{v.label} — {formatEGP(v.price)}</span>
-                        {v.compareAtPrice && v.compareAtPrice > v.price && (
-                          <span className="text-[11px] text-gray-400 line-through">{formatEGP(v.compareAtPrice)}</span>
-                        )}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              )}
-              {notesEntry && (
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-gray-100">
-                  <div className="p-3 rounded-xl bg-amber-50/60">
-                    <span className="text-xs font-bold text-[#fe9931]">افتتاحية العطر</span>
-                    <p className="mt-1 font-medium">{notesEntry.top_notes}</p>
-                  </div>
-                  <div className="p-3 rounded-xl bg-amber-50/60">
-                    <span className="text-xs font-bold text-[#fe9931]">قلب العطر</span>
-                    <p className="mt-1 font-medium">{notesEntry.heart_notes}</p>
-                  </div>
-                  <div className="p-3 rounded-xl bg-amber-50/60">
-                    <span className="text-xs font-bold text-[#fe9931]">قاعدة العطر</span>
-                    <p className="mt-1 font-medium">{notesEntry.base_notes}</p>
-                  </div>
-                </div>
-              )}
-            </>
-          ) : (
-            <div className="space-y-6">
+          <div className="space-y-6">
               <form onSubmit={submitReview} className="space-y-3 bg-gray-50 p-4 rounded-xl">
                 <p className="font-bold text-[#252a31]">أضف تقييمك</p>
                 <div className="flex items-center gap-1">
@@ -617,7 +563,6 @@ export const ProductDetails: React.FC = () => {
                 </div>
               )}
             </div>
-          )}
         </div>
       </section>
 
