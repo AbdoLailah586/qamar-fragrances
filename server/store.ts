@@ -39,6 +39,15 @@ let userCrmSchemaEnsured = false;
 async function ensureUserCrmColumns() {
   if (userCrmSchemaEnsured) return;
   try {
+    const existing = await sql`SELECT 1 FROM visitor_sessions LIMIT 1;`;
+    if (Array.isArray(existing) && existing.length > 0) {
+      userCrmSchemaEnsured = true;
+      return;
+    }
+  } catch {
+    // Table does not exist yet or schema is incomplete; proceed with initialization below.
+  }
+  try {
     await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ;`;
     await sql`ALTER TABLE active_carts ADD COLUMN IF NOT EXISTS customer_id VARCHAR(100);`;
     await sql`ALTER TABLE active_carts ADD COLUMN IF NOT EXISTS customer_email VARCHAR(255);`;
