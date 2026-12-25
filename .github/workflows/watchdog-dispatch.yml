@@ -73,7 +73,9 @@ jobs:
             }
           }
 
-          const badge = siteOk ? '🟡 *متابعة فورية — قمر للعطور*' : '🚨 *خطر عاجل — قمر للعطور*';
+          const badge = siteOk
+            ? '🟡 *متابعة فورية — قمر للعطور (qamar-fragrances.com)*'
+            : '🚨 *خطر عاجل — قمر للعطور (qamar-fragrances.com)*';
           const text = [
             badge,
             `*التفاصيل:* ${process.env.EVENT_SUMMARY || process.env.EVENT_SOURCE || 'تنبيه مهم'}`,

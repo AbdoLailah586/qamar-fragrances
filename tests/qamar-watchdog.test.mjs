@@ -68,14 +68,18 @@ describe('Qamar Cloud Watchdog & Real-Time Monitoring', () => {
   test('formatPlainArabicAlert produces plain Arabic badges without leaking technical jargon', () => {
     const crit = monitoring.formatPlainArabicAlert({ severity: 'critical', source: 'api/health', message: 'ECONNREFUSED 5432' });
     assert.match(crit, /^🚨/);
+    assert.match(crit, /قمر للعطور/);
+    assert.match(crit, /qamar-fragrances\.com/);
     assert.doesNotMatch(crit, /ECONNREFUSED|5432|SQL/i);
 
     const warn = monitoring.formatPlainArabicAlert({ severity: 'warn', source: 'client:slow_lcp', message: 'LCP 9500ms' });
     assert.match(warn, /^🟡/);
+    assert.match(warn, /قمر للعطور/);
     assert.doesNotMatch(warn, /LCP|9500/i);
 
     const sec = monitoring.formatPlainArabicAlert({ severity: 'security', source: 'auth.bruteForceBlocked' });
     assert.match(sec, /^🔴/);
+    assert.match(sec, /قمر للعطور/);
   });
 
   test('recordSystemError deduplicates unresolved DB alerts and awaits WhatsApp Pro send', async () => {
