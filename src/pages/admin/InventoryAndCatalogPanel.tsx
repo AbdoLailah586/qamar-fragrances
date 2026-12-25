@@ -16,6 +16,22 @@ import {
 import { PriceDiscountEditor } from './PriceDiscountEditor';
 import type { Product, ProductVariant, StoreCollection } from '../../types';
 
+function sanitizeImageUrl(raw: string): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed;
+  if (/^data:image\/(png|jpe?g|webp|gif|avif);base64,/i.test(trimmed)) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.href;
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
 const STANDARD_PERFUME_SIZES = [
   '5ml',
   '10ml',
@@ -1005,12 +1021,13 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
 
             <div className="flex flex-wrap gap-3">
               {(editing.images || []).map((imgUrl, idx) => {
+                const safeImgUrl = sanitizeImageUrl(imgUrl);
                 const meta = imageMetaByUrl[imgUrl];
                 const formatLabel = meta ? getImageFormatLabel(meta.mimeType) : getImageFormatLabel(imgUrl);
                 const sizeLabel = meta?.sizeBytes ? formatImageSize(meta.sizeBytes) : '';
                 return (
                   <div key={`${imgUrl}-${idx}`} className="relative group border rounded-xl p-1.5 bg-[#f8f9fb] flex flex-col items-center gap-1.5">
-                    <img src={imgUrl} alt="" className="w-20 h-20 rounded-lg object-cover bg-white" />
+                    <img src={safeImgUrl || '/qamar-images/626c06f2fe557fd9.webp'} alt="" className="w-20 h-20 rounded-lg object-cover bg-white" />
                     <div className="text-[10px] font-bold text-gray-600 bg-white border border-gray-200 rounded-md px-1.5 py-0.5 text-center" dir="ltr">
                       <span>{formatLabel}</span>
                       {sizeLabel ? <span> • {sizeLabel}</span> : null}
@@ -1063,8 +1080,13 @@ export const InventoryAndCatalogPanel: React.FC<{ section: 'products' | 'invento
               <button
                 type="button"
                 onClick={() => {
-                  const clean = manualImageUrl.trim();
-                  if (!clean) return;
+                  const clean = sanitizeImageUrl(manualImageUrl);
+                  if (!clean) {
+                    if (manualImageUrl.trim()) {
+                      showStatus('رابط الصورة غير صالح. استخدم رابطاً يبدأ بـ https:// أو /', 'err');
+                    }
+                    return;
+                  }
                   setEditing({ ...editing, images: [clean, ...(editing.images || [])] });
                   setManualImageUrl('');
                 }}

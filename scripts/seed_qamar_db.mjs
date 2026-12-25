@@ -330,9 +330,12 @@ async function run() {
   }
 
   console.log('6. Ensuring owner admin account exists...');
-  const seedPass = env.SEED_ADMIN_PASSWORD || randomBytes(12).toString('base64url');
   const existingOwner = await sql`SELECT id FROM users WHERE lower(email) = 'qamaraboalnaga@gmail.com' LIMIT 1`;
   if (!existingOwner.length) {
+    const seedPass = env.SEED_ADMIN_PASSWORD;
+    if (!seedPass) {
+      throw new Error('SEED_ADMIN_PASSWORD environment variable is required to create the initial owner account.');
+    }
     await sql`
       INSERT INTO users (id, name, email, phone, password_hash, role, admin_permissions, provider, email_verified)
       VALUES (
@@ -348,9 +351,6 @@ async function run() {
       );
     `;
     console.log(`   Created owner admin account: qamaraboalnaga@gmail.com`);
-    if (!env.SEED_ADMIN_PASSWORD) {
-      console.log(`   Initial temporary owner password (save & change after login): ${seedPass}`);
-    }
   } else {
     console.log('   Owner admin account already exists.');
   }

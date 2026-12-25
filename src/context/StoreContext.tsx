@@ -315,7 +315,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [sessionId] = useState(() => {
     let sid = readStorage('qamar_session_id');
     if (!sid) {
-      sid = `qmr_${Math.random().toString(36).slice(2, 10)}_${Date.now()}`;
+      const bytes = new Uint8Array(6);
+      globalThis.crypto.getRandomValues(bytes);
+      const token = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+      sid = `qmr_${token}_${Date.now()}`;
       writeStorage('qamar_session_id', sid);
     }
     return sid;

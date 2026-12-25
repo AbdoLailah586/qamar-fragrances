@@ -57,6 +57,8 @@ export function detectVisitorAttribution(input: {
   const isExternalRef = Boolean(refHost && (!currentHost || refHost !== currentHost));
   const isPaidMedium = /(cpc|ppc|paid|ad|ads|sponsored|cpm)/i.test(utmMedium);
 
+  const matchesDomain = (domain: string) => refHost === domain || refHost.endsWith(`.${domain}`);
+
   let source_channel = 'direct';
   let source_label = 'دخول مباشر / تطبيق المتجر';
 
@@ -67,7 +69,7 @@ export function detectVisitorAttribution(input: {
     ttclid ||
     utmSource.includes('tiktok') ||
     utmSource === 'tt' ||
-    refHost.includes('tiktok.com')
+    matchesDomain('tiktok.com')
   ) {
     const paid = Boolean(ttclid || isPaidMedium);
     source_channel = paid ? 'tiktok_ads' : 'tiktok';
@@ -76,7 +78,7 @@ export function detectVisitorAttribution(input: {
     igshid ||
     utmSource === 'ig' ||
     utmSource.includes('instagram') ||
-    refHost.includes('instagram.com')
+    matchesDomain('instagram.com')
   ) {
     const paid = Boolean(fbclid || isPaidMedium);
     source_channel = paid ? 'instagram_ads' : 'instagram';
@@ -86,8 +88,8 @@ export function detectVisitorAttribution(input: {
     utmSource === 'fb' ||
     utmSource.includes('facebook') ||
     utmSource.includes('meta') ||
-    refHost.includes('facebook.com') ||
-    refHost.includes('fb.com')
+    matchesDomain('facebook.com') ||
+    matchesDomain('fb.com')
   ) {
     const paid = Boolean(fbclid || isPaidMedium);
     source_channel = paid ? 'facebook_ads' : 'facebook';
@@ -101,7 +103,7 @@ export function detectVisitorAttribution(input: {
   } else if (
     utmSource.includes('whatsapp') ||
     utmSource === 'wa' ||
-    refHost.includes('whatsapp.com') ||
+    matchesDomain('whatsapp.com') ||
     refHost === 'wa.me'
   ) {
     source_channel = 'whatsapp';
