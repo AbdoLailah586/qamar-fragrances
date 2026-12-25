@@ -392,6 +392,9 @@ export function resolveAdminAlertRecipients(settings?: any): string[] {
   const raw = String(
     (typeof settings?.admin_alert_whatsapp_number === 'string' && settings.admin_alert_whatsapp_number.trim()) ||
       process.env.ADMIN_ALERT_WHATSAPP ||
+      process.env.ADMIN_WHATSAPP_TO ||
+      process.env.WHATSAPP_CRM_TO ||
+      process.env.WHATSAPP_PRO_TO ||
       settings?.whatsapp_number ||
       ''
   ).trim();
@@ -404,9 +407,27 @@ export function resolveAdminAlertRecipients(settings?: any): string[] {
 }
 
 export function resolveCrmConfig(settings?: any) {
-  const baseUrl = String(settings?.whatsapp_automation_url || process.env.WHATSAPP_CRM_URL || '').trim().replace(/\/+$/, '');
-  const email = String(settings?.whatsapp_automation_email || process.env.WHATSAPP_CRM_EMAIL || '').trim();
-  const password = decryptSecret(String(settings?.whatsapp_automation_pass || process.env.WHATSAPP_CRM_PASSWORD || ''));
+  const rawBaseUrl = String(
+    settings?.whatsapp_automation_url ||
+      process.env.WHATSAPP_CRM_URL ||
+      process.env.WHATSAPP_PRO_URL ||
+      ''
+  ).trim().replace(/\/+$/, '');
+  const baseUrl = rawBaseUrl && !/^https?:\/\//i.test(rawBaseUrl) ? `https://${rawBaseUrl}` : rawBaseUrl;
+  const email = String(
+    settings?.whatsapp_automation_email ||
+      process.env.WHATSAPP_CRM_EMAIL ||
+      process.env.WHATSAPP_PRO_EMAIL ||
+      ''
+  ).trim();
+  const password = decryptSecret(
+    String(
+      settings?.whatsapp_automation_pass ||
+        process.env.WHATSAPP_CRM_PASSWORD ||
+        process.env.WHATSAPP_PRO_PASSWORD ||
+        ''
+    )
+  );
   const triggers = resolveWhatsAppAutoTriggers(settings);
   return {
     baseUrl,

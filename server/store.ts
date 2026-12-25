@@ -8,7 +8,7 @@ import {
   sanitizeVariantCompareAt
 } from '../src/utils/pricing.js';
 import { encryptSecret, safePublicErrorMessage, sanitizeText } from '../lib/security.js';
-import { ensureSystemErrorsTable, recordSystemError } from '../lib/monitoring.js';
+import { ensureBreachReportsTable, ensureSystemErrorsTable, recordSystemError } from '../lib/monitoring.js';
 import { ensureBackgroundJobsTable, enqueueBackgroundJob, processDueBackgroundJobs } from './jobs.js';
 import {
   buildServerOrderWhatsAppMessage,
@@ -2070,13 +2070,15 @@ export const neonDb = {
       const items = await sql`SELECT * FROM background_jobs ORDER BY created_at DESC LIMIT ${safeLimit};`;
       const counts = await sql`
         SELECT
-          COUNT(*) FILTER (WHERE status = 'pending')::int AS pending,
+          COUNT(*) FILTER (WHERE status = 'pending' AND attempts = 0)::int AS pending,
+          COUNT(*) FILTER (WHERE status = 'pending' AND attempts > 0)::int AS retry,
           COUNT(*) FILTER (WHERE status = 'processing')::int AS processing,
           COUNT(*) FILTER (WHERE status = 'completed')::int AS completed,
+          COUNT(*) FILTER (WHERE status = 'skipped')::int AS skipped,
           COUNT(*) FILTER (WHERE status = 'failed')::int AS failed
         FROM background_jobs;
-      `.catch(() => [{ pending: 0, processing: 0, completed: 0, failed: 0 }]);
-      return { items: items || [], counts: counts[0] || { pending: 0, processing: 0, completed: 0, failed: 0 } };
+      `.catch(() => [{ pending: 0, retry: 0, processing: 0, completed: 0, skipped: 0, failed: 0 }]);
+      return { items: items || [], counts: counts[0] || { pending: 0, retry: 0, processing: 0, completed: 0, skipped: 0, failed: 0 } };
     } catch {
       return { items: [], counts: { pending: 0, processing: 0, completed: 0, failed: 0 } };
     }
@@ -2111,6 +2113,7 @@ export const neonDb = {
       const severity = ['low', 'medium', 'high', 'critical'].includes(String(data?.severity || '').toLowerCase())
         ? String(data.severity).toLowerCase()
         : 'high';
+      await ensureBreachReportsTable(sql);
       const id = `br-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`;
       const rows = await sql`
         INSERT INTO breach_reports (id, reporter_name, reporter_email, reporter_phone, user_id, summary, severity, status, deadline_at)
@@ -2133,6 +2136,7 @@ export const neonDb = {
 
   async listBreachReports(limit = 50) {
     try {
+      await ensureBreachReportsTable(sql);
       const safeLimit = Math.max(1, Math.min(200, Number(limit) || 50));
       return await sql`SELECT * FROM breach_reports ORDER BY CASE WHEN status = 'open' THEN 0 ELSE 1 END, deadline_at ASC LIMIT ${safeLimit};`;
     } catch {
@@ -2142,6 +2146,7 @@ export const neonDb = {
 
   async updateBreachReportStatus(id: string, status: string, adminNotes = '', actor?: { id: string; name: string }) {
     try {
+      await ensureBreachReportsTable(sql);
       const allowed = ['open', 'investigating', 'notified_users', 'resolved', 'dismissed'];
       const cleanStatus = allowed.includes(status) ? status : 'investigating';
       const cleanNotes = sanitizeText(adminNotes, 1500);

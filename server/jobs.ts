@@ -26,8 +26,48 @@ export async function ensureBackgroundJobsTable(sql: any) {
   `).catch(() => {});
 }
 
-async function runSingleJob(sql: any, jobType: string, payload: any, deps?: any) {
+const STALE_WHATSAPP_MAX_AGE_MS = 2 * 60 * 60 * 1000;
+
+async function shouldSkipWhatsAppJob(
+  sql: any,
+  jobMeta: { created_at?: string | Date } | null | undefined,
+  payload: any
+): Promise<string | null> {
+  if (jobMeta?.created_at) {
+    const createdMs = Date.parse(String(jobMeta.created_at));
+    if (Number.isFinite(createdMs) && Date.now() - createdMs > STALE_WHATSAPP_MAX_AGE_MS) {
+      return 'stale_whatsapp_skipped';
+    }
+  }
+  const orderNumber = String(payload?.orderNumber || payload?.order?.order_number || '').trim();
+  const notifType = String(payload?.type || '').trim();
+  const phone = String(payload?.recipient || '').replace(/\D/g, '');
+  if (sql && typeof sql.query === 'function' && orderNumber && notifType && phone.length >= 10) {
+    try {
+      const existing = await sql.query(
+        `SELECT id FROM whatsapp_notifications
+         WHERE order_number = $1
+           AND notification_type = $2
+           AND regexp_replace(phone, '\\D', '', 'g') = $3
+           AND status = 'sent'
+           AND created_at > NOW() - INTERVAL '24 hours'
+         LIMIT 1;`,
+        [orderNumber, notifType, phone.startsWith('01') ? `2${phone}` : phone]
+      ).catch(() => []);
+      if (Array.isArray(existing) && existing.length > 0) {
+        return 'already_sent_dedupe';
+      }
+    } catch {}
+  }
+  return null;
+}
+
+async function runSingleJob(sql: any, jobType: string, payload: any, deps?: any, jobMeta?: any) {
   if (jobType === 'whatsapp') {
+    const skipReason = await shouldSkipWhatsAppJob(sql, jobMeta, payload);
+    if (skipReason) {
+      return { skipped: true, reason: skipReason };
+    }
     const dispatch = deps?.dispatchWhatsApp || dispatchWhatsAppViaCrm;
     const res = await dispatch(sql, payload, deps?.fetchFn);
     if (!res?.success) {
@@ -150,7 +190,7 @@ export async function enqueueBackgroundJob(
  * Processes due pending background jobs (called by /api/cron/jobs or manual admin retry).
  */
 export async function processDueBackgroundJobs(sql: any, limit = 20, deps?: any) {
-  if (!sql || typeof sql.query !== 'function') return { processed: 0, succeeded: 0, failed: 0 };
+  if (!sql || typeof sql.query !== 'function') return { processed: 0, succeeded: 0, skipped: 0, failed: 0 };
   await ensureBackgroundJobsTable(sql);
   const safeLimit = Math.max(1, Math.min(50, Number(limit) || 20));
   const due = await sql`
@@ -167,15 +207,24 @@ export async function processDueBackgroundJobs(sql: any, limit = 20, deps?: any)
   `.catch(() => []);
 
   let succeeded = 0;
+  let skipped = 0;
   let failed = 0;
   for (const job of due || []) {
     try {
-      await runSingleJob(sql, job.job_type, job.payload, deps);
-      await sql`
-        UPDATE background_jobs SET status = 'completed', completed_at = NOW(), last_error = NULL, updated_at = NOW()
-        WHERE id = ${job.id};
-      `;
-      succeeded++;
+      const outcome: any = await runSingleJob(sql, job.job_type, job.payload, deps, job);
+      if (outcome?.skipped) {
+        skipped++;
+        await sql`
+          UPDATE background_jobs SET status = 'skipped', completed_at = NOW(), last_error = ${String(outcome.reason || 'skipped')}, updated_at = NOW()
+          WHERE id = ${job.id};
+        `;
+      } else {
+        succeeded++;
+        await sql`
+          UPDATE background_jobs SET status = 'completed', completed_at = NOW(), last_error = NULL, updated_at = NOW()
+          WHERE id = ${job.id};
+        `;
+      }
     } catch (err: any) {
       failed++;
       const errMsg = String(err?.message || 'Job failed').slice(0, 500);
@@ -189,5 +238,5 @@ export async function processDueBackgroundJobs(sql: any, limit = 20, deps?: any)
       `;
     }
   }
-  return { processed: (due || []).length, succeeded, failed };
+  return { processed: (due || []).length, succeeded, skipped, failed };
 }

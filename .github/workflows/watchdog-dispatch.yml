@@ -1,0 +1,111 @@
+name: Emergency Watchdog Dispatch
+
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: 'Alert source that triggered this emergency check'
+        required: false
+        default: 'manual'
+      severity:
+        description: 'Alert severity'
+        required: false
+        default: 'critical'
+      summary:
+        description: 'Short summary of the incident'
+        required: false
+        default: ''
+      alert_id:
+        description: 'system_errors ID if available'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  emergency-triage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Probe live site and summarize critical incidents
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          WHATSAPP_CRM_URL: ${{ secrets.WHATSAPP_CRM_URL }}
+          WHATSAPP_CRM_EMAIL: ${{ secrets.WHATSAPP_CRM_EMAIL }}
+          WHATSAPP_CRM_PASSWORD: ${{ secrets.WHATSAPP_CRM_PASSWORD }}
+          WHATSAPP_CRM_TO: ${{ secrets.WHATSAPP_CRM_TO }}
+          EVENT_SOURCE: ${{ github.event.inputs.source }}
+          EVENT_SEVERITY: ${{ github.event.inputs.severity }}
+          EVENT_SUMMARY: ${{ github.event.inputs.summary }}
+        run: |
+          node --input-type=module - <<'EOF'
+          const siteUrl = 'https://qamar-fragrances.com/api/store?cron=watchdog-status';
+          let siteOk = false;
+          let siteStatusText = 'جاري التحقق من حالة الموقع';
+          let alertCount = 0;
+
+          if (process.env.CRON_SECRET) {
+            try {
+              const res = await fetch(siteUrl, {
+                headers: { Authorization: `Bearer ${process.env.CRON_SECRET}` },
+                signal: AbortSignal.timeout(15000)
+              });
+              const data = await res.json().catch(() => null);
+              if (res.ok && data?.ok) {
+                siteOk = true;
+                siteStatusText = 'الموقع وقاعدة البيانات شغالين تمام ✅';
+                alertCount = Array.isArray(data.openAlerts) ? data.openAlerts.length : 0;
+              } else {
+                siteStatusText = 'في مشكلة محتاجة فحص في الموقع أو قاعدة البيانات ⚠️';
+              }
+            } catch {
+              siteStatusText = 'الموقع بطيء أو ماردش في الوقت المحدد ⚠️';
+            }
+          }
+
+          const badge = siteOk ? '🟡 *متابعة فورية — قمر للعطور*' : '🚨 *خطر عاجل — قمر للعطور*';
+          const text = [
+            badge,
+            `*التفاصيل:* ${process.env.EVENT_SUMMARY || process.env.EVENT_SOURCE || 'تنبيه مهم'}`,
+            `*حالة الموقع الآن:* ${siteStatusText}`,
+            alertCount > 0 ? `*تنبيهات مفتوحة حالياً:* ${alertCount}` : '*تنبيهات مفتوحة:* مفيش',
+            '*الخطوة الجاية:* المراقب الساعي هيتابع ويقولك لو محتاج تتدخل.'
+          ].join('\n');
+
+          console.log(text);
+
+          const baseRaw = (process.env.WHATSAPP_CRM_URL || '').trim().replace(/\/+$/, '');
+          const base = baseRaw && !/^https?:\/\//i.test(baseRaw) ? `https://${baseRaw}` : baseRaw;
+          if (base && process.env.WHATSAPP_CRM_EMAIL && process.env.WHATSAPP_CRM_PASSWORD && process.env.WHATSAPP_CRM_TO) {
+            const loginRes = await fetch(`${base}/api/auth/login`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ email: process.env.WHATSAPP_CRM_EMAIL, password: process.env.WHATSAPP_CRM_PASSWORD }),
+              signal: AbortSignal.timeout(12000)
+            });
+            const loginData = await loginRes.json().catch(() => null);
+            const token = loginData?.token || loginData?.accessToken || loginData?.data?.token;
+            if (token) {
+              const digits = String(process.env.WHATSAPP_CRM_TO).split(/[,;\n]+/)[0].replace(/\D/g, '');
+              const to = /^01[0-9]{9}$/.test(digits) ? `2${digits}` : digits;
+              if (to.length >= 10) {
+                await fetch(`${base}/api/send`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                  body: JSON.stringify({ to, text }),
+                  signal: AbortSignal.timeout(12000)
+                });
+              }
+            }
+          }
+          EOF

@@ -50,8 +50,15 @@ import {
   maskClientIp,
   safePublicErrorMessage
 } from '../lib/security.js';
-import { withSpan, recordSystemError } from '../lib/monitoring.js';
-import { enqueueBackgroundJob } from '../server/jobs.js';
+import {
+  withSpan,
+  recordSystemError,
+  safeTokenMatches,
+  ensureSystemErrorsTable,
+  ensureBreachReportsTable
+} from '../lib/monitoring.js';
+import { enqueueBackgroundJob, ensureBackgroundJobsTable } from '../server/jobs.js';
+import cronJobsHandler from './cron/jobs.js';
 import { extractClientIp } from '../lib/rateLimit.js';
 import {
   stripPaymentSecrets,
@@ -482,7 +489,19 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
     const cleanEmail = email.trim().toLowerCase();
     if (!deps?.skipBotId) {
       const botCheck = await verifyBotIdIfActive(req, 'basic', deps);
-      if (botCheck.blocked) throw Object.assign(fail(403, 'تم رصد طلب آلي غير مصرح به في تسجيل الدخول.'), { code: 'BOT_BLOCKED' });
+      if (botCheck.blocked) {
+        await recordSystemError(sql, {
+          severity: 'warn',
+          source: 'security.botBlocked',
+          message: 'Blocked automated request at login',
+          context: { path: '/api/store:authenticateUser', ipMasked: maskClientIp(extractClientIp(req)) },
+          alertAdmin: false,
+          dispatchWorkflow: false,
+          dedupeKey: `botblocked:signin:${maskClientIp(extractClientIp(req))}`,
+          dedupeWindowSeconds: 3600
+        }).catch(() => {});
+        throw Object.assign(fail(403, 'تم رصد طلب آلي غير مصرح به في تسجيل الدخول.'), { code: 'BOT_BLOCKED' });
+      }
     }
     if (!deps?.skipRateLimit) {
       const rlIp = await enforceRateLimitOr429(req, res, sql, {
@@ -493,7 +512,19 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
         path: '/api/store:authenticateUser',
         message: 'تم تجاوز الحد المسموح لمحاولات تسجيل الدخول من هذا الجهاز. انتظر 15 دقيقة ثم حاول مجدداً.'
       });
-      if (rlIp.limited) throw Object.assign(fail(429, rlIp.error), { code: 'RATE_LIMITED' });
+      if (rlIp.limited) {
+        await recordSystemError(sql, {
+          severity: 'security',
+          source: 'auth.bruteForceBlocked',
+          message: 'Repeated sign-in attempts rate-limited by IP',
+          context: { ipMasked: maskClientIp(extractClientIp(req)) },
+          alertAdmin: true,
+          dispatchWorkflow: false,
+          dedupeKey: `bruteforce:ip:${maskClientIp(extractClientIp(req))}`,
+          dedupeWindowSeconds: 3600
+        }).catch(() => {});
+        throw Object.assign(fail(429, rlIp.error), { code: 'RATE_LIMITED' });
+      }
       const rlEmail = await enforceRateLimitOr429(req, res, sql, {
         bucket: 'signin_email',
         scopeKey: cleanEmail,
@@ -503,7 +534,19 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
         path: '/api/store:authenticateUser',
         message: 'تم تقييد محاولات الدخول لهذا الحساب مؤقتاً لحمايته. انتظر 15 دقيقة.'
       });
-      if (rlEmail.limited) throw Object.assign(fail(429, rlEmail.error), { code: 'RATE_LIMITED' });
+      if (rlEmail.limited) {
+        await recordSystemError(sql, {
+          severity: 'security',
+          source: 'auth.bruteForceBlocked',
+          message: 'Repeated sign-in attempts rate-limited for account',
+          context: { emailDomain: cleanEmail.split('@')[1] || '' },
+          alertAdmin: true,
+          dispatchWorkflow: false,
+          dedupeKey: `bruteforce:email:${cleanEmail.split('@')[1] || 'unknown'}`,
+          dedupeWindowSeconds: 3600
+        }).catch(() => {});
+        throw Object.assign(fail(429, rlEmail.error), { code: 'RATE_LIMITED' });
+      }
     }
     const rows = await sql`SELECT * FROM users WHERE lower(email)=${cleanEmail} LIMIT 1`;
     const row = rows[0];
@@ -1741,6 +1784,45 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
     return store.getProductReviews(productId, sessionId, user?.id);
   }
 
+  if (method === 'reportClientIncident') {
+    if (!deps?.skipRateLimit) {
+      const rl = await enforceRateLimitOr429(req, res, sql, {
+        bucket: 'client_incident_ip',
+        maxHits: 15,
+        windowSeconds: 300,
+        blockSeconds: 600,
+        path: '/api/store:reportClientIncident'
+      });
+      if (rl.limited) return { ok: false, limited: true };
+    }
+    const raw = args[0] && typeof args[0] === 'object' ? args[0] : {};
+    const allowedKinds = new Set(['error_boundary', 'js_error', 'unhandled_rejection', 'slow_page', 'slow_lcp']);
+    const kind = allowedKinds.has(String(raw.kind || '')) ? String(raw.kind) : 'js_error';
+    const rawPath = String(raw.path || '/').split('?')[0].split('#')[0];
+    const cleanPath = sanitizeText(rawPath, 160).replace(/[^\w\-\/]/g, '') || '/';
+    const cleanMessage = sanitizeText(String(raw.message || kind), 400);
+    const durationMs = Number.isFinite(Number(raw.durationMs)) ? Math.min(60_000, Math.max(0, Math.round(Number(raw.durationMs)))) : null;
+    const severity = kind === 'error_boundary' ? 'error' : kind === 'slow_page' || kind === 'slow_lcp' ? 'warn' : 'error';
+    const shouldNotify = kind === 'error_boundary';
+    await recordSystemError(sql, {
+      severity,
+      source: `client:${kind}`,
+      message: cleanMessage || `Client incident (${kind}) on ${cleanPath}`,
+      context: {
+        kind,
+        path: cleanPath,
+        durationMs,
+        deviceType: sanitizeText(String(raw.deviceType || ''), 24),
+        pageWasHidden: Boolean(raw.pageWasHidden)
+      },
+      alertAdmin: shouldNotify,
+      dispatchWorkflow: false,
+      dedupeKey: `client:${kind}:${cleanPath}`,
+      dedupeWindowSeconds: 3600
+    }).catch(() => {});
+    return { ok: true };
+  }
+
   if (['trackActivity', 'syncActiveCart', 'getPersonalizedRecommendations'].includes(method)) {
     if (typeof (store as any)[method] !== 'function') throw fail(400, 'الإجراء غير مدعوم.');
     const payload = args[0] && typeof args[0] === 'object' ? args[0] : {};
@@ -1779,17 +1861,109 @@ export async function execute(req: any, res: any, body: any, deps?: any) {
   throw fail(400, 'الإجراء غير مدعوم.');
 }
 
+async function handleWatchdogStatus(req: any, res: any, reqSql: any) {
+  const cronSecret = String(process.env.CRON_SECRET || '').trim();
+  const auth = String(req?.headers?.authorization || '').trim();
+  const supplied = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+  if (!cronSecret || !safeTokenMatches(cronSecret, supplied)) {
+    return res.status(401).json({ ok: false, error: 'Unauthorized watchdog request' });
+  }
+
+  const startedAt = Date.now();
+  try {
+    await ensureSystemErrorsTable(reqSql);
+    await ensureBreachReportsTable(reqSql);
+    await ensureBackgroundJobsTable(reqSql);
+    await reqSql`SELECT 1;`;
+    const dbLatencyMs = Date.now() - startedAt;
+
+    const [openAlertsRows, jobCountsRows, breachRows, prodRows, orders24Rows, rateReport] = await Promise.all([
+      reqSql`
+        SELECT id, severity, source, left(message, 220) AS message, created_at
+        FROM system_errors
+        WHERE resolved = false
+        ORDER BY created_at DESC
+        LIMIT 20;
+      `.catch(() => []),
+      reqSql`
+        SELECT
+          COUNT(*) FILTER (WHERE status = 'pending' AND attempts = 0)::int AS pending,
+          COUNT(*) FILTER (WHERE status = 'pending' AND attempts > 0)::int AS retry,
+          COUNT(*) FILTER (WHERE status = 'processing')::int AS processing,
+          COUNT(*) FILTER (WHERE status = 'failed')::int AS failed,
+          COUNT(*) FILTER (WHERE status = 'skipped')::int AS skipped,
+          COUNT(*) FILTER (WHERE status = 'completed')::int AS completed
+        FROM background_jobs;
+      `.catch(() => [{ pending: 0, retry: 0, processing: 0, failed: 0, skipped: 0, completed: 0 }]),
+      reqSql`
+        SELECT COUNT(*)::int AS cnt
+        FROM breach_reports
+        WHERE status IN ('open', 'investigating');
+      `.catch(() => [{ cnt: 0 }]),
+      reqSql`SELECT COUNT(*)::int AS cnt FROM products;`.catch(() => [{ cnt: 0 }]),
+      reqSql`SELECT COUNT(*)::int AS cnt FROM orders WHERE created_at > NOW() - INTERVAL '24 hours';`.catch(() => [{ cnt: 0 }]),
+      getRateLimitSecurityReport(reqSql).catch(() => ({ activeBlocks: [], recentHighTraffic: [] }))
+    ]);
+
+    return res.status(200).json({
+      ok: true,
+      timestamp: new Date().toISOString(),
+      dbLatencyMs,
+      productsCount: Number(prodRows?.[0]?.cnt || 0),
+      ordersLast24h: Number(orders24Rows?.[0]?.cnt || 0),
+      openAlerts: openAlertsRows || [],
+      security: {
+        activeRateLimitAlerts: Array.isArray(rateReport?.activeBlocks) ? rateReport.activeBlocks.length : 0,
+        openBreachReportsCount: Number(breachRows?.[0]?.cnt || 0)
+      },
+      backgroundJobs: jobCountsRows?.[0] || { pending: 0, retry: 0, processing: 0, failed: 0, skipped: 0, completed: 0 },
+      neonConfigured: Boolean(process.env.NEON_API_KEY && process.env.NEON_PROJECT_ID)
+    });
+  } catch (err: any) {
+    return res.status(503).json({
+      ok: false,
+      timestamp: new Date().toISOString(),
+      dbLatencyMs: Date.now() - startedAt,
+      error: 'Watchdog probe failed'
+    });
+  }
+}
+
 export default async function handler(req: any, res: any, deps?: any) {
   res.setHeader('Cache-Control', 'no-store');
+  const reqSql = deps?.sql || database();
+
+  // Protected cron/watchdog endpoints bypass CORS/sameOrigin checks and verify CRON_SECRET timing-safely
+  if (req.method === 'GET' || req.method === 'POST') {
+    const reqUrl = new URL(String(req?.url || '/api/store'), 'http://localhost');
+    const cronMode = reqUrl.searchParams.get('cron');
+    if (cronMode === 'watchdog-status') {
+      return handleWatchdogStatus(req, res, reqSql);
+    }
+    if (cronMode === 'jobs') {
+      return cronJobsHandler(req, res, deps);
+    }
+  }
+
   if (!handleStrictCors(req, res)) {
     return res.status(403).json({ error: 'مصدر الطلب غير مسموح به.' });
   }
   if (req.method === 'OPTIONS') {
     return res.status(204).end();
   }
-  if (!sameOrigin(req)) return res.status(403).json({ error: 'الطلب يجب أن يأتي من المتجر نفسه.' });
-
-  const reqSql = deps?.sql || database();
+  if (!sameOrigin(req)) {
+    await recordSystemError(reqSql, {
+      severity: 'warn',
+      source: 'security.csrfBlocked',
+      message: 'Blocked cross-origin request to /api/store',
+      context: { method: req.method, ipMasked: maskClientIp(extractClientIp(req)) },
+      alertAdmin: false,
+      dispatchWorkflow: false,
+      dedupeKey: `csrf:${maskClientIp(extractClientIp(req))}`,
+      dedupeWindowSeconds: 3600
+    }).catch(() => {});
+    return res.status(403).json({ error: 'الطلب يجب أن يأتي من المتجر نفسه.' });
+  }
 
   if (req.method === 'GET') {
     if (!deps?.skipRateLimit) {

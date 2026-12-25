@@ -13,6 +13,7 @@ import { CookieBanner } from './components/CookieBanner';
 import { MiniCartBar } from './components/MiniCartBar';
 import { FloatingWhatsAppButton } from './components/FloatingWhatsAppButton';
 import { AdminTableSkeleton, PageRouteSkeleton, ProductDetailSkeleton } from './components/Skeletons';
+import { reportBoundaryCrash } from './utils/clientWatchdog';
 
 const Shop = lazy(() => import('./pages/Shop').then(m => ({ default: m.Shop })));
 const Categories = lazy(() => import('./pages/Categories').then(m => ({ default: m.Categories })));
@@ -100,6 +101,10 @@ export class StoreErrorBoundary extends React.Component<
 
   static getDerivedStateFromError() {
     return { hasError: true };
+  }
+
+  componentDidCatch(error: Error, info: React.ErrorInfo) {
+    reportBoundaryCrash(error, info?.componentStack || undefined);
   }
 
   private handleRecover = async () => {

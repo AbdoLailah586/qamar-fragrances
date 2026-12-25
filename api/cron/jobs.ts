@@ -1,9 +1,8 @@
-import { timingSafeEqual } from 'node:crypto';
 import { database, currentUser } from '../../lib/session.js';
 import { purgeExpiredRateLimits } from '../../lib/rateLimit.js';
 import { processDueBackgroundJobs } from '../../server/jobs.js';
 import { neonDb } from '../../server/store.js';
-import { recordSystemError } from '../../lib/monitoring.js';
+import { recordSystemError, safeTokenMatches } from '../../lib/monitoring.js';
 import { dispatchWhatsAppViaCrm, resolveCrmConfig } from '../../server/whatsappCrm.js';
 import { monitorNeonLimits, runScheduledBackupIfDue } from '../../lib/neonOps.js';
 
@@ -12,9 +11,7 @@ function isAuthorizedCron(req: any, user: any): boolean {
   const auth = String(req?.headers?.authorization || '').trim();
   if (cronSecret && auth.startsWith('Bearer ')) {
     const supplied = auth.slice(7).trim();
-    const a = Buffer.from(cronSecret);
-    const b = Buffer.from(supplied);
-    if (a.length === b.length && timingSafeEqual(a, b)) return true;
+    if (safeTokenMatches(cronSecret, supplied)) return true;
   }
   if (user && (user.role === 'admin' || (Array.isArray(user.admin_permissions) && user.admin_permissions.includes('security')))) {
     return true;

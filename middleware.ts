@@ -114,8 +114,12 @@ export default async function middleware(request) {
     return new Response('Not Found', { status: 404, headers: { 'Cache-Control': 'no-store' } });
   }
 
-  // 1. Payment gateway webhooks, health checks, and background cron endpoints use cryptographic verification inside handlers
-  if (path === '/api/payment-callback' || path === '/api/health' || path.startsWith('/api/cron/')) {
+  // 1. Payment gateway webhooks, health checks, and authenticated cron/watchdog endpoints verify tokens inside handlers
+  const isAuthenticatedStoreCron =
+    path === '/api/store' &&
+    (url.searchParams.get('cron') === 'jobs' || url.searchParams.get('cron') === 'watchdog-status') &&
+    Boolean(request.headers.get('authorization'));
+  if (path === '/api/payment-callback' || path === '/api/health' || path.startsWith('/api/cron/') || isAuthenticatedStoreCron) {
     return next();
   }
 

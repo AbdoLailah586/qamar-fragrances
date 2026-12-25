@@ -10,6 +10,7 @@ import App from './App';
 import './index.css';
 import { initPwa } from './services/pwa';
 import { initWebVitalsRum } from './utils/rum';
+import { initClientWatchdog } from './utils/clientWatchdog';
 
 const nativeFetch = typeof window !== 'undefined' && typeof window.fetch === 'function'
   ? window.fetch.bind(window)
@@ -54,7 +55,10 @@ if (typeof window !== 'undefined' && nativeFetch && window.fetch !== nativeFetch
 }
 
 initPwa(true);
-if (!isSearchEngineCrawler) initWebVitalsRum();
+if (!isSearchEngineCrawler) {
+  initWebVitalsRum();
+  initClientWatchdog();
+}
 
 if (typeof window !== 'undefined') {
   window.addEventListener('vite:preloadError', event => {
