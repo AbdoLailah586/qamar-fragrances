@@ -273,12 +273,13 @@ export default async function handler(req, res, deps) {
       )
       .join('\n');
 
+    const xmlTag = (tag, val) => '<' + tag + '>' + escXml(val) + '</' + tag + '>';
     res.setHeader('Content-Type', 'application/xml; charset=utf-8');
     return res.status(200).send(`<?xml version="1.0" encoding="UTF-8"?>
 <rss xmlns:g="http://base.google.com/ns/1.0" version="2.0">
   <channel>
     <title>قمر للعطور | Qamar Fragrances Catalog</title>
-    <link>${escXml(baseUrl)}</link>
+    ${xmlTag('link', baseUrl)}
     <description>كتالوج عطور قمر للعطور لإعلانات Meta و Google Merchant Center</description>
 ${itemsXml}
   </channel>

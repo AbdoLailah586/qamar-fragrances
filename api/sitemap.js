@@ -10,6 +10,10 @@ function escXml(str) {
     .replace(/'/g, '&apos;');
 }
 
+function xmlTag(tag, val) {
+  return '<' + tag + '>' + escXml(val) + '</' + tag + '>';
+}
+
 function toFullUrl(baseUrl, pathOrUrl) {
   const s = String(pathOrUrl || '').trim();
   if (!s) return '';
@@ -60,13 +64,13 @@ export default async function handler(req, res) {
   const urls = [
     ...staticPaths.map(
       p => `  <url>
-    <loc>${escXml(`${baseUrl}${p.path}`)}</loc>
+    ${xmlTag('loc', `${baseUrl}${p.path}`)}
     <changefreq>${p.changefreq}</changefreq>
     <priority>${p.priority}</priority>${(p.images || [])
       .map(
         img => `
     <image:image>
-      <image:loc>${escXml(img.loc)}</image:loc>
+      ${xmlTag('image:loc', img.loc)}
       <image:title>${escXml(img.title)}</image:title>
       <image:caption>${escXml(img.caption)}</image:caption>
     </image:image>`
@@ -77,13 +81,13 @@ export default async function handler(req, res) {
     ...collections.map(c => {
       const img = c.image ? toFullUrl(baseUrl, c.image) : '';
       return `  <url>
-    <loc>${escXml(`${baseUrl}/ar/product/${encodeURIComponent(c.handle)}`)}</loc>
+    ${xmlTag('loc', `${baseUrl}/ar/product/${encodeURIComponent(c.handle)}`)}
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>${
       img
         ? `
     <image:image>
-      <image:loc>${escXml(img)}</image:loc>
+      ${xmlTag('image:loc', img)}
       <image:title>${escXml(`${c.title} | قمر للعطور Qamar Fragrances`)}</image:title>
     </image:image>`
         : ''
@@ -99,7 +103,7 @@ export default async function handler(req, res) {
       const imgTitle = `${p.name_ar}${enPart}${arPart}${p.brand ? ` — ${p.brand}` : ''} | قمر للعطور Qamar Fragrances`;
       const caption = `${p.name_ar}${enPart}${arPart}${p.brand ? ` (${p.brand})` : ''} — متوفر في قمر للعطور Qamar Fragrances مصر`;
       return `  <url>
-    <loc>${escXml(`${baseUrl}/ar/product/all/${encodeURIComponent(p.handle || p.id)}`)}</loc>${
+    ${xmlTag('loc', `${baseUrl}/ar/product/all/${encodeURIComponent(p.handle || p.id)}`)}${
       lastmod ? `\n    <lastmod>${lastmod}</lastmod>` : ''
     }
     <changefreq>weekly</changefreq>
@@ -107,7 +111,7 @@ export default async function handler(req, res) {
       .map(
         img => `
     <image:image>
-      <image:loc>${escXml(img)}</image:loc>
+      ${xmlTag('image:loc', img)}
       <image:title>${escXml(imgTitle)}</image:title>
       <image:caption>${escXml(caption)}</image:caption>
     </image:image>`
