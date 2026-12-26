@@ -6,8 +6,36 @@ import { buildArabicTransliterationHint, buildRichProductSeoDescription } from '
 import { resolveStoreMapsUrl } from '../src/utils/storeLocation.js';
 
 const TEMPLATE_CACHE_TTL_MS = 10 * 60 * 1000;
+const DB_CACHE_TTL_MS = 10 * 60 * 1000;
+const DB_MISS_CACHE_TTL_MS = 60 * 1000;
+const MAX_DB_CACHE_ENTRIES = 200;
+const SITE_HTML_CDN_CACHE = 'public, s-maxage=600, stale-while-revalidate=1800';
+const MISS_HTML_CDN_CACHE = 'public, s-maxage=60, stale-while-revalidate=120';
 let cachedIndexTemplate = '';
 let cachedIndexFetchedAt = 0;
+const dbResponseCache = new Map();
+
+function readDbCache(key) {
+  const entry = dbResponseCache.get(key);
+  if (!entry) return null;
+  if (Date.now() - entry.at >= entry.ttlMs) {
+    dbResponseCache.delete(key);
+    return null;
+  }
+  dbResponseCache.delete(key);
+  dbResponseCache.set(key, entry);
+  return entry.value;
+}
+
+function writeDbCache(key, value, ttlMs = DB_CACHE_TTL_MS) {
+  if (dbResponseCache.has(key)) {
+    dbResponseCache.delete(key);
+  } else if (dbResponseCache.size >= MAX_DB_CACHE_ENTRIES) {
+    const oldestKey = dbResponseCache.keys().next().value;
+    if (oldestKey !== undefined) dbResponseCache.delete(oldestKey);
+  }
+  dbResponseCache.set(key, { at: Date.now(), ttlMs, value });
+}
 
 function esc(str) {
   return String(str ?? '')
@@ -503,58 +531,72 @@ export default async function handler(req, res, deps) {
     const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
     let totalProducts = products.length;
 
-    if (process.env.DATABASE_URL && (!deps?.products || !deps?.collections)) {
-      try {
-        const sql = neon(process.env.DATABASE_URL);
-        const [sRows, cRows] = await Promise.all([
-          sql`SELECT settings->>'store_name_ar' AS store_name_ar, settings->>'tagline_ar' AS tagline_ar, settings->>'hero_heading' AS hero_heading, settings->>'logo_url' AS logo_url, settings->>'gsc_verification_token' AS gsc_verification_token, settings->>'email' AS email, settings->>'phone' AS phone, settings->>'address_ar' AS address_ar, settings->>'store_maps_url' AS store_maps_url FROM store_settings WHERE id = 'main' LIMIT 1`.catch(
-            () => []
-          ),
-          sql`SELECT handle, title, short_description, image FROM collections WHERE is_visible = true ORDER BY sort_order ASC`.catch(
-            () => []
-          )
-        ]);
-        settings = sRows?.[0] || settings;
-        collections = cRows || [];
-        if (rawCategory) {
-          matchedCol =
-            collections.find(c => String(c.handle || '').toLowerCase() === rawCategory.toLowerCase()) || null;
-        }
-        const catFilter = matchedCol?.handle || rawCategory;
-        if (catFilter) {
-          products = await sql`
-            SELECT id, handle, name_ar, name_en, brand, category, price, images
-            FROM products
-            WHERE is_active = true AND (category = ${catFilter} OR categories ? ${catFilter})
-            ORDER BY shop_order ASC, created_at DESC
-            LIMIT 48
-          `.catch(() => []);
-          totalProducts = products.length;
-        } else if (rawRoute === 'home') {
-          products = await sql`
-            SELECT id, handle, name_ar, name_en, brand, category, price, images
-            FROM products
-            WHERE is_active = true
-            ORDER BY is_featured DESC, featured_order ASC NULLS LAST, shop_order ASC
-            LIMIT 12
-          `.catch(() => []);
-          totalProducts = products.length;
-        } else {
-          const offset = (page - 1) * 24;
-          const [pRows, cntRows] = await Promise.all([
-            sql`
+    if ((deps?.sql || process.env.DATABASE_URL) && (!deps?.products || !deps?.collections)) {
+      const siteCacheKey = `site:${rawRoute || ''}:${String(rawCategory || '').toLowerCase()}:${page}`;
+      const useSiteCache = !deps?.sql || Boolean(deps?.cacheDbReads);
+      const cachedSite = useSiteCache ? readDbCache(siteCacheKey) : null;
+      if (cachedSite) {
+        settings = cachedSite.settings;
+        collections = cachedSite.collections;
+        products = cachedSite.products;
+        matchedCol = cachedSite.matchedCol;
+        totalProducts = cachedSite.totalProducts;
+      } else {
+        try {
+          const sql = deps?.sql || neon(process.env.DATABASE_URL);
+          const [sRows, cRows] = await Promise.all([
+            sql`SELECT settings->>'store_name_ar' AS store_name_ar, settings->>'tagline_ar' AS tagline_ar, settings->>'hero_heading' AS hero_heading, settings->>'logo_url' AS logo_url, settings->>'gsc_verification_token' AS gsc_verification_token, settings->>'email' AS email, settings->>'phone' AS phone, settings->>'address_ar' AS address_ar, settings->>'store_maps_url' AS store_maps_url FROM store_settings WHERE id = 'main' LIMIT 1`.catch(
+              () => []
+            ),
+            sql`SELECT handle, title, short_description, image FROM collections WHERE is_visible = true ORDER BY sort_order ASC`.catch(
+              () => []
+            )
+          ]);
+          settings = sRows?.[0] || settings;
+          collections = cRows || [];
+          if (rawCategory) {
+            matchedCol =
+              collections.find(c => String(c.handle || '').toLowerCase() === rawCategory.toLowerCase()) || null;
+          }
+          const catFilter = matchedCol?.handle || rawCategory;
+          if (catFilter) {
+            products = await sql`
+              SELECT id, handle, name_ar, name_en, brand, category, price, images
+              FROM products
+              WHERE is_active = true AND (category = ${catFilter} OR categories ? ${catFilter})
+              ORDER BY shop_order ASC, created_at DESC
+              LIMIT 48
+            `.catch(() => []);
+            totalProducts = products.length;
+          } else if (rawRoute === 'home') {
+            products = await sql`
               SELECT id, handle, name_ar, name_en, brand, category, price, images
               FROM products
               WHERE is_active = true
-              ORDER BY shop_order ASC, created_at DESC
-              LIMIT 24 OFFSET ${offset}
-            `.catch(() => []),
-            sql`SELECT COUNT(*)::int AS total FROM products WHERE is_active = true`.catch(() => [])
-          ]);
-          products = pRows || [];
-          totalProducts = Number(cntRows?.[0]?.total || products.length);
-        }
-      } catch {}
+              ORDER BY is_featured DESC, featured_order ASC NULLS LAST, shop_order ASC
+              LIMIT 12
+            `.catch(() => []);
+            totalProducts = products.length;
+          } else {
+            const offset = (page - 1) * 24;
+            const [pRows, cntRows] = await Promise.all([
+              sql`
+                SELECT id, handle, name_ar, name_en, brand, category, price, images
+                FROM products
+                WHERE is_active = true
+                ORDER BY shop_order ASC, created_at DESC
+                LIMIT 24 OFFSET ${offset}
+              `.catch(() => []),
+              sql`SELECT COUNT(*)::int AS total FROM products WHERE is_active = true`.catch(() => [])
+            ]);
+            products = pRows || [];
+            totalProducts = Number(cntRows?.[0]?.total || products.length);
+          }
+          if (useSiteCache && (collections.length > 0 || products.length > 0)) {
+            writeDbCache(siteCacheKey, { settings, collections, products, matchedCol, totalProducts });
+          }
+        } catch {}
+      }
     }
 
     const siteData = buildSiteSeoData({
@@ -609,6 +651,7 @@ export default async function handler(req, res, deps) {
     const { html: baseHtml } = await loadIndexHtmlTemplate(baseUrl, deps);
     const html = renderSiteSsrHtml(baseHtml, baseUrl, siteData, settings);
     res.setHeader('Cache-Control', 'no-cache, max-age=0, must-revalidate');
+    res.setHeader('Vercel-CDN-Cache-Control', SITE_HTML_CDN_CACHE);
     return res.status(200).send(html);
   }
 
@@ -623,41 +666,58 @@ export default async function handler(req, res, deps) {
   let notesEntry = deps?.notesEntry || null;
   let settings = deps?.settings || {};
 
-  if (!product && id && process.env.DATABASE_URL) {
-    try {
-      const sql = neon(process.env.DATABASE_URL);
-      const [pRows, sRows] = await Promise.all([
-        sql`
-          SELECT id, handle, name_ar, name_en, brand, category, gender, concentration, scent_family, notes_top, notes_heart, notes_base, price, stock_quantity, images, variants, specs
-          FROM products
-          WHERE (id = ${id} OR handle = ${id} OR lower(handle) = lower(${id}) OR lower(name_ar) = lower(${id}))
-            AND is_active = true
-          LIMIT 1
-        `,
-        sql`SELECT settings->>'store_name_ar' AS store_name_ar, settings->>'gsc_verification_token' AS gsc_verification_token, settings->>'email' AS email, settings->>'phone' AS phone, settings->>'address_ar' AS address_ar, settings->>'store_maps_url' AS store_maps_url FROM store_settings WHERE id = 'main' LIMIT 1`.catch(
-          () => []
-        )
-      ]);
-      product = pRows?.[0] || null;
-      settings = sRows?.[0] || {};
-      if (product?.id && useSsrAppShell) {
-        const [revRows, noteRows] = await Promise.all([
+  if (!product && id && (deps?.sql || process.env.DATABASE_URL)) {
+    const productCacheKey = `prod:${useSsrAppShell ? 'ssr' : 'og'}:${id.toLowerCase()}`;
+    const useCache = !deps?.sql || Boolean(deps?.cacheDbReads);
+    const cachedProduct = useCache ? readDbCache(productCacheKey) : null;
+    if (cachedProduct) {
+      product = cachedProduct.product;
+      settings = cachedProduct.settings;
+      approvedReviews = cachedProduct.approvedReviews;
+      notesEntry = cachedProduct.notesEntry;
+    } else {
+      try {
+        const sql = deps?.sql || neon(process.env.DATABASE_URL);
+        const [pRows, sRows] = await Promise.all([
           sql`
-            SELECT rating FROM product_reviews
-            WHERE product_id = ${product.id} AND status = 'approved'
-            LIMIT 200
-          `.catch(() => []),
-          sql`
-            SELECT scent_family, inspired_by, concentration, top_notes, heart_notes, base_notes, longevity_hours, sillage, season
-            FROM fragrance_notes
-            WHERE product_id = ${product.id}
+            SELECT id, handle, name_ar, name_en, brand, category, gender, concentration, scent_family, notes_top, notes_heart, notes_base, price, stock_quantity, images, variants, specs
+            FROM products
+            WHERE (id = ${id} OR handle = ${id} OR lower(handle) = lower(${id}) OR lower(name_ar) = lower(${id}))
+              AND is_active = true
             LIMIT 1
-          `.catch(() => [])
+          `,
+          sql`SELECT settings->>'store_name_ar' AS store_name_ar, settings->>'gsc_verification_token' AS gsc_verification_token, settings->>'email' AS email, settings->>'phone' AS phone, settings->>'address_ar' AS address_ar, settings->>'store_maps_url' AS store_maps_url FROM store_settings WHERE id = 'main' LIMIT 1`.catch(
+            () => []
+          )
         ]);
-        approvedReviews = revRows || [];
-        notesEntry = noteRows?.[0] || null;
-      }
-    } catch {}
+        product = pRows?.[0] || null;
+        settings = sRows?.[0] || {};
+        if (product?.id && useSsrAppShell) {
+          const [revRows, noteRows] = await Promise.all([
+            sql`
+              SELECT rating FROM product_reviews
+              WHERE product_id = ${product.id} AND status = 'approved'
+              LIMIT 200
+            `.catch(() => []),
+            sql`
+              SELECT scent_family, inspired_by, concentration, top_notes, heart_notes, base_notes, longevity_hours, sillage, season
+              FROM fragrance_notes
+              WHERE product_id = ${product.id}
+              LIMIT 1
+            `.catch(() => [])
+          ]);
+          approvedReviews = revRows || [];
+          notesEntry = noteRows?.[0] || null;
+        }
+        if (useCache) {
+          writeDbCache(
+            productCacheKey,
+            { product, settings, approvedReviews, notesEntry },
+            product ? DB_CACHE_TTL_MS : DB_MISS_CACHE_TTL_MS
+          );
+        }
+      } catch {}
+    }
   }
 
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -712,6 +772,7 @@ export default async function handler(req, res, deps) {
   const { html: baseHtml } = await loadIndexHtmlTemplate(baseUrl, deps);
   if (!product) {
     res.setHeader('Cache-Control', 'no-cache, max-age=0, must-revalidate');
+    res.setHeader('Vercel-CDN-Cache-Control', MISS_HTML_CDN_CACHE);
     return res.status(200).send(baseHtml);
   }
 
@@ -783,5 +844,6 @@ export default async function handler(req, res, deps) {
   html = html.replace(/<div\s+id="root"\s*><\/div>/i, ssrRootHtml);
 
   res.setHeader('Cache-Control', 'no-cache, max-age=0, must-revalidate');
+  res.setHeader('Vercel-CDN-Cache-Control', SITE_HTML_CDN_CACHE);
   return res.status(200).send(html);
 }
