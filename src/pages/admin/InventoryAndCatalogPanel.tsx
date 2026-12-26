@@ -16,11 +16,27 @@ import {
 import { PriceDiscountEditor } from './PriceDiscountEditor';
 import type { Product, ProductVariant, StoreCollection } from '../../types';
 
+const SAFE_RELATIVE_IMAGE_BASE = 'https://qamar-fragrances.com';
+
 function sanitizeImageUrl(raw: string): string {
   const trimmed = String(raw || '').trim();
   if (!trimmed) return '';
-  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed;
-  if (/^data:image\/(png|jpe?g|webp|gif|avif);base64,/i.test(trimmed)) return trimmed;
+  if (/[\u0000-\u001f\u007f<>'"\\]/.test(trimmed)) return '';
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+    try {
+      const parsed = new URL(trimmed, SAFE_RELATIVE_IMAGE_BASE);
+      if (parsed.origin === SAFE_RELATIVE_IMAGE_BASE) {
+        return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+      }
+    } catch {
+      return '';
+    }
+    return '';
+  }
+  const dataMatch = trimmed.match(/^data:(image\/(?:png|jpe?g|webp|gif|avif));base64,([A-Za-z0-9+/=]+)$/i);
+  if (dataMatch) {
+    return `data:${dataMatch[1].toLowerCase()};base64,${dataMatch[2]}`;
+  }
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
