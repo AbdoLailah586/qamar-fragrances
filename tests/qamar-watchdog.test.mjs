@@ -333,4 +333,39 @@ describe('Qamar Cloud Watchdog & Real-Time Monitoring', () => {
       assert.match(content, /actions\/checkout@[0-9a-f]{40}/, `${file} must pin checkout SHA`);
     }
   });
+
+  test('runtime DDL helpers execute single-statement queries compatible with Neon HTTP prepared statements', async () => {
+    const rateLimit = await import(pathToFileURL(resolve(ROOT, 'lib/rateLimit.js')).href);
+    rateLimit.resetRateLimiterMemoryForTest();
+    const statements = [];
+    const strictSingleStmtSql = {
+      async query(sqlText) {
+        const trimmed = String(sqlText || '').trim().replace(/;+\s*$/, '');
+        if (trimmed.includes(';')) {
+          throw new Error('cannot insert multiple commands into a prepared statement');
+        }
+        statements.push(trimmed);
+        return [];
+      }
+    };
+
+    const prevDbUrl = process.env.DATABASE_URL;
+    process.env.DATABASE_URL = 'postgresql://localhost/mock_test_db';
+    try {
+      await monitoring.ensureSystemErrorsTable(strictSingleStmtSql);
+      await monitoring.ensureBreachReportsTable(strictSingleStmtSql);
+      await jobsMod.ensureBackgroundJobsTable(strictSingleStmtSql);
+      await rateLimit.purgeExpiredRateLimits(strictSingleStmtSql);
+    } finally {
+      if (prevDbUrl === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = prevDbUrl;
+      rateLimit.resetRateLimiterMemoryForTest();
+    }
+
+    assert.ok(statements.some(s => /ALTER TABLE system_errors ADD COLUMN IF NOT EXISTS dedupe_key/i.test(s)));
+    assert.ok(statements.some(s => /CREATE INDEX IF NOT EXISTS system_errors_dedupe_idx/i.test(s)));
+    assert.ok(statements.some(s => /CREATE INDEX IF NOT EXISTS breach_reports_status_idx/i.test(s)));
+    assert.ok(statements.some(s => /CREATE INDEX IF NOT EXISTS background_jobs_due_idx/i.test(s)));
+    assert.ok(statements.some(s => /CREATE INDEX IF NOT EXISTS api_rate_limits_updated_idx/i.test(s)));
+  });
 });

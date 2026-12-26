@@ -22,8 +22,8 @@ export async function ensureBackgroundJobsTable(sql: any) {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
-    CREATE INDEX IF NOT EXISTS background_jobs_due_idx ON background_jobs(status, run_after ASC);
   `).catch(() => {});
+  await sql.query(`CREATE INDEX IF NOT EXISTS background_jobs_due_idx ON background_jobs(status, run_after ASC);`).catch(() => {});
 }
 
 const STALE_WHATSAPP_MAX_AGE_MS = 2 * 60 * 60 * 1000;
