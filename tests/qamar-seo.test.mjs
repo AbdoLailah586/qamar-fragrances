@@ -232,4 +232,124 @@ describe('WhatsApp Site Preview, Unified Canonicals, Legacy 301 & Image SEO', ()
     assert.match(storeCtxSrc, /trackMetaEvent\('Purchase'[\s\S]*?content_type:\s*'product'/);
     assert.match(storeCtxSrc, /trackMetaEvent\('Search'/);
   });
+
+  test('caches og-product site and product SSR DB payloads in memory and emits Vercel-CDN-Cache-Control headers', async () => {
+    const templateHtml = readFileSync(resolve(ROOT, 'index.html'), 'utf8');
+    let siteSqlCalls = 0;
+    const fakeSiteSql = async (strings) => {
+      siteSqlCalls += 1;
+      const q = strings.join('?');
+      if (q.includes('store_settings')) return [{ store_name_ar: 'قمر للعطور' }];
+      if (q.includes('FROM collections')) return [{ handle: 'men', title: 'رجالي' }];
+      if (q.includes('FROM products')) {
+        return [
+          {
+            id: 'p-cache-1',
+            handle: 'cache-perfume',
+            name_ar: 'عطر تجريبي',
+            name_en: 'Cache Perfume',
+            brand: 'Qamar',
+            category: 'men',
+            price: 100,
+            images: ['/qamar-images/test.webp']
+          }
+        ];
+      }
+      return [];
+    };
+
+    const siteReq = {
+      query: { route: 'home', mode: 'site' },
+      headers: { host: 'qamar-fragrances.com', 'x-forwarded-proto': 'https', 'user-agent': 'Googlebot/2.1' }
+    };
+    const siteRes1 = createMockRes();
+    await ogProductApi.default(siteReq, siteRes1, {
+      templateHtml,
+      skipTemplateFetch: true,
+      sql: fakeSiteSql,
+      cacheDbReads: true
+    });
+    const firstSiteCalls = siteSqlCalls;
+    assert.ok(firstSiteCalls >= 3);
+    assert.equal(siteRes1.headers['cache-control'], 'no-cache, max-age=0, must-revalidate');
+    assert.equal(siteRes1.headers['vercel-cdn-cache-control'], 'public, s-maxage=600, stale-while-revalidate=1800');
+
+    const siteRes2 = createMockRes();
+    await ogProductApi.default(siteReq, siteRes2, {
+      templateHtml,
+      skipTemplateFetch: true,
+      sql: fakeSiteSql,
+      cacheDbReads: true
+    });
+    assert.equal(siteSqlCalls, firstSiteCalls);
+    assert.equal(siteRes2.statusCode, 200);
+
+    let prodSqlCalls = 0;
+    const fakeProdSql = async (strings) => {
+      prodSqlCalls += 1;
+      const q = strings.join('?');
+      if (q.includes('FROM products')) {
+        return [
+          {
+            id: 'p-cache-2',
+            handle: 'cached-ssr-perfume',
+            name_ar: 'عطر كاش',
+            name_en: 'Cached SSR Perfume',
+            brand: 'Qamar',
+            category: 'men',
+            price: 120,
+            stock_quantity: 10,
+            variants: [{ label: '50ml', price: 120 }],
+            images: ['/qamar-images/test.webp'],
+            specs: {}
+          }
+        ];
+      }
+      if (q.includes('store_settings')) return [{ store_name_ar: 'قمر للعطور' }];
+      return [];
+    };
+
+    const prodReq = {
+      query: { id: 'cached-ssr-perfume', mode: 'ssr' },
+      headers: { host: 'qamar-fragrances.com', 'x-forwarded-proto': 'https', 'user-agent': 'Googlebot/2.1' }
+    };
+    const prodRes1 = createMockRes();
+    await ogProductApi.default(prodReq, prodRes1, {
+      templateHtml,
+      skipTemplateFetch: true,
+      sql: fakeProdSql,
+      cacheDbReads: true
+    });
+    const firstProdCalls = prodSqlCalls;
+    assert.ok(firstProdCalls >= 2);
+    assert.equal(prodRes1.headers['cache-control'], 'no-cache, max-age=0, must-revalidate');
+    assert.equal(prodRes1.headers['vercel-cdn-cache-control'], 'public, s-maxage=600, stale-while-revalidate=1800');
+
+    const prodRes2 = createMockRes();
+    await ogProductApi.default(prodReq, prodRes2, {
+      templateHtml,
+      skipTemplateFetch: true,
+      sql: fakeProdSql,
+      cacheDbReads: true
+    });
+    assert.equal(prodSqlCalls, firstProdCalls);
+    assert.equal(prodRes2.statusCode, 200);
+
+    const missRes = createMockRes();
+    await ogProductApi.default(
+      {
+        query: { id: 'nonexistent-cache-check', mode: 'ssr' },
+        headers: { host: 'qamar-fragrances.com', 'x-forwarded-proto': 'https', 'user-agent': 'Googlebot/2.1' }
+      },
+      missRes,
+      {
+        templateHtml,
+        skipTemplateFetch: true,
+        sql: async () => [],
+        cacheDbReads: true
+      }
+    );
+    assert.equal(missRes.headers['cache-control'], 'no-cache, max-age=0, must-revalidate');
+    assert.equal(missRes.headers['vercel-cdn-cache-control'], 'public, s-maxage=60, stale-while-revalidate=120');
+  });
 });
